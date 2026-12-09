@@ -2,7 +2,19 @@
 
 ## Project Overview
 
-_A description of the project_
+Pfmsoft EVE Link is a beta Python package that provides both a CLI and a library API
+for constructing and executing EVE Online ESI requests. It uses ESI OpenAPI schemas to
+resolve operations, validate inputs, add compatibility-date and language headers,
+handle authenticated and paged requests, and produce successful or failed response
+objects.
+
+The main user-facing entry point is `eve-link`. The package can also be reused
+programmatically through `EsiLink`, `SimpleRequests`, `EsiRequest`, `EsiRequestGroup`,
+`EsiSchema`, and settings helpers exported from `pfmsoft.eve_link`.
+
+Python 3.15 or newer is authoritative in `pyproject.toml`; the package uses modern
+typing, dataclasses, async context managers, Pydantic models, and Google-style
+docstrings.
 
 ## Repository URL
 
@@ -10,13 +22,88 @@ https://github.com/DonalChilde/pfmsoft-eve-link
 
 ## Architecture and Key Files
 
-_Describe the project's architecture, important paths, and non-obvious patterns._
+- `src/pfmsoft/eve_link/`
+  - `__init__.py` exports the main library types and settings helpers.
+  - `esi_link.py` contains `EsiLink`, the async request executor, and `SimpleRequests`,
+    a convenience wrapper for one-off or short-lived scripts.
+  - `esi_request/models.py` defines request, runtime-request, response, and request-group
+    dataclasses and their Pydantic serialization roots.
+  - `esi_request/runtime_builder.py` converts a validated `EsiRequest` plus `EsiSchema`
+    into a runtime URL, HTTP method, headers, query parameters, cache key, and rate-limit
+    key.
+  - `esi_request/validate.py` validates requests against operation-specific schema rules.
+  - `schema/models.py` dereferences and indexes ESI OpenAPI schemas for operation lookup,
+    pagination, caching, authentication, and response metadata.
+  - `schema/cache/schema_cache_disk.py` manages compatibility-date and schema JSON files
+    in the local application data directory.
+  - `settings.py` builds application, logging, schema-cache, authentication, and HTTP
+    request settings from environment variables and `.env` files.
+  - `cli/main_typer.py` initializes settings and logging, then registers the request,
+    schema, and authentication CLI groups.
+- `src/pfmsoft/eve_link/cli/request/` contains single/group execution, validation,
+  sample generation, and request UUID commands.
+- `src/pfmsoft/eve_link/cli/schema/` contains schema cache management, fetching,
+  documentation generation, and request-builder utilities.
+- `examples/` contains runnable API and script examples.
+- `scripts/` contains focused market data example utilities.
+- `docs/` contains maintained user and API documentation.
+- `tests/pfmsoft/eve_link/` mirrors the source package and contains unit and CLI tests.
+- `dev/` contains development documentation, proof scripts, test logs, local app data,
+  temporary files, and scripts. Files under `dev/` are not authoritative application docs.
+- `pyproject.toml` is the authoritative source for Python compatibility, dependencies,
+  the `eve-link` script entry point, pytest settings, and Ruff configuration.
 
 ## Key Dependencies
 
-_Describe the dependencies important to understanding the project. See
-pyproject.toml for the authoritative dependency requirements._
+- `pfmsoft-api-request` provides asynchronous request processing, SQLite caching, and
+  rate limiting.
+- `pfmsoft-eve-auth-manager` provides SQLite-backed EVE character credentials and
+  access-token refresh; it is registered as the `eve-link auth-manager` command group.
+- `pfmsoft-eve-snippets` supplies shared HTTP session and EVE utility support.
+- `httpx2` supplies the HTTP client used by schema and request operations.
+- `pydantic` and `pydantic-settings` support serialized models and environment-backed
+  settings.
+- `typer` and `rich` implement the CLI and console output.
+- `jinja2`, `pyyaml`, `whenever`, and `mdformat` support schema processing,
+  serialization, time handling, and generated documentation.
+- `pytest`, `pytest-cov`, `ruff`, `mkdocstrings-python`, and `zensical` provide the
+  development, test, lint, and documentation toolchain.
+
+Runtime state is primarily stored below the application directory: logs, schema cache,
+authentication SQLite data, and HTTP response cache SQLite data are initialized by
+`get_settings()`.
 
 ## Project-Specific Commands
 
-_List project-specific commands and the application entry point, if any._
+Use `uv` and the repository-root `.venv`. Package and dependency changes require
+explicit approval before running `uv sync` or changing the dependency manifests.
+
+```bash
+uv sync
+uv run eve-link --help
+uv run pytest
+uv run ruff check
+uv run ruff format --check
+uv run ruff format
+uv run zensical build --clean
+```
+
+The installed application entry point is:
+
+```bash
+eve-link
+```
+
+Common CLI workflows include:
+
+```bash
+eve-link run --from ./status.request.json
+cat ./status.request.json | eve-link run
+eve-link run-group --from ./languages.request-group.json
+eve-link schema cache update
+eve-link schema cache list
+eve-link schema util fetch
+eve-link schema util generate-doc --to ./schema-docs/
+eve-link samples --to ./sample-requests/
+eve-link auth-manager --help
+```
