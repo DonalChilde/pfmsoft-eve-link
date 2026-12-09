@@ -6,19 +6,19 @@ readme = "README.md"
 authors = [{ name = "Chad Lowe", email = "pfmsoft.dev@gmail.com" }]
 requires-python = ">=3.15"
 dependencies = [
-    "httpx2>=2.12.0",
+    "httpx2>=2.17.0",
     "jinja2>=3.1.6",
     "mdformat>=1.0.0",
     "mdformat-gfm>=1.0.0",
     "pfmsoft-api-request>=0.1.9",
     "pfmsoft-eve-auth-manager>=0.4.6",
     "pfmsoft-eve-snippets>=0.1.8",
-    "pydantic>=2.13.5",
-    "pydantic-settings>=2.15.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
     "pyyaml>=6.0.3",
     "rich>=15.0.0",
-    "typer>=0.27.2",
-    "whenever>=0.10.5",
+    "typer>=0.29.3",
+    "whenever>=0.11.0",
 ]
 # https://packaging.python.org/en/latest/specifications/license-expression/#specification
 license = "MIT"
@@ -78,9 +78,9 @@ docstring-code-line-length = 88
 
 [dependency-groups]
 dev = [
-    "mkdocstrings-python>=2.0.7",
-    "pytest>=9.1.1",
+    "mkdocstrings-python>=2.0.11",
+    "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
-    "ruff>=0.16.5",
-    "zensical>=0.0.57",
+    "ruff>=0.17.6",
+    "zensical>=0.1.5",
 ]
