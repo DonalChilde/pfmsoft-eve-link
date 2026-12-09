@@ -4,7 +4,7 @@ version = "0.4.10"
 description = "A command line first interface to the Eve Online ESI API"
 readme = "README.md"
 authors = [{ name = "Chad Lowe", email = "pfmsoft.dev@gmail.com" }]
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "httpx2>=2.12.0",
     "jinja2>=3.1.6",
@@ -35,7 +35,7 @@ Source = "https://github.com/DonalChilde/pfmsoft-eve-link"
 eve-link = "pfmsoft.eve_link.cli.main_typer:app"
 
 [build-system]
-requires = ["uv_build>=0.11.21,<0.12.0"]
+requires = ["uv_build>=0.13.12,<0.14.0"]
 build-backend = "uv_build"
 
 # For a namespaced project
