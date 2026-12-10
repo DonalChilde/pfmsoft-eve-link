@@ -404,12 +404,21 @@ Treat a blank or whitespace-only JSONL line as an invalid record: assign it an
 input index, emit an error with `request: null`, and continue. A normal terminating
 newline does not create an additional blank record.
 
+If whole-document JSON parsing or an input source fails after requests have been
+accepted, stop reading input, cancel unfinished accepted work using the job
+cancellation rules, preserve completed results, and report an invocation-level
+input error. Operations already sent cannot be undone. This differs from a
+malformed individual JSONL record, which produces a per-record error and does not
+stop subsequent input.
+
 Validation uses the same correlation envelope: `input_index`, the submitted
 `request`, and `result`. A valid request has `result: {"status": "valid"}`; an
 invalid request has `result: {"status": "invalid", "errors": [...]}`, with structured
 error codes and messages. Malformed JSONL produces an invalid record with
 `request: null`, and subsequent records continue. Use the same single-object, array,
 and JSONL output rules as `run`; any invalid request causes a nonzero CLI exit.
+A cancelled validation has `result.status: "error"` and an error with code
+`"cancelled"`, using the execution error shape; it is not an invalid request.
 
 The index is zero-based in input order, regardless of completion order. Copy the
 submitted request rather than the normalized request, preserving its supplied fields
@@ -680,6 +689,15 @@ consistent behavior.
 The default HTTP implementation should be asynchronous, support concurrent in-flight
 work, bound burst size, and use an explicit close/shutdown lifecycle.
 
+Apply a fixed 60-second total deadline to each eve-link HTTP attempt, including
+connection and response-body download. This applies separately to pages,
+revalidations, retries, and schema or metadata fetches; it excludes scheduler queues,
+rate-limit waits, and retry delays. Enforce elapsed time with a monotonic clock and
+store the corresponding UTC deadline in any rate-limit reservation before sending,
+so a crashed process leaves a restart-safe bound. A timeout after a request may have
+been sent has an uncertain outcome; retain the reservation and follow the existing
+retry policy. Eve-auth owns the timeout policy for requests it sends itself.
+
 Every eve-link ESI request, including schema and metadata fetches, must identify
 eve-link by name, version, and project URL in `User-Agent`. An embedding application
 may add its own product and contact information through the public API; retain the
@@ -928,7 +946,7 @@ For the rewrite baseline:
 - return one successful logical response only when every required page succeeds and
   has a valid `Last-Modified` value consistent with the other pages;
 - Treat missing pages or inconsistent `Last-Modified` values as a failed collection
-  attempt, not a partial success. Retry eligible failures within the job's retry
+  attempt, not a partial success. Retry eligible failures within the request's retry
   budget; if attempts are exhausted, fail the logical request with a useful error.
 - Once the logical request is known to have failed, cancel its outstanding page
   requests and do not schedule remaining pages. Clean up cancelled tasks; unrelated
@@ -1003,7 +1021,7 @@ that a header is present or absent.
   [ESI caching guidance](https://developers.eveonline.com/docs/services/esi/best-practices/#caching)
   says paginated pages should have the same `Last-Modified` value. A mismatch fails
   the collection attempt: cancel remaining pages, discard that attempt, and retry
-  the complete collection within the job's retry budget. Never combine pages across
+  the complete collection within the request's retry budget. Never combine pages across
   mismatched attempts or publish a mismatched aggregate.
 - Missing or invalid effective `Last-Modified` on any required page fails the
   logical request. Cancel outstanding pages, report the affected pages and reason,
@@ -1163,7 +1181,8 @@ apply the retained history and server feedback as described below.
    1 for 3xx, 5 for most 4xx excluding 429, and 0 for 5xx. Keep costs and window
    behavior grounded in current ESI documentation and schema metadata, not an
    assumed fixed rate.
-3. On 420 or 429, fail the affected job and atomically record the applicable cooldown
+3. On 420 or 429, fail the affected logical request and atomically record the
+   applicable cooldown
    for subsequent work. An older response must not shorten an existing cooldown.
 4. If a request is interrupted after it may have been sent, conservatively retain its
    uncertain reservation until it expires. Do not assume ESI never received it.
@@ -1260,7 +1279,7 @@ Initial investigation on 2026-12-10:
 - After an applicable token rejection on a GET, retry that HTTP request at most once
   for authentication, and only if eve-auth returns a different access token.
   If reacquisition fails, the token is unchanged, or the retry fails, report the error.
-  This retry also consumes the normal page/request and logical-job retry budgets.
+  This retry also consumes the normal page/request and logical-request retry budgets.
   Do not treat every authorization failure as an expired token or automatically retry
   non-idempotent operations.
 - If a 304 cannot be paired with a usable cached body, retry once without conditional
@@ -1270,13 +1289,16 @@ Initial investigation on 2026-12-10:
 - Do not retry validation errors or missing permissions. Do not automatically retry
   potentially non-idempotent operations without a policy that accounts for ambiguous
   outcomes.
-- Use a hybrid budget per logical job: at most two retries per page (or per
+- Use a hybrid budget per input request: at most two retries per page (or per
   non-paginated request), two complete collection restarts, and 100 total retry
-  events. Count each individual retry as one event and each complete collection
-  restart as one event, even though a restart may make many HTTP calls. Initial
-  requests do not consume retry events. Enforce the total across concurrent page
-  retries. When a job definitively fails, cancel its outstanding pages as described
-  above.
+  events. Each input request has its own budget, even within a batch. Count each
+  individual retry as one event and each complete collection restart as one event,
+  even though a restart may make many HTTP calls. Initial requests do not consume
+  retry events. Each collection restart resets the two-retry allowance for each
+  page in the new attempt, but does not reset the request's 100-event budget or
+  its collection-restart count. Enforce the total across concurrent page retries.
+  When a logical request definitively fails, cancel its outstanding pages as
+  described above.
 
 Default retry delays:
 
@@ -1286,7 +1308,7 @@ Default retry delays:
   first collection restart and between 4 and 8 seconds before the second.
 - Unusable 304: retry immediately without conditional headers. An eligible retry
   after token reacquisition also requires no additional backoff.
-- 420 and 429: do not retry the job; retain the applicable cooldown.
+- 420 and 429: do not retry the affected request; retain the applicable cooldown.
 
 Honor any longer server-provided wait. A missing header alone does not prove a Monolith
 limit; do not report the cause as certain. The fallback is a reactive delay, not an
@@ -1492,17 +1514,28 @@ per-request validation results, without executing the submitted ESI operations.
 It may fetch missing schema metadata as described above.
 
 Cancellation of either job stops reading new input and starting work. Preserve
-completed results and emit a cancelled failure for each accepted request that has
-not finished; unread input has no result. A request is accepted once the job reads
-it and assigns its input index. Do not consume the rest of an input stream merely to
-cancel it. Clean up in-flight tasks, retain applicable reservations when a network
-request may have been sent, and do not cache incomplete paginated results. If a
-state-changing request was already sent, report that its outcome may be unknown and
-do not retry it automatically. Respect bounded work and output backpressure; job
-cleanup must not require the caller to keep consuming the result stream.
+completed results and produce a cancelled failure for each accepted request that
+has not finished; unread input has no result. A request is accepted once the job
+reads it and assigns its input index. Do not consume the rest of an input stream
+merely to cancel it. Clean up in-flight tasks, retain applicable reservations when
+a network request may have been sent, and do not cache incomplete paginated results.
+If a state-changing request was already sent, report that its outcome may be unknown
+and do not retry it automatically. Respect bounded work and output backpressure;
+job cleanup must not require the caller to keep consuming the result stream.
 
-The precise validation-result representation for cancellation remains to be decided;
-do not report an unvalidated request as invalid merely because it was cancelled.
+Cancelled results use the shared error shape with code `cancelled`, including for
+validation; do not report an unvalidated request as invalid merely because it was
+cancelled. Undelivered results remain available while the cancelled job is open;
+closing the job discards them. Provide explicit async closure and an async context
+manager. Closing an active job cancels it and waits for cleanup without closing the
+shared `EveLink` facade or unrelated jobs. Breaking out of result iteration alone
+does not implicitly close the job.
+
+On Ctrl-C, the CLI requests job cancellation, writes completed and cancelled
+results that remain available, and exits with status 130. Finish a started JSON
+array when the output remains writable; JSONL continues to use one complete
+record per line. Forced termination or a broken output pipe may still leave
+incomplete output.
 
 Schema operations are grouped under `EveLink.schema` and follow the CLI names:
 
@@ -1607,6 +1640,8 @@ tests are established.
 
 - [ ] Define HTTP, cache, auth, and progress protocols.
 - [ ] Implement the async HTTP transport.
+- [ ] Enforce the fixed per-attempt total HTTP deadline and persist corresponding
+  restart-safe reservation deadlines.
 - [ ] Identify eve-link in ESI User-Agent headers, with optional embedding-host
   information and consistent schema-fetch identification.
 - [ ] Record the matching User-Agent mechanism and nested host propagation for the
@@ -1686,6 +1721,9 @@ Maintain tests for behavior at these boundaries:
   independent rate-limit buckets alongside cache hits;
 - structured errors, malformed JSONL records followed by valid input, and malformed
   whole-document JSON with nonzero exit;
+- JSON document or input-source failure after accepted work, including preservation
+  of completed results, cancellation of unfinished work, and an invocation-level
+  error;
 - blank and whitespace-only JSONL records, a normal final newline, and subsequent
   valid records for both execution and validation;
 - schema operation lookup and per-request compatibility-date selection, including
@@ -1759,11 +1797,13 @@ Maintain tests for behavior at these boundaries:
 - useful failure messages after retry exhaustion, and no successful or cached
   aggregate from missing or inconsistent pages;
 - X-Pages mismatch retries restart the full collection without mixing attempts;
-- per-page and collection-restart caps and the shared 100-event budget, including
-  concurrent retries and collections with more than 100 pages;
+- per-page and collection-restart caps and the 100-event per-request budget,
+  including page allowance resets on restart, independent batch requests,
+  concurrent retries, and collections with more than 100 pages;
 - retry delay ranges and longer server-provided waits, without real sleeps;
-- 420 and 429 fail the affected job without retry, honor cooldowns for subsequent
-  work, and do not unnecessarily block unrelated jobs or fresh cache hits;
+- 420 and 429 fail the affected request without retry, honor cooldowns for
+  subsequent work, and do not unnecessarily block unrelated requests or fresh
+  cache hits;
 - persistent rate-limit reservations and cooldowns across processes and restarts
   using the same compatible cache, including UTC deadlines, concurrent updates,
   expired state, and storage failure; benchmark realistic bucket sizes and update
@@ -1790,13 +1830,18 @@ Maintain tests for behavior at these boundaries:
 - reservation and reconciliation of response-dependent token costs, uncertain
   interrupted requests, missing or invalid headers, out-of-order observations, and cache
   hits without reservations;
+- 60-second total HTTP attempt deadlines, including slow response bodies and
+  restart-safe reservation deadlines, excluding scheduler and retry waits;
 - the 5% bucket capacity margin, including integer boundaries and requests that
   cannot fit within usable capacity;
 - cancellation of outstanding pages after an X-Pages failure without cancelling
   independent requests in the batch;
 - cancellation of execution and validation jobs with completed, pending, in-flight,
   and unread inputs; unknown state-changing outcomes, retained rate reservations,
-  bounded buffering, and cleanup when the result consumer stops reading;
+  bounded buffering, cleanup when the result consumer stops reading, async context
+  exit, and independence of other jobs sharing the facade;
+- CLI interruption with completed and cancelled results, a closed writable JSON
+  array, valid JSONL records, and exit status 130;
 - default `http_status`, including 204 versus JSON null, and first-page status,
   `received_at`, and `expires_at` on paginated results, cache hits, and revalidation;
 - default `cache_status` for hits, misses, revalidation, refreshes, and non-cacheable
