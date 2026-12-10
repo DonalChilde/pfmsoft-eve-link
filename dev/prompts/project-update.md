@@ -4,6 +4,10 @@ This rewrite is part of a coordinated rewrite pass over the pfmsoft family of ap
 It replaces eve-link's current implementation and public interfaces rather than
 preserving the 0.x API.
 
+For documented ESI behavior and dated investigation findings, see the
+[ESI behavior reference](../docs/esi-reference.md). This plan remains the
+authority for approved rewrite decisions.
+
 The rewrite must preserve the useful behavior of eve-link while removing the
 temporary boundaries and implementation choices introduced while the package was
 being developed:
@@ -461,16 +465,15 @@ status distinguishes a 204 with no body from a 200 containing JSON `null`.
 
 Report the effective successful response status rather than 304 for a revalidated
 cache entry. For a paginated response, the status and both timestamps come from the
-first page, including its updated metadata after revalidation; a cache hit retains
-that page's recorded values. Use `null` for unavailable metadata, such as a missing
-`expires_at`.
+first page; a cache hit retains that page's recorded values. Use `null` for
+unavailable metadata, such as a missing `expires_at`.
 `cache_status` describes the overall result:
 
 - `hit`: served entirely from a fresh cache entry.
 - `miss`: fetched without a usable cache entry.
 - `revalidated`: cached data confirmed unchanged and cache metadata updated.
-- `refreshed`: cached data changed; a complete result was downloaded and the cache
-  updated.
+- `refreshed`: a complete result was downloaded to replace a stale cached entry and
+  the cache was updated.
 - `not-cacheable`: the request or response is ineligible for caching under the
   applicable rules.
 
@@ -816,18 +819,32 @@ Protect concurrent publication across processes with an atomic entry-version che
 Capture the version, or absence, of the entry used for a fetch or revalidation;
 publish only if that state is unchanged. A 304 must never update a different cached
 version from the one whose validators were sent. If another worker changed or
-removed the entry, re-read it and use it if fresh or revalidate the current entry,
-within the existing retry budgets. Versions must distinguish replacement entries
-even after expiry or deletion, so an old in-flight response cannot match a new entry
-by accident. Perform the comparison and write atomically, minimizing time in the
-cache transaction and preparing encoded data beforehand; never hold a transaction
-across HTTP or an `await`. Large paginated entries may still require disk I/O while
-the transaction is held, so benchmark contention rather than assuming it is
-negligible. Report cache transaction failures explicitly. This permits duplicate
-network requests; it does not coordinate same-key fetches.
+removed the entry, re-read it and use it if fresh, or revalidate or refresh the current
+entry under its applicable policy within the existing retry budgets. Versions must
+distinguish replacement entries even after expiry or deletion, so an old in-flight
+response cannot match a new entry by accident. Perform the comparison and write
+atomically, minimizing time in the cache transaction and preparing encoded data
+beforehand; never hold a transaction across HTTP or an `await`. Large paginated
+entries may still require disk I/O while the transaction is held, so benchmark
+contention rather than assuming it is negligible. Report cache transaction failures
+explicitly. This permits duplicate network requests; it does not coordinate same-key
+fetches.
 
-Separate HTTP freshness from disk retention so stale entries can remain retrievable
-for conditional revalidation. `diskcache-oxide` hides entries after their storage TTL
+Before a queued cacheable GET or page attempt is sent, including after scheduler or
+rate-limit waits, recheck the logical request's cache entry. If another worker has
+published a fresh, usable complete entry, return it instead of sending that attempt;
+perform the required local authorization check for protected entries. For paginated
+requests, use the complete entry rather than mixing it with pages already fetched,
+and cancel and clean up any outstanding page work under the cancellation rules.
+Release any rate reservation for an attempt known not to have been sent; preserve
+reservations for requests that may already have been sent. A cache check or a
+released unsent attempt is not an ESI request start. Surface cache and reservation
+storage failures explicitly. This recheck reduces avoidable duplicate requests but
+does not provide same-key single-flight coordination: overlapping requests and
+workers using different caches can still send duplicates.
+
+Separate HTTP freshness from disk retention so stale non-paginated entries can remain
+retrievable for conditional revalidation. `diskcache-oxide` hides entries after their storage TTL
 expires, so do not use the HTTP freshness lifetime as the storage TTL. Store HTTP
 freshness metadata in the entry and set disk retention to 30 days after a successful
 cache write, resetting that period after a successful revalidation or replacement.
@@ -853,25 +870,34 @@ is absent or invalid, use a valid `Cache-Control: max-age` to
 determine freshness, accounting for HTTP response age rather than assuming the
 response was generated when received. Report malformed freshness metadata and use
 the valid alternative when available. If neither source supplies usable freshness,
-retain the response only when it has an ETag or Last-Modified validator; revalidate
-it before every reuse. If neither freshness nor a validator is available, treat the
-response as `not-cacheable`. A matching 304 can still confirm a retained stale body
-without making it fresh for a later request. Expose a derived expiry in `expires_at`
-when freshness comes from `max-age`; otherwise use `null` when unavailable.
+retain a non-paginated response only when it has an ETag or Last-Modified validator;
+revalidate it before every reuse.
+If neither freshness nor a usable validator is available, treat the response as
+`not-cacheable`. A matching 304 can still confirm a retained stale non-paginated body
+without making it fresh for a later request. X-Pages collections instead use page 1's
+freshness metadata and fetch the complete collection when stale; page 1 validators
+alone cannot validate the combined data. Expose a derived expiry in `expires_at` when
+freshness comes from `max-age`; otherwise use `null` when unavailable.
 
-Honor `Cache-Control: no-store` by not retaining the response. A `no-cache`
-response must be revalidated before every reuse, even if `Expires` is still in the
-future; if there is no validator, it cannot be reused from the cache. This choice
-can cause a request before the ESI `Expires` time when the headers conflict, and
-therefore carries the risk identified in ESI's caching guidance. If effective
-headers after a 304 make an existing entry non-cacheable, do not retain or reuse
-that entry for subsequent requests.
+For single responses, honor `Cache-Control: no-store` by not retaining the response.
+For an X-Pages collection, apply only page 1's `Cache-Control` directives to the
+combined entry and ignore those of subsequent pages. This deliberately accepts that
+the entry may contain data from a later page marked `no-store`, contrary to
+[HTTP caching rules](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.5).
+A `no-cache` response must be revalidated before every reuse, even if `Expires` is
+still in the future; if there is no validator, it cannot be reused from the cache.
+An X-Pages collection with page 1 `no-cache` cannot use page 1 validators to
+revalidate the entire collection and must be fetched in full before reuse.
+This choice can cause a request before the ESI `Expires` time when the headers
+conflict, and therefore carries the risk identified in ESI's caching guidance. If
+effective headers after a 304 make an existing entry non-cacheable under these rules,
+do not retain or reuse that entry for subsequent requests.
 
-The cache entry must retain ETag and Last-Modified values when supplied by ESI so an
-expired entry can be revalidated with conditional HTTP headers. A 304 response must
-merge only revalidation metadata into the existing entry; the public result should
-return the complete prior body and preserve any response data semantics expected by
-consumers.
+For non-paginated responses, the cache entry must retain ETag and Last-Modified values
+when supplied by ESI so an expired entry can be revalidated with conditional HTTP
+headers. A 304 response must merge only revalidation metadata into the existing entry;
+the public result should return the complete prior body and preserve any response data
+semantics expected by consumers.
 
 For header merging, apply HTTP cache revalidation semantics: fields present in the 304
 response replace fields with the same name in the cached 200 response, while fields
@@ -1064,29 +1090,23 @@ that a header is present or absent.
 - Cache the complete combined result under one logical request key, excluding the
   internally generated `page` parameter. A fresh hit retrieves the complete result
   with one cache lookup and no network requests.
+- Use only page 1's `Cache-Control` directives for the combined entry, including
+  when later pages specify `no-store` or `no-cache`; the accepted standards exception
+  is described above.
 - Publish a combined entry only after all required pages succeed. A failed, cancelled,
   or incomplete fetch must not replace a complete cached entry or be cached as a
   complete result; return the failure according to the public result policy.
-- Preserve page order and enough per-page data and metadata inside the combined entry
-  to revalidate safely, including decoded page data, page boundaries, validators,
-  freshness information, and page-count metadata where available. Do not treat one
-  page's ETag as a validator for the whole collection.
-- Consider the combined entry fresh only while every required page is fresh. On
-  revalidation, apply a 304 only to the matching page, retaining that page's body and
-  merging its headers. If a page's cached data is not confirmed unchanged, fetch the
-  complete collection and replace the combined entry only after success. If a stale
-  page has no validator, fetch it normally to determine whether a complete refresh is
-  required. The public `expires_at` comes from page 1 and does not guarantee every
-  other page remains fresh until then.
-- Detect changes in page count from applicable response metadata. A 304 may retain a
-  valid cached `X-Pages` value when the header is absent from the 304 itself. If an
-  effective `X-Pages` value is missing or invalid, fail the logical request and report
-  the affected page. If valid counts or pagination metadata are inconsistent, discard
-  the candidate update and refetch the collection rather than publishing a potentially
-  incomplete result. A failed revalidation is reported; it must not make an
-  incomplete result appear successful.
-- Compare each page's effective `Last-Modified` with page 1's, including cached headers
-  merged with 304 headers during revalidation. The
+- Store the combined decoded data and page 1's metadata, including the page count,
+  rather than page boundaries or other pages' validators. Use page 1's freshness
+  metadata for the combined entry. When it is stale, download the whole collection
+  without conditional page requests; do not infer that a 304 for page 1 validates
+  the other pages. This supersedes the earlier per-page revalidation design.
+- Detect changes in page count from response metadata. If an `X-Pages` value is
+  missing or invalid, fail the logical request and report the affected page. If
+  valid counts or pagination metadata are inconsistent, discard the candidate update
+  and refetch the collection rather than publishing a potentially incomplete result.
+  A failed refresh must not make an incomplete result appear successful.
+- Compare each page's `Last-Modified` with page 1's during the full download. The
   [ESI caching guidance](https://developers.eveonline.com/docs/services/esi/best-practices/#caching)
   says paginated pages should have the same `Last-Modified` value. A mismatch fails
   the collection attempt: cancel remaining pages, discard that attempt, and retry
@@ -1094,9 +1114,8 @@ that a header is present or absent.
   mismatched attempts or publish a mismatched aggregate.
 - Missing or invalid effective `Last-Modified` on any required page fails the
   logical request. Cancel outstanding pages, report the affected pages and reason,
-  and do not publish or return a successful aggregate. A 304 may retain a valid cached
-  value when the header is absent from the 304 itself. Equal values are a useful
-  check, not proof of snapshot consistency.
+  and do not publish or return a successful aggregate. Equal values are a useful check,
+  not proof of snapshot consistency.
 - Replace the combined entry as one cache value only after a complete refresh. As with
   the initial multi-page fetch, page responses may represent different moments in time;
   do not claim snapshot consistency unless ESI provides it.
@@ -1203,8 +1222,8 @@ processes and restarts:
   out-of-order response from shortening a newer cooldown.
 - Track the schema-defined floating-window rate-limit group and applicable identity,
   using ESI's documented bucket scope rather than assuming that the HTTP cache's
-  credential-name key is the rate-limit identity. Account conservatively for costs
-  not known until responses arrive and for requests interrupted after sending.
+  credential ID and character ID are the rate-limit identity. Account conservatively
+  for costs not known until responses arrive and for requests interrupted after sending.
 - Persist applicable 429 `Retry-After`, 420 error-limit resets, and the one-minute
   suspected Monolith route cooldown. Store restart-safe UTC deadlines, relying on the
   stated system-clock assumption.
@@ -1657,7 +1676,7 @@ The HTTP cache should follow the diskcache-oxide usage model:
   replace an unavailable cache with a `NullCache`;
 - set a request-path timeout near 1 second;
 - track HTTP freshness separately from a bounded disk retention `expire`, so stale
-  entries remain available for 304 revalidation;
+  non-paginated entries remain available for 304 revalidation;
 - use `msgspec.Struct` serialization or a registered exact type, never pickle arbitrary
   application objects in the shared cache;
 - keep no cache state in a network filesystem;
@@ -1759,11 +1778,10 @@ tests are established.
 - [ ] Implement the public `run` interface for single and batch execution.
 - [ ] Implement X-Pages pagination and explicitly reject operations whose metadata
   identifies a different, unsupported pagination strategy.
-- [ ] Cache complete X-Pages results as one logical entry, including per-page
-  revalidation metadata, and test fresh hits, 304/200 refresh, page-count changes,
-  failures, and cancellation.
+- [ ] Cache complete X-Pages results as one logical entry with page 1 metadata, and
+  test fresh hits, full stale refresh, page-count changes, failures, and cancellation.
 - [ ] Test `Last-Modified` agreement, mismatches, missing or invalid values, and
-  mismatches after 304 revalidation.
+  mismatches during full collection refresh.
 - [ ] Integrate schema-derived rate-limit policy.
 - [ ] Implement and test persistent, atomic local rate-limit state shared across
   CLI and API invocations using the same compatible cache, including cooldowns and
@@ -1881,11 +1899,15 @@ Maintain tests for behavior at these boundaries:
 - configurable in-flight and paced request-start limits, including page requests,
   retries, cache hits, independent instances, and shared schema-defined bucket
   restrictions where the state directory is shared;
-- decoded JSON cache entries, including JSON null and paginated page boundaries,
-  round trips, cache hits, and 304 revalidation without changing response data;
+- decoded JSON cache entries, including JSON null and combined paginated data,
+  round trips, cache hits, and non-paginated 304 revalidation;
 - competing cache writes and revalidations, including an old 304 arriving after a
   replacement, entry expiry or deletion while a fetch is in flight, version reuse
   prevention, and explicit transaction failures;
+- cache rechecks after network admission waits, including another worker publishing
+  a fresh complete paginated entry, local authorization checks, cleanup of
+  outstanding pages, release of definitely unsent reservations, and permitted
+  overlapping fetches;
 - contention benchmarks for atomic publication of large paginated cache entries;
 - independent HTTP freshness and 30-day disk retention, including retention renewal
   after revalidation, expiry after unused retention, hits that do not extend it, and
@@ -1896,6 +1918,8 @@ Maintain tests for behavior at these boundaries:
   for `no-cache`;
 - `no-store` and `no-cache`, including a future `Expires`, absent validators, and
   304 responses that make a previously stored entry non-cacheable;
+- X-Pages cache-control decisions based on page 1 even when later pages specify
+  `no-store` or `no-cache`;
 - supported and unsupported `Vary`, multiple case-insensitive fields, `Vary: *`,
   effective 304 headers, `not-cacheable` status, and warning details without header
   values or tokens;
@@ -1906,7 +1930,8 @@ Maintain tests for behavior at these boundaries:
 - malformed or non-JSON responses where JSON is expected fail without being cached;
   valid bodyless 204 responses are not treated as malformed JSON;
 - X-Pages discovery, scheduling, partial failure, and result grouping; missing or
-  invalid page counts, cached counts retained after 304, and routes without X-Pages;
+  invalid page counts, cached page counts on hits, full stale refresh, and routes
+  without X-Pages;
 - explicitly unsupported identified pagination strategies without reporting partial
   results as complete, while ordinary non-paginated operations continue to work;
 - useful failure messages after retry exhaustion, and no successful or cached
@@ -2016,8 +2041,9 @@ The rewrite is complete when:
   including cache read/write, schema, rate-limit, and authentication storage
   failures; accept backend-reported misses for missing or cut-short large-value
   files as documented above;
-- stale cache entries can be revalidated with ETag and Last-Modified, and valid 304
-  responses return the prior body rather than an empty or failed response;
+- stale non-paginated cache entries can be revalidated with ETag and Last-Modified,
+  and valid 304 responses return the prior body rather than an empty or failed
+  response; stale X-Pages entries require a complete download;
 - cache keys are deterministic strings and never contain access tokens;
 - X-Pages pagination is schema-selected and covered by tests;
 - missing or invalid effective `X-Pages` values fail requests for routes using that
