@@ -154,6 +154,11 @@ exclusive with the newer bucket headers. See
 Some routes also have server-side Monolith limits. ESI documents 429 or 520
 responses without the usual rate-limit headers, shared quotas, and limits that
 can change without notice. Missing headers alone do not prove a Monolith limit.
+For documented 520 examples, the outer JSON `error` field is a Python-like
+string containing labels such as `ConStopSpamming` or `MailStopSpamming` and a
+`remainingTime` in 100-nanosecond ticks, potentially with a trailing `L`. It is
+not JSON and must not be evaluated as code. See
+[Monolith rate limits](https://developers.eveonline.com/docs/services/esi/rate-limiting/#monolith-rate-limits).
 On 2026-12-10, the documentation listed market history at 100 requests per
 minute per source IP, while the `2026-11-19` schema lacked an `x-rate-limit`
 extension for that operation. Do not treat either a historical figure or an

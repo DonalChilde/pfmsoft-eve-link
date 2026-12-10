@@ -327,7 +327,11 @@ values inside a supplied JSON object or array are validated.
 supplied `X-Compatibility-Date` header. Eve-link also owns `Authorization` and
 conditional cache headers, which must not be supplied by callers. `User-Agent` is
 also runtime-owned; embedding applications supply optional host identification
-through the public API rather than a request header.
+through the public API rather than a request header. For a rejected caller-supplied
+`Authorization` header, redact its value in the submitted request copied into the
+result and in diagnostics. Match the header name case-insensitively and redact every
+case variant, including in otherwise invalid records. Preserve the input index and
+other submitted fields.
 
 When `Accept-Language` or `X-Tenant` is omitted, use the selected operation
 schema's declared default, if present, rather than a hard-coded value. Include
@@ -456,8 +460,9 @@ values. The CLI also reports warnings on stderr, including in quiet mode.
 
 The index is zero-based in input order, regardless of completion order. Copy the
 submitted request rather than the normalized request, preserving its supplied fields
-and `user_data` without adding defaults. Do not include runtime tokens. A paginated
-request produces one combined result, not a result per page.
+and `user_data` without adding defaults, except for redacted caller-supplied
+`Authorization` header values. Do not include runtime tokens. A paginated request
+produces one combined result, not a result per page.
 Successful responses include `http_status`, `received_at`, `expires_at`, and
 `cache_status` by default. A successful bodyless 204 has `data: null`; preserve
 ordinary JSON values, including JSON `null` and empty arrays, unchanged. The HTTP
@@ -536,6 +541,19 @@ JSON array is incomplete if interrupted before its closing bracket. Use bounded
 in-flight work and output backpressure for large batches rather than buffering all
 responses. Continue processing requests that can finish even if others fail, and
 return a nonzero CLI exit code if any request fails.
+
+For `run` and `validate`, stream file output to a temporary sibling and atomically
+publish it once the output has been finalized. Refuse an existing destination
+without `--overwrite`, and check the destination before starting request execution.
+Also enforce no-clobber atomically at publication, since another process may create
+the destination after the initial check. With `--overwrite`, preserve the old file
+until the replacement is ready. Report creation, write, and publication failures
+explicitly. A successfully finalized file is published even when individual results
+failed or graceful Ctrl-C produced cancellation records; retain the corresponding
+nonzero exit status. If an invocation-level failure occurs after accepting work,
+publish the completed and cancelled results if the output can be finalized.
+Stdout remains a direct stream. Forced termination or an output failure can leave a
+temporary file without publishing a destination.
 
 ### Known Gaps
 
@@ -893,6 +911,15 @@ conflict, and therefore carries the risk identified in ESI's caching guidance. I
 effective headers after a 304 make an existing entry non-cacheable under these rules,
 do not retain or reuse that entry for subsequent requests.
 
+When a complete successful refresh is non-cacheable, atomically remove the old entry
+if its version still matches the one refreshed, then return the new response with
+`cache_status: "not-cacheable"`. This includes a new 200 with `no-store` or
+unsupported `Vary`, and a successful 204. Apply the X-Pages page 1 `Cache-Control`
+rule above. If another worker changed the entry, do not delete that newer version;
+use the existing version-conflict policy. Report cache transaction or removal
+failures explicitly. An incomplete or failed paginated fetch remains a failure and
+does not replace the complete old entry.
+
 For non-paginated responses, the cache entry must retain ETag and Last-Modified values
 when supplied by ESI so an expired entry can be revalidated with conditional HTTP
 headers. A 304 response must merge only revalidation metadata into the existing entry;
@@ -951,9 +978,12 @@ Create separate structures where state differs:
 
 Keep raw JSON parsing behind an explicit decode boundary. Prefer `convert`, strict
 schema-defined validation, and `Decoded`/`ValidationError` handling over
-Pydantic-internal magic. Serialization must never include access tokens. Treat
-authorization data as write-only runtime state and replace or omit it before response
-objects cross a public or disk boundary.
+Pydantic-internal magic. Serialization must never include runtime access tokens or
+caller-supplied `Authorization` header values, including in invalid-record diagnostics.
+Treat runtime authorization data as write-only state and replace or omit it before
+response objects cross a public or disk boundary. Opaque caller data, including
+`user_data` and request bodies, is not inspected for arbitrary secrets; callers are
+responsible for what they place in fields returned in results.
 
 Eve-link's own configuration uses `python-dotenv` and typed `msgspec` TOML decoding
 instead of `pydantic-settings`. Dependencies may still use Pydantic until their own
@@ -1038,6 +1068,9 @@ For the rewrite baseline:
 - construct all page requests deterministically;
 - validate page query behavior before scheduling;
 - keep page-number values out of user-provided query parameters;
+- combine page data in ascending page-number order regardless of completion order,
+  preserving each page's item order and duplicates; return the same ordering on a
+  cache hit;
 - return one successful logical response only when every required page succeeds and
   has a valid `Last-Modified` value consistent with the other pages;
 - Treat missing pages or inconsistent `Last-Modified` values as a failed collection
@@ -1085,6 +1118,12 @@ same `Last-Modified` on pages 1 and 2. Both responses also included `ETag` and
 remain authoritative for the actual response; schema declarations alone do not prove
 that a header is present or absent.
 
+ESI suggests avoiding collection downloads close to expiry. For the initial rewrite,
+do not add a pre-download wait based on page 1's remaining freshness. Instead, detect
+inconsistent pages and use the bounded collection-restart policy below. This accepts
+the risk of wasted page requests or retry exhaustion when the dataset changes during
+a download.
+
 #### Caching X-Pages results
 
 - Cache the complete combined result under one logical request key, excluding the
@@ -1101,6 +1140,11 @@ that a header is present or absent.
   metadata for the combined entry. When it is stale, download the whole collection
   without conditional page requests; do not infer that a 304 for page 1 validates
   the other pages. This supersedes the earlier per-page revalidation design.
+- Do not impose an application-level size cap on a combined collection in the initial
+  rewrite. Bounded scheduling and input buffering limit concurrent work, not the
+  memory required for one complete decoded result or its serialization. Document that
+  a sufficiently large result may exhaust memory, and an operating-system termination
+  may prevent any normal error result. Benchmark representative large collections.
 - Detect changes in page count from response metadata. If an `X-Pages` value is
   missing or invalid, fail the logical request and report the affected page. If
   valid counts or pagination metadata are inconsistent, discard the candidate update
@@ -1112,6 +1156,11 @@ that a header is present or absent.
   the collection attempt: cancel remaining pages, discard that attempt, and retry
   the complete collection within the request's retry budget. Never combine pages across
   mismatched attempts or publish a mismatched aggregate.
+- For a mismatch restart, use the normal randomized backoff without waiting for page
+  1's `Expires`, even if it is still in the future. Ignore later pages' `Expires`
+  values. Pages are expected to share page 1's expiry, but that is not a verified
+  guarantee. This deliberately accepts the risk of fetching before ESI's advertised
+  expiry and conflicts with ESI's general caching guidance.
 - Missing or invalid effective `Last-Modified` on any required page fails the
   logical request. Cancel outstanding pages, report the affected pages and reason,
   and do not publish or return a successful aggregate. Equal values are a useful check,
@@ -1160,6 +1209,11 @@ notice. The `2026-11-19` schema did not provide an `x-rate-limit` extension for 
 operation. The user reports achieving 600 market-history fetches per minute; this
 observation is not a guaranteed limit or a controlled benchmark.
 
+The same documentation describes Monolith 520 responses with labels such as
+`ConStopSpamming` and `MailStopSpamming`. Their outer JSON `error` field contains a
+Python-like string; the documented `remainingTime` is in 100-nanosecond ticks and
+may include a trailing `L`. Do not evaluate the field as code.
+
 Treat documented Monolith figures as informative warnings, not authoritative fixed
 quotas or automatic hard caps. Do not substitute the observed 600 per minute as a
 new assumed limit. Continue to honor actual server responses and the existing 420/429
@@ -1193,11 +1247,26 @@ can reuse successful cached GET results without sending those hits to ESI; never
 failed or incomplete paginated results as successes. Retry limits and delay policy
 remain separate decisions.
 
+Use bounded lookahead for streamed input rather than a disk-backed input queue.
+Schedule eligible work already read without waiting for an unrelated blocked bucket,
+subject to output backpressure. If the bounded buffer fills with blocked requests,
+later unread requests can be delayed even when their buckets are available. Do not
+read an unbounded stream merely to discover eligible work farther ahead.
+
+When no bucket is known for a route, use the configured local scheduler and any
+applicable known cooldowns; do not invent or configure a fallback bucket quota.
+Continue to report 420/429 and apply the existing response-driven cooldown rules.
+Learn a previously unknown bucket from valid response headers and share the
+observation through the compatible rate-state cache for subsequent requests.
+Requests sent before discovery may not be fully accounted for, so learning reduces
+risk but does not guarantee avoidance of 429s. Report invalid or incomplete bucket
+headers when they are present without inventing a limit; an unknown route with no
+bucket headers is not itself an error.
+
 The HTTP subsystem should support:
 
 - per-group or per-identity limiters;
-- an initial conservative default only as a configurable fallback;
-- concurrency and burst configuration;
+- configurable concurrency and paced request starts;
 - response-header observation;
 - delay and retry scheduling;
 - no automatic infinite retry;
@@ -1224,9 +1293,41 @@ processes and restarts:
   using ESI's documented bucket scope rather than assuming that the HTTP cache's
   credential ID and character ID are the rate-limit identity. Account conservatively
   for costs not known until responses arrive and for requests interrupted after sending.
+- Store valid response-observed route-to-group and limit information in the shared
+  state cache and apply it to subsequent requests, including when the selected schema
+  does not specify a bucket. Associate observations with the request's operation and
+  compatibility date, while coordinating usage by the actual group and applicable
+  identity rather than splitting the bucket by date. Reconcile conflicts with schema
+  or other observations conservatively and report them.
+- When a route's schema and valid response observations identify different groups,
+  warn and apply every conflicting group to subsequent network requests for that
+  route. Reserve capacity atomically against each distinct applicable group before
+  sending and account for the request conservatively in each. Keep the groups'
+  ledgers distinct; do not apply one group's remaining-token observation to another.
+  This may unnecessarily delay other routes sharing those groups. Requests sent
+  before the conflict was discovered may not be fully accounted for.
+- Retire a conflicting assignment for new requests only after a freshly published
+  schema for that compatibility date and a valid response agree on the group. The
+  confirming request must start after publication and use that published snapshot;
+  an older in-flight response must not resolve the conflict. Apply this resolution
+  only to the matching operation and snapshot, and retain conflicts still relevant
+  to older pinned snapshots. Keep existing usage and reservations in each ledger
+  until they naturally expire. ESI can change again after agreement, so subsequent
+  conflicting observations must be handled and reported under the same rules.
+- For unauthenticated requests, use one shared public identity per rate-limit group
+  and compatible state cache instead of discovering the externally visible IP. This
+  conservatively combines workers with different egress IPs using that cache. Workers
+  using separate state caches remain uncoordinated even if they share an ESI source IP.
 - Persist applicable 429 `Retry-After`, 420 error-limit resets, and the one-minute
   suspected Monolith route cooldown. Store restart-safe UTC deadlines, relying on the
   stated system-clock assumption.
+- A 420 with a valid error-limit reset pauses new ESI sends across the compatible
+  shared state cache until the reset, regardless of route, credential, or bucket.
+  The affected request fails without retry; fresh cache hits and already-sent
+  requests remain unaffected. Workers on different egress paths may be paused
+  unnecessarily. Check the shared cooldown atomically with rate admission without
+  holding a transaction while sending; an already-admitted request may race with
+  a newly observed 420.
 - On a state-store failure, explicitly report an actionable error and do not send
   network requests that depend on the unavailable state. A fresh HTTP cache hit can
   still be served if it does not depend on the failed store.
@@ -1245,13 +1346,15 @@ cross-format coordination is required for the initial rewrite. This is a known
 rate-limit risk, not proof that no earlier usage occurred. Never clean up an old
 format while workers that use it are running.
 
-For schema-defined floating-window buckets, use a persistent reservation ledger:
+For schema-defined or response-learned floating-window buckets, use a persistent
+reservation ledger:
 
-Store one record per real ESI bucket, keyed by its rate-limit group and applicable
-ESI identity, without separating it by compatibility date. The record contains
-timestamped usage costs, in-flight reservations with internal IDs and restart-safe
-timeout deadlines, applicable limits, and relevant server observations. Store route
-and error-limit cooldowns as separate records keyed by their actual scope. Use
+Store one record per rate-limit group and applicable identity, without separating it
+by compatibility date. For unauthenticated traffic, the shared public identity may
+combine multiple real ESI buckets. The record contains timestamped usage costs,
+in-flight reservations with internal IDs and restart-safe timeout deadlines,
+applicable limits, and relevant server observations. Store route and error-limit
+cooldowns as separate records keyed by their actual scope. Use
 diskcache-oxide-supported values and avoid storing access tokens.
 
 Use short atomic transactions to check every applicable window and reserve capacity,
@@ -1262,22 +1365,23 @@ or in-flight reservations. If a changed window extends beyond already expired hi
 apply the retained history and server feedback as described below.
 
 1. Before sending a network request, atomically reserve a conservative token cost in
-   the applicable bucket. If capacity is insufficient, wait until reservations expire
-   or the request is cancelled; never hold a transaction while waiting or sending.
+   each distinct applicable bucket. If capacity is insufficient, wait until
+   reservations expire or the request is cancelled; never hold a transaction while
+   waiting or sending.
 2. After receiving a response, reconcile the reservation with the reported cost and
    applicable ESI headers. The current ESI documentation specifies 2 tokens for 2xx,
    1 for 3xx, 5 for most 4xx excluding 429, and 0 for 5xx. Keep costs and window
    behavior grounded in current ESI documentation and schema metadata, not an
    assumed fixed rate.
-3. On 420 or 429, fail the affected logical request and atomically record the
-   applicable cooldown
-   for subsequent work. An older response must not shorten an existing cooldown.
+3. On 420 or 429, fail the affected logical request and atomically record any
+   applicable known cooldown for subsequent work. An older response must not shorten
+   an existing cooldown.
 4. If a request is interrupted after it may have been sent, conservatively retain its
    uncertain reservation until it expires. Do not assume ESI never received it.
 5. Serve fresh HTTP cache hits without reserving tokens because they do not contact
    ESI.
 
-Reserve 5% of each schema-defined bucket's maximum token capacity as unused headroom:
+Reserve 5% of each known bucket's maximum token capacity as unused headroom:
 local reservations must not consume that margin. Account for integer token costs
 conservatively, and report a configuration or policy error rather than waiting
 forever if a request cannot fit within the usable capacity. This is a capacity margin,
@@ -1289,6 +1393,16 @@ Treat server headers as observations of server state: concurrent or external cli
 can change the bucket. Apply these reconciliation rules:
 
 - Reconcile a known response cost with the reservation using ESI's reported cost.
+- Retain each valid `X-Ratelimit-Remaining` as an admission cap for the reported
+  bucket, so it constrains capacity whenever it is lower than the local estimate,
+  even if local reservations expire later. Respect the existing 5% headroom and
+  conservatively account for local in-flight and subsequent requests that may not be
+  reflected in that observation; when uncertain, double-count rather than assume
+  they were included. Retain the restriction for a full applicable bucket window
+  after receiving the observation, using restart-safe timestamps. Do not extend an
+  older restriction merely because another response arrives; evaluate still-active
+  restrictions conservatively. This may delay work longer than necessary and cannot
+  account for external requests made after the observation.
 - On a timeout or interruption where a request may have been sent, retain the
   worst-case reservation until one full rate-limit window after the request timeout,
   plus 5 seconds. After a crash, use the stored timeout deadline as the starting point.
@@ -1297,8 +1411,16 @@ can change the bucket. Apply these reconciliation rules:
   conservative accounting rather than assuming capacity.
 - For a suspected Monolith 429 without a usable cooldown, apply the one-minute
   affected-route fallback. Do not claim that missing headers prove the cause.
-- If a 420 reset is missing or invalid, fail affected network work and report the
-  missing information rather than guessing a cooldown.
+- If a 429 provides a valid `Retry-After` but neither its response nor known
+  metadata identifies a group, apply the reported cooldown to the affected route
+  across workers sharing the state cache. Key this conservative route cooldown by
+  HTTP method and schema path template, across path values, credentials, and
+  compatibility dates; allow unrelated routes to proceed. The underlying unknown
+  ESI bucket could include other routes, which may still receive 429 responses.
+- If a 420 reset is missing or invalid, fail the affected request and explicitly
+  report the missing or invalid reset. Do not guess a cooldown or create an
+  indefinite shared block; allow subsequent requests to try, subject to any
+  independently known cooldowns. This accepts the risk of repeated 420 responses.
 - Never let an older observation increase available capacity or shorten a cooldown.
 
 Test restart-safe timeout deadlines and benchmark realistic bucket sizes: updating a
@@ -1355,25 +1477,39 @@ Initial investigation on 2026-12-10:
 - For 429 and 420, fail the affected logical request without retrying it. Preserve
   the error and respect `Retry-After` or the reported error-limit reset for subsequent
   network work in the applicable scope.
-- For a suspected Monolith limit without usable cooldown headers, apply a one-minute
+- For a suspected Monolith 429 without usable cooldown headers, apply a one-minute
   fallback cooldown to the affected route. Clearly log the response status, operation,
   missing or invalid headers, and cooldown.
-- For GET timeouts, connection failures, and selected transient 5xx responses, use
-  bounded backoff; use jitter for transient server errors.
+- Recognize documented Monolith throttling labels in 520 responses before applying
+  the generic 5xx retry policy. Fail the affected request without retry, report the
+  throttling, and use a valid reported remaining time for subsequent work. Parse the
+  error field as untrusted data, never as executable code; convert documented ticks
+  without shortening the reported wait. Apply the cooldown to the affected HTTP
+  method and schema path template for that character, across credential sets and
+  compatibility dates sharing the state cache; other characters and routes can
+  continue. If the character identity is unavailable, apply it to that route across
+  characters. If no usable duration is reported, use a one-minute fallback and warn;
+  honor any longer valid server-provided wait. Other 520 responses follow the
+  general 5xx policy below.
+- For GET timeouts, connection failures, and HTTP 500, 502, 503, or 504 responses,
+  use bounded backoff; use jitter for transient server errors. Other 5xx statuses,
+  including unrecognized 520 responses, fail without automatic retry. Classify the
+  HTTP status independently of whether an error response body is valid JSON.
 - Token refresh is the responsibility of eve-auth, not eve-link. When reacquiring
   after an applicable token rejection, request `min_seconds=1200` for now. The next
   eve-auth refactor is expected to support forced refresh with `min_seconds=-1`; do
   not assume the current implementation supports that sentinel.
-- After an applicable token rejection on a GET, retry that HTTP request at most once
-  for authentication, and only if eve-auth returns a different access token.
-  If reacquisition fails, the token is unchanged, or the retry fails, report the error.
-  This retry also consumes the normal page/request and logical-request retry budgets.
-  Do not treat every authorization failure as an expired token or automatically retry
-  non-idempotent operations.
+- Treat HTTP 401 on an authenticated GET as an applicable token rejection, even if
+  `WWW-Authenticate` is absent. Retry that HTTP request at most once for
+  authentication, and only with a different access token. If reacquisition fails,
+  the token is unchanged, or the retry fails, report the error. This retry also
+  consumes the normal page/request and logical-request retry budgets. A 401 does not
+  prove the token expired. Do not trigger authentication reacquisition or retry in
+  response to a 403, a public request, or a non-GET operation.
 - If a 304 cannot be paired with a usable cached body, retry once without conditional
   headers.
 - Retry X-Pages `Last-Modified` mismatches by restarting the complete collection,
-  subject to the budget and the ESI cache policy.
+  subject to the budget and the explicit early-refetch exception above.
 - Do not retry validation errors or missing permissions. Do not automatically retry
   potentially non-idempotent operations without a policy that accounts for ambiguous
   outcomes.
@@ -1825,6 +1961,10 @@ Maintain tests for behavior at these boundaries:
 - msgspec decode/encode and unknown-field handling;
 - single and batch JSON/JSONL combinations, opaque and duplicate `user_data` values,
   input/result correlation, streaming and out-of-order completion;
+- atomic `run` and `validate` file output, including refusal to clobber without
+  `--overwrite`, a destination created during execution, preservation of an existing
+  file until publication, partial request failures, graceful cancellation, and
+  explicit write or publication failures;
 - the single public execution method with individual, iterable, and async-stream
   inputs, streamed results, progress snapshots, and cancellation;
 - validation with the same input forms and streamed per-request results, without
@@ -1852,7 +1992,9 @@ Maintain tests for behavior at these boundaries:
 - omitted and null request bodies, required body errors, and schema validation of
   supplied JSON arrays and objects;
 - case-insensitive schema-validated request headers, including referenced parameters,
-  conflicting duplicate names, and rejection of runtime-managed headers;
+  conflicting duplicate names, rejection of runtime-managed headers, and redaction of
+  all supplied `Authorization` case variants from results and diagnostics, including
+  otherwise invalid records;
 - default and host-augmented ESI User-Agent headers for requests and schema fetches,
   including rejection of invalid host header values;
 - nested host identification passed to the refactored eve-auth API when supported,
@@ -1899,6 +2041,19 @@ Maintain tests for behavior at these boundaries:
 - configurable in-flight and paced request-start limits, including page requests,
   retries, cache hits, independent instances, and shared schema-defined bucket
   restrictions where the state directory is shared;
+- bounded streaming lookahead schedules already-read eligible work around blocked
+  buckets, but does not consume unbounded input to reach later eligible requests;
+- routes with no known bucket use scheduler limits and applicable known cooldowns
+  without an invented fallback quota;
+- valid response headers teach an unknown route's bucket to workers sharing the state
+  cache; cover incomplete headers, schema conflicts, concurrent discovery, and the
+  possibility of unaccounted requests sent before discovery;
+- a route with conflicting schema and response group names reserves against each
+  distinct group atomically, accounts for its requests conservatively in both,
+  warns about the conflict, and keeps per-group observations separate;
+- retire a conflicting group only after a fresh schema and a subsequent response
+  using that snapshot agree, including older in-flight responses, pinned older
+  snapshots, preserved reservations, and renewed conflicts;
 - decoded JSON cache entries, including JSON null and combined paginated data,
   round trips, cache hits, and non-paginated 304 revalidation;
 - competing cache writes and revalidations, including an old 304 arriving after a
@@ -1909,6 +2064,9 @@ Maintain tests for behavior at these boundaries:
   outstanding pages, release of definitely unsent reservations, and permitted
   overlapping fetches;
 - contention benchmarks for atomic publication of large paginated cache entries;
+- bounded page scheduling and a representative large combined-result memory and
+  serialization benchmark, without treating bounded scheduling as a bound on the
+  size of an individual result;
 - independent HTTP freshness and 30-day disk retention, including retention renewal
   after revalidation, expiry after unused retention, hits that do not extend it, and
   an ordinary miss after eviction or retention expiry even if freshness was longer;
@@ -1918,6 +2076,9 @@ Maintain tests for behavior at these boundaries:
   for `no-cache`;
 - `no-store` and `no-cache`, including a future `Expires`, absent validators, and
   304 responses that make a previously stored entry non-cacheable;
+- a complete non-cacheable refresh removes only the old matching cache version and
+  returns `not-cacheable`; cover `no-store`, unsupported `Vary`, 204, competing
+  replacement, transaction failures, and the X-Pages page 1 policy;
 - X-Pages cache-control decisions based on page 1 even when later pages specify
   `no-store` or `no-cache`;
 - supported and unsupported `Vary`, multiple case-insensitive fields, `Vary: *`,
@@ -1932,29 +2093,59 @@ Maintain tests for behavior at these boundaries:
 - X-Pages discovery, scheduling, partial failure, and result grouping; missing or
   invalid page counts, cached page counts on hits, full stale refresh, and routes
   without X-Pages;
+- X-Pages responses completing out of order are combined in page-number order,
+  preserving within-page order and duplicates both initially and on a cache hit;
 - explicitly unsupported identified pagination strategies without reporting partial
   results as complete, while ordinary non-paginated operations continue to work;
 - useful failure messages after retry exhaustion, and no successful or cached
   aggregate from missing or inconsistent pages;
+- X-Pages downloads started near page 1 expiry without a special pre-download wait,
+  including a mismatch that triggers the bounded collection-restart policy;
+- mismatch restarts after the configured backoff even if page 1 has not expired,
+  ignoring other pages' expiry values;
 - X-Pages mismatch retries restart the full collection without mixing attempts;
 - per-page and collection-restart caps and the 100-event per-request budget,
   including page allowance resets on restart, independent batch requests,
   concurrent retries, and collections with more than 100 pages;
 - retry delay ranges and longer server-provided waits, without real sleeps;
+- GET retries for 500, 502, 503, and 504, including non-JSON error bodies; no
+  automatic retry for other 5xx statuses or potentially non-idempotent operations;
 - 420 and 429 fail the affected request without retry, honor cooldowns for
-  subsequent work, and do not unnecessarily block unrelated requests or fresh
-  cache hits;
+  subsequent work, and do not block fresh cache hits or network requests outside
+  their applicable cooldown scope;
+- recognized Monolith 520 throttling fails without retry and uses a valid reported
+  duration, including documented labels, tick conversion, and untrusted or malformed
+  error fields; its cooldown covers the same route and character across credentials
+  and dates, while other routes and characters continue. Cover the one-minute
+  fallback and warning for an unavailable duration and the route-wide fallback for
+  an unavailable character. Other 520 responses follow the generic 5xx policy;
+- an otherwise unidentified 429 with a valid `Retry-After` pauses only its
+  method and route template across shared-cache workers, while other routes proceed;
+- a valid 420 reset pauses new ESI sends across workers sharing the state cache,
+  including different routes and credentials, while preserving cache hits and
+  already-sent requests;
+- a 420 without a valid reset fails the affected request with an explicit error
+  but does not create a guessed or indefinite cooldown; subsequent requests still
+  respect independently known cooldowns;
 - persistent rate-limit reservations and cooldowns across processes and restarts
   using the same compatible cache, including UTC deadlines, concurrent updates,
   expired state, and storage failure; benchmark realistic bucket sizes and update
   contention;
+- lower valid server-reported remaining capacity restricts admission for the
+  applicable window, including headroom, uncertain in-flight and subsequent work,
+  out-of-order observations, expiration, and shared-state restart;
+- unauthenticated requests in the same rate-limit group share one conservative
+  bucket across workers using the same compatible state cache, even with different
+  egress IPs; separate caches do not coordinate;
 - schema compatibility-date comparisons and shared-bucket handling when rate-limit
   metadata is missing, changes, or conflicts;
 - auth token acquisition with a 600-second minimum, reacquisition below one minute,
   rejection-triggered reacquisition with `min_seconds=1200` including unchanged-token
   cases, per-identity coordination and reuse of a concurrently replaced token, one
-  GET retry only with a different token, retry budget exhaustion, long-running
-  batches, expiry checks around waits, and explicit propagation of refresh errors;
+  authenticated GET retry on 401 only with a different token, including a missing
+  `WWW-Authenticate` header, no authentication retry for 403 or public requests,
+  retry budget exhaustion, long-running batches, expiry checks around waits, and
+  explicit propagation of refresh errors;
 - discovery of a new compatibility date, full-set refresh, unchanged schemas,
   incomplete refreshes, staged manual replacement, changelog failures, retention of
   the prior set on failure, and preservation of existing bucket state;
