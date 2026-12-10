@@ -415,7 +415,7 @@ Expose enough policy and result types for another application to:
 - execute requests asynchronously;
 - receive structured success and failure data;
 - cancel or stop a batch;
-- subscribe to progress events;
+- observe progress snapshots;
 - replace HTTP/cache/authentication implementations;
 - persist or serialize requests and responses.
 
@@ -476,7 +476,8 @@ work, bound burst size, and use an explicit close/shutdown lifecycle.
 
 Use `diskcache-oxide` as the default HTTP response cache:
 
-- open a local cache once and share it across threads and processes;
+- open one local cache handle per process, share it across threads, and use the same
+  local cache directory to share entries across processes;
 - use `durable=False` so storage failures are not silently converted into misses or
   dropped writes;
 - use a small lock timeout on request-path operations;
@@ -491,8 +492,8 @@ Use `diskcache-oxide` as the default HTTP response cache:
   to a normal response fetch;
 - report cache timeouts, decode failures, and other storage errors explicitly;
   do not treat them as misses or serve stale data as a success-shaped fallback;
-- use `FanoutCache` only if a concurrency benchmark proves it benefits the expected
-  load;
+- use `Cache` by default; consider `FanoutCache` only if a concurrency benchmark
+  proves it benefits the expected load;
 - keep rate-limit coordination in its own local state cache, separate from HTTP
   responses; do not add a queue cache unless needed;
 - use local disk only; do not place the cache on NFS, SMB, object storage, or
@@ -569,7 +570,7 @@ Create separate structures where state differs:
 - a successful response;
 - a failed response;
 - paged or grouped response results;
-- progress events;
+- progress snapshots;
 - a cache entry;
 - schema operation metadata;
 - validation and execution errors.
@@ -740,8 +741,40 @@ when available.
 
 Respect and expose standard ESI rate-limit headers and schema-defined limits. Preserve
 server error responses, including 420/429 and endpoint-specific errors. Do not attempt
-to reproduce observed Monolith or market-history limits by guessing undocumented
-thresholds.
+to reproduce Monolith limits by guessing undocumented thresholds.
+
+On 2026-12-10, the official
+[ESI rate-limit documentation](https://developers.eveonline.com/docs/services/esi/rate-limiting/#monolith-rate-limits)
+documented a market-history Monolith limit of 100 requests per minute per source IP,
+shared with other applications. It warned that Monolith limits can change without
+notice. The `2026-11-19` schema did not provide an `x-rate-limit` extension for that
+operation. The user reports achieving 600 market-history fetches per minute; this
+observation is not a guaranteed limit or a controlled benchmark.
+
+Treat documented Monolith figures as informative warnings, not authoritative fixed
+quotas or automatic hard caps. Do not substitute the observed 600 per minute as a
+new assumed limit. Continue to honor actual server responses and the existing 420/429
+failure and cooldown policies.
+
+Run independent requests asynchronously using configurable starting limits of 10
+in-flight ESI requests and 600 ESI request starts per minute. Pace starts roughly
+100 milliseconds apart rather than releasing a 600-request burst. These are local
+scheduler defaults applied separately to each eve-link instance, not claims about
+ESI's limits; schema-defined bucket constraints and cooldowns still apply. Count each
+network request, including pages, revalidations, and retries; fresh cache hits do not
+count.
+
+Schedule other eligible buckets while one waits, and check fresh cache entries before
+network admission. Avoid holding cache transactions while waiting or sending.
+Benchmark throughput, latency, throttling, and storage contention before tuning
+concurrency or changing cache type. Do not coordinate these two local scheduler
+limits between instances or processes: concurrent applications can exceed either
+limit in aggregate, and users must coordinate their downloads when needed. Document
+this for standalone and embedded use. Applications fetching different ESI segments
+may use different buckets, but actual bucket identity depends on ESI's group and
+identity rules, not on application names or assumptions about segments. Persistent
+schema-derived bucket coordination remains shared by instances using the same state
+directory, as specified below.
 
 Process independent requests that can still finish when another request is limited or
 fails. A blocked rate-limit bucket must not unnecessarily block unrelated buckets or
@@ -760,7 +793,7 @@ The HTTP subsystem should support:
 - delay and retry scheduling;
 - no automatic infinite retry;
 - explicit errors or result events for exhausted limits;
-- progress reporting for waiting, started, complete, and failed requests.
+- progress reporting for completed and failed requests.
 
 The public API should report the selected policy and limiter state, where practical,
 without requiring CLI consumers to understand transport internals.
@@ -959,9 +992,8 @@ retry events:
 - Include 420/429 counts, affected operations or buckets, and cumulative wait time
   in the batch summary. Keep bucket observations separate and timestamp them; a
   concurrent response is not necessarily the latest server-side state.
-- Consider a structured public event for embedding applications and an early warning
-  when a documented remaining budget is low. Thresholds, event shape, and suppression
-  or aggregation of repeated warnings need review.
+- Consider an early warning when a documented remaining budget is low. Thresholds
+  and suppression or aggregation of repeated warnings need review.
 
 ### 8. Authentication
 
@@ -1029,24 +1061,40 @@ public serialization and caching.
 
 ### 9. Progress reporting
 
-Provide public progress events and callbacks for:
+Expose the latest in-memory progress snapshot for a batch rather than a stream of
+individual page, cache, or wait events. Include total logical requests when known,
+completed logical requests, failed requests, and elapsed time. Completed counts all
+finished requests, including failures; failures are a subset of completed requests.
+For streaming input with an unknown total, do not report a misleading percentage.
 
-- request batch start;
-- schema validation;
-- cache hit or miss;
-- page discovery;
-- page scheduled, started, completed, failed, or skipped;
-- rate-limit wait;
-- authentication wait;
-- batch completion.
+The CLI and embedded applications use the same public progress interface. For
+example, a web server embedding eve-link can read snapshots while displaying an update
+progress bar. A slow or absent consumer may miss intermediate states but must not
+block execution or cause an unbounded queue to accumulate. The final snapshot remains
+available after completion. Progress state is local to the running instance;
+cross-process or persistent monitoring is not required for this initial design.
+Detailed request outcomes and diagnostics remain available through results and logs.
+Allow cancellation from embedding code and quiet and verbose CLI modes. CLI progress
+uses Rich to render snapshots on stderr, never into JSON/JSONL response output. Show
+an indeterminate progress display while the total is unknown; `--quiet` suppresses
+progress but not results or errors. Rich rendering belongs to the CLI, not the
+embedded API. Expand progress details later if real use exposes a need.
 
-Allow:
+Centralize CLI output policy in a small messenger or equivalent shared helper:
 
-- sync and async callbacks or an async event stream;
-- cancellation from embedding code;
-- quiet and verbose CLI modes;
-- machine-readable progress output without mixing it into response JSON;
-- stderr progress in CLI pipe scenarios.
+- Write serialized JSON/JSONL results to stdout when stdout is the selected output
+  destination, including when it is a terminal or a pipe. Do not apply terminal
+  styling, wrapping, or progress rendering to the data stream.
+- Use a Rich stderr console for errors, warnings, informational messages, and
+  progress. Detect whether stderr is a terminal independently of stdout; show the
+  live progress bar only on a terminal and omit it for redirected stderr. Errors and
+  warnings remain visible when stderr is redirected.
+- `--quiet` suppresses progress and informational messages, not results, warnings,
+  or errors. Do not set `Console(quiet=True)` on a console also used for errors.
+- Construct Rich `Progress` with the stderr console and both
+  `redirect_stdout=False` and `redirect_stderr=False`, so its default redirection
+  cannot intercept structured stdout or alter stderr. Send CLI messages through the
+  same stderr console while the progress display is active.
 
 ### 10. Performance logging
 
@@ -1094,7 +1142,7 @@ Record decisions explicitly rather than inheriting historical names:
 
 - One execution interface accepts single and batch requests; decide its command name
   and whether validation uses the same input forms.
-- What success, failure, and progress events appear in JSON output?
+- What success and failure results appear in JSON output?
 - Does debug output include runtime metadata but never secrets?
 - Is stdin/stdout the primary pipe contract?
 - Are generated request builders a maintained product surface or tooling only?
@@ -1162,7 +1210,7 @@ The HTTP cache should follow the diskcache-oxide usage model:
 The implementation can initially follow this module split:
 
 - `eve_link/api.py` - public facades and application workflows;
-- `eve_link/models.py` - public msgspec request, response, and event types;
+- `eve_link/models.py` - public msgspec request, response, and progress types;
 - `eve_link/settings.py` - pydantic-settings and runtime path resolution;
 - `eve_link/schema/` - schema loading, indexing, fetching, validation metadata;
 - `eve_link/request/` - request normalization and operation/runtime conversion;
@@ -1170,7 +1218,7 @@ The implementation can initially follow this module split:
 - `eve_link/rate_limit/` - schema-derived policy and limiter adapters;
 - `eve_link/http/` - transport protocol, HTTP backend, cache protocol, disk cache;
 - `eve_link/auth/` - authentication protocol and eve-auth-manager adapter;
-- `eve_link/progress.py` - event and callback contracts;
+- `eve_link/progress.py` - progress snapshot contracts;
 - `eve_link/serialization.py` - shared msgspec encoders and decoders;
 - `eve_link/errors.py` - public normalized errors;
 - `eve_link/cli/` - Typer argument parsing and rendering only.
@@ -1194,7 +1242,7 @@ tests are established.
 
 ### Phase 1: Core models and schema
 
-- [ ] Add msgspec request, response, error, event, and cache-entry models.
+- [ ] Add msgspec request, response, error, progress, and cache-entry models.
 - [ ] Replace Pydantic data model usage except pydantic-settings.
 - [ ] Implement strict JSON decode and encode boundaries.
 - [ ] Rebuild typed schema operation indexes.
@@ -1235,7 +1283,7 @@ tests are established.
   CLI and API invocations, including cooldowns and explicit storage errors.
 - [ ] Integrate eve-auth-manager dev adapter.
 - [ ] Record any missing eve-auth behavior separately for its next refactor cycle.
-- [ ] Implement cancellation and progress events.
+- [ ] Implement cancellation and progress snapshots.
 - [ ] Add performance and cache-failure logging with safe request identifiers.
 - [ ] Normalize HTTP and backend failures into public result types.
 - [ ] Remove application behavior from CLI modules.
@@ -1245,7 +1293,7 @@ tests are established.
 - [ ] Rewrite CLI command definitions as API adapters.
 - [ ] Decide and implement final nested command names.
 - [ ] Preserve useful stdin/stdout, file, plain, and quiet behavior.
-- [ ] Add machine-readable progress or keep it on stderr.
+- [ ] Centralize CLI output policy and render Rich progress only on terminal stderr.
 - [ ] Rebuild schema cache commands on public cache API.
 - [ ] Rebuild validation, samples, UUID, docs, and request-builder utilities.
 - [ ] Add CLI tests for exit codes and output destinations.
@@ -1278,6 +1326,9 @@ Maintain tests for behavior at these boundaries:
 - authorization requirement and token purge;
 - settings propagation through CLI and embedded API, including auth-manager settings;
 - runtime URL construction and deterministic string cache keys;
+- configurable in-flight and paced request-start limits, including page requests,
+  retries, cache hits, independent instances, and shared schema-defined bucket
+  restrictions where the state directory is shared;
 - decoded JSON cache entries, including JSON null and paginated page boundaries,
   round trips, cache hits, and 304 revalidation without changing response data;
 - malformed or non-JSON responses where JSON is expected fail without being cached;
@@ -1330,7 +1381,12 @@ Maintain tests for behavior at these boundaries:
   cooldown headers;
 - cache hit/miss/expiry/concurrency/outage behavior;
 - transport protocol replacement with fake backends;
-- progress event ordering and cancellation;
+- progress snapshots, unknown totals, slow or absent consumers, final snapshot
+  availability, embedded progress consumption, Rich stderr isolation, quiet mode,
+  and cancellation;
+- JSON/JSONL stdout remains valid and unstyled with terminal stderr and active Rich
+  progress, including piped stdout; redirected stderr has no live bar, and quiet
+  mode does not suppress errors or warnings;
 - CLI stdin/stdout/file behavior and exit codes;
 - auth-manager adapter behavior;
 - request-builder and schema report generation.
@@ -1401,7 +1457,7 @@ request-builder or full CLI migration:
 4. Add diskcache-oxide storage for one typed cached response.
 5. Implement one public single-request workflow against one public fixture.
 6. Implement X-Pages for that workflow.
-7. Add progress events and one fake transport for tests.
+7. Add progress snapshots and one fake transport for tests.
 8. Wrap the existing `eve-link run` shape around that workflow.
 
 Do not move generated request builders or every CLI utility until the core execution
@@ -1409,7 +1465,4 @@ workflow and protocol boundaries are proven.
 
 ## Open Questions
 
-- Should diskcache-oxide use `Cache` or `FanoutCache` by default for eve-link workloads?
-- Should progress callbacks be sync, async, or both?
-- How should CLI progress interact with stdout-only JSON and stderr terminal output?
 - Which old CLI commands should be kept as stable final commands?
