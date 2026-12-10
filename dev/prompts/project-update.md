@@ -243,7 +243,18 @@ date has not appeared since the last check. A date string in `YYYY-MM-DD` form
 selects that exact schema. Requests in a batch can select different schemas.
 Validate and execute each request against its selected schema, send the resolved
 compatibility date to ESI, and use that date in the HTTP cache key. Keep the resolved
-date fixed throughout a logical request, including its pages and retries.
+date and actual schema snapshot fixed throughout a logical request, including its
+pages and retries. Shared rate-limit constraints may still change conservatively as
+new schema metadata becomes available.
+
+For each execution or validation batch, resolve and pin the latest cached valid
+date and its schema snapshot when the job starts, after any required first-use
+schema initialization. Every request in that batch that omits `compatibility_date`,
+uses `null`, or says `"latest"` uses that same date and snapshot, even if a refresh
+publishes another set while the batch runs. Explicit-date requests still resolve
+their own snapshots; each remains pinned for its own lifetime. Pinning does not
+guarantee ESI will continue accepting a date; report a server rejection rather than
+silently switching schemas.
 
 On 2026-12-10, live requests sent with compatibility date `2026-11-19` returned
 `X-Compatibility-Date: 2020-01-01` for market history and `2026-08-04` for
@@ -286,7 +297,8 @@ eve-auth rather than accepting a token in the request:
 
 Require authorization for operations that require authentication, and reject it
 for public operations. Public cache entries therefore do not include an identity;
-protected entries distinguish the credential name and character ID.
+protected entries distinguish the eve-auth credential ID resolved from the submitted
+name and the character ID. The submitted request still retains the credential name.
 
 Use `path_parameters`, `query_parameters`, `header_parameters`, and `request_body`
 for operation parameters and the JSON request body. Validate user-supplied headers
@@ -876,14 +888,16 @@ dimension that affects the ESI response:
 - HTTP method;
 - canonicalized URL and query values;
 - authorized identity slug only when required, derived from
-  `CREDENTIALS_NAME:CHARACTER_ID` because eve-auth enforces unique credential names;
+  `CREDENTIAL_ID:CHARACTER_ID`, with the credential ID resolved from the submitted
+  name through eve-auth;
 - ESI compatibility date;
 - language;
 - tenant or other schema-defined response-affecting headers.
 
 Do not include volatile values such as access tokens or ad hoc timestamps in the key.
 Use a tagged/prefix-based key shape so cache inspection and invalidation remain
-predictable.
+predictable. This supersedes the earlier credential-name-based identity: names are
+unique among current credentials but can be reused after a credential is removed.
 
 Honor response `Vary` when determining cache eligibility. If it contains `*` or
 names a header whose effective value the key cannot safely represent, do not cache
@@ -950,6 +964,14 @@ whether manually or after discovering a new compatibility date. Publish the
 replacement and clear or retire the old schema set only after every required schema
 and the changelog have refreshed successfully; on failure, retain the previous working
 set and report the fetch or storage error explicitly.
+
+Publish a refreshed set atomically so concurrent readers see either the complete old
+set or the complete new set, never a mixture. Each input request retains the schema
+snapshot it resolved for its entire lifetime; a refresh must not disrupt active
+readers, pages, or retries. Prevent concurrent refreshes from overwriting a newer
+published set with a candidate staged against an obsolete set. Retire old
+artifacts only when readers no longer depend on them. Shared rate-limit state still
+applies newly discovered conservative constraints as specified below.
 
 On the first use of a schema-dependent workflow, including `run`, `validate`, schema
 listing, documentation, export, and changelog display, automatically initialize an
@@ -1386,6 +1408,10 @@ into request and HTTP code.
 At minimum define operations for:
 
 - resolving an authorized character credential;
+- resolving a submitted credential name to its eve-auth credential ID for cache
+  identity;
+- checking the current locally stored credential and character authorization before
+  returning an authorized cache hit;
 - obtaining a usable access token through eve-auth;
 - reporting authentication configuration or authorization failures.
 
@@ -1394,6 +1420,21 @@ Use the dev branch until the family rewrite is complete. Eve-auth owns token ref
 eve-link must not implement it independently. Check the dev interface during
 integration. Record any behavior needed from eve-auth but unavailable there separately
 for its next refactor cycle, rather than assuming or implementing it in eve-link.
+
+Before returning each fresh authorized cache hit, check through eve-auth that the
+resolved credential and its character authorization still exist in local storage.
+Report missing authorization or storage failures explicitly rather than serving the
+entry. This local check must not require token refresh or an ESI request. It cannot
+detect external revocation that eve-auth has not learned about, and concurrent
+revocation may race with the check.
+
+If the same client and character are revoked and later reauthorized, their resolved
+credential ID and character ID can match an earlier authorization. Allow reuse of
+still-fresh entries from that earlier authorization after the local check succeeds,
+including when the scope grant has changed. Do not add an authorization-generation
+cache dimension or invalidate entries solely because authorization was reestablished.
+The local existence check does not verify current ESI permissions or external
+revocation.
 
 #### Eve-auth token reacquisition investigation
 
@@ -1423,8 +1464,9 @@ managed API. Consider concurrent callers and a token that another caller has alr
 replaced, without logging token values. Not every authorization failure indicates an
 expired token.
 
-For each authorized identity in a batch, initially request a token from eve-auth with
-`min_seconds=600` and keep its expiry in memory. Before each network request,
+When an authorized identity first needs an ESI network request in a batch, request a
+token from eve-auth with `min_seconds=600` and keep its expiry in memory. A fresh
+authorized cache hit does not trigger token acquisition. Before each network request,
 including pages and retries, check the expiry; reacquire through eve-auth when less
 than one minute remains. Perform this check after any rate-limit or retry wait so a
 long queue cannot leave the request using an expired token. This avoids an auth-manager
@@ -1442,17 +1484,24 @@ from eve-auth for that identity if one is available; otherwise reacquire through
 eve-auth and apply the GET retry policy above. This in-memory coordination does not
 coordinate separate eve-link instances. Never log or serialize token values.
 
-Authorized cache keys must distinguish credentials and characters without containing
-the access token. Runtime response objects must purge or omit access tokens before
-public serialization and caching.
+Authorized cache keys must use the resolved credential ID and character ID without
+containing the access token. Runtime response objects must purge or omit access tokens
+before public serialization and caching.
 
 ### 9. Progress reporting
 
 Expose the latest in-memory progress snapshot for a batch rather than a stream of
 individual page, cache, or wait events. Include total logical requests when known,
 completed logical requests, failed requests, and elapsed time. Completed counts all
-finished requests, including failures; failures are a subset of completed requests.
-For streaming input with an unknown total, do not report a misleading percentage.
+finished requests, including failures and cancellations; failures are a subset of
+completed requests. Unread input is not completed. For streaming input with an
+unknown total, do not report a misleading percentage.
+
+Include a job state: `running`, `completed`, `cancelled`, or `failed`. `completed`
+means input processing finished normally, even if individual requests failed;
+`failed` indicates an invocation-level failure. The CLI still exits nonzero when
+individual requests fail. A cancelled job can have fewer completed requests than a
+known total.
 
 The CLI and embedded applications use the same public progress interface. For
 example, a web server embedding eve-link can read snapshots while displaying an update
@@ -1796,6 +1845,11 @@ Maintain tests for behavior at these boundaries:
 - nested authorization identity with both credential name and character ID, missing
   fields, rejection on public operations, requirement on protected operations, and
   token exclusion from submitted requests and results;
+- fresh authorized cache hits require a locally present credential and character;
+  cover removed authorization, authentication storage failure, and hits that need
+  neither token refresh nor an ESI request;
+- a still-fresh authorized entry can be reused after revocation and reauthorization
+  of the same client and character, even if the scope grant changed;
 - settings propagation through CLI and embedded API, including auth-manager settings;
 - one shared settings-to-service construction path for CLI and embedded use, including
   nested auth settings and replaceable protocol backends;
@@ -1821,7 +1875,9 @@ Maintain tests for behavior at these boundaries:
   but not backup;
 - integration with the refactored eve-auth configuration lifecycle, including
   parent-selected nested paths and initialization by eve-auth itself;
-- runtime URL construction and deterministic string cache keys;
+- runtime URL construction and deterministic string cache keys, including distinct
+  credential IDs when a name is reused for a different client and distinct character
+  IDs under the same credential;
 - configurable in-flight and paced request-start limits, including page requests,
   retries, cache hits, independent instances, and shared schema-defined bucket
   restrictions where the state directory is shared;
@@ -1877,6 +1933,11 @@ Maintain tests for behavior at these boundaries:
 - discovery of a new compatibility date, full-set refresh, unchanged schemas,
   incomplete refreshes, staged manual replacement, changelog failures, retention of
   the prior set on failure, and preservation of existing bucket state;
+- atomic schema-set publication and concurrent refreshes, with active requests
+  retaining their original schema snapshots across pages and retries while shared
+  rate-limit constraints update conservatively;
+- batch-wide latest-date and schema-snapshot pinning during refresh, including
+  streaming inputs, both execution and validation, and explicit-date requests;
 - first-use schema initialization for run, validation, schema listing, documentation,
   export, and changelog display; no installation-time fetch; missing known-valid
   schemas; explicit initialization errors; and no repeated automatic date checks on
@@ -1916,8 +1977,8 @@ Maintain tests for behavior at these boundaries:
 - cache hit/miss/expiry/concurrency/outage behavior;
 - transport protocol replacement with fake backends;
 - progress snapshots, unknown totals, slow or absent consumers, final snapshot
-  availability, embedded progress consumption, Rich stderr isolation, quiet mode,
-  and cancellation;
+  availability, job state versus individual failures, unread input on cancellation,
+  embedded progress consumption, Rich stderr isolation, quiet mode, and cancellation;
 - JSON/JSONL stdout remains valid and unstyled with terminal stderr and active Rich
   progress, including piped stdout; redirected stderr has no live bar, and quiet
   mode does not suppress errors or warnings;
