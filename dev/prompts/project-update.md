@@ -245,9 +245,22 @@ Validate and execute each request against its selected schema, send the resolved
 compatibility date to ESI, and use that date in the HTTP cache key. Keep the resolved
 date fixed throughout a logical request, including its pages and retries.
 
+On 2026-12-10, live requests sent with compatibility date `2026-11-19` returned
+`X-Compatibility-Date: 2020-01-01` for market history and `2026-08-04` for
+military campaigns. Do not assume that response header echoes the requested date
+or reject a response solely because they differ. Keep the requested, resolved
+schema date pinned for validation, retries, and cache keys. These observations do
+not establish why ESI returned those values or guarantee future behavior.
+
 An invalid date or unavailable explicit schema is a request error; do not silently
 substitute the latest schema. Preserve the submitted field unchanged in the copied
 request in the result, including whether it was omitted, `null`, or `"latest"`.
+
+The same inspection found `/universe/regions` and `/universe/regions/{region_id}`
+in the `2025-09-30` schema but not in `2026-11-19`. A request for those operations
+must therefore select an advertised schema that contains them; `latest` must not
+silently fall back to an older schema. This is a snapshot, not a guarantee that a
+particular compatibility date remains available.
 
 Each request has an optional user-supplied string field named `user_data`. It is opaque
 user data: it can be a name, a UUID string, or a string containing JSON. Eve-link does
@@ -419,6 +432,11 @@ error codes and messages. Malformed JSONL produces an invalid record with
 and JSONL output rules as `run`; any invalid request causes a nonzero CLI exit.
 A cancelled validation has `result.status: "error"` and an error with code
 `"cancelled"`, using the execution error shape; it is not an invalid request.
+
+Either execution or validation results may include a top-level `warnings` list in
+the normal result envelope. Each warning has a `code` and `message`; omit the
+field when there are no warnings. Warnings must not contain tokens or secret header
+values. The CLI also reports warnings on stderr, including in quiet mode.
 
 The index is zero-based in input order, regardless of completion order. Copy the
 submitted request rather than the normalized request, preserving its supplied fields
@@ -815,6 +833,28 @@ is not a disk-space cap: storage can grow with the volume written within the
 reopening an existing cache, and report configuration and storage failures
 explicitly. Expired entries remain eligible for automatic cleanup.
 
+When `Expires` is valid, use it for freshness even if `Cache-Control: max-age`
+would expire earlier: keep serving the cached response until `Expires`, then check
+for updates. This intentionally prioritizes ESI's expiry guidance over `max-age`
+when they conflict; `no-cache` remains the explicit exception below. When `Expires`
+is absent or invalid, use a valid `Cache-Control: max-age` to
+determine freshness, accounting for HTTP response age rather than assuming the
+response was generated when received. Report malformed freshness metadata and use
+the valid alternative when available. If neither source supplies usable freshness,
+retain the response only when it has an ETag or Last-Modified validator; revalidate
+it before every reuse. If neither freshness nor a validator is available, treat the
+response as `not-cacheable`. A matching 304 can still confirm a retained stale body
+without making it fresh for a later request. Expose a derived expiry in `expires_at`
+when freshness comes from `max-age`; otherwise use `null` when unavailable.
+
+Honor `Cache-Control: no-store` by not retaining the response. A `no-cache`
+response must be revalidated before every reuse, even if `Expires` is still in the
+future; if there is no validator, it cannot be reused from the cache. This choice
+can cause a request before the ESI `Expires` time when the headers conflict, and
+therefore carries the risk identified in ESI's caching guidance. If effective
+headers after a 304 make an existing entry non-cacheable, do not retain or reuse
+that entry for subsequent requests.
+
 The cache entry must retain ETag and Last-Modified values when supplied by ESI so an
 expired entry can be revalidated with conditional HTTP headers. A 304 response must
 merge only revalidation metadata into the existing entry; the public result should
@@ -844,6 +884,13 @@ dimension that affects the ESI response:
 Do not include volatile values such as access tokens or ad hoc timestamps in the key.
 Use a tagged/prefix-based key shape so cache inspection and invalidation remain
 predictable.
+
+Honor response `Vary` when determining cache eligibility. If it contains `*` or
+names a header whose effective value the key cannot safely represent, do not cache
+the response. Return `not-cacheable` and include an `unsupported_vary` warning
+identifying the unsupported header names or `*`, without exposing header values or
+tokens. Consider all `Vary` header fields case-insensitively. Apply the same rule to
+effective headers after 304 revalidation.
 
 ### 4. msgspec models
 
@@ -1721,6 +1768,8 @@ Maintain tests for behavior at these boundaries:
   independent rate-limit buckets alongside cache hits;
 - structured errors, malformed JSONL records followed by valid input, and malformed
   whole-document JSON with nonzero exit;
+- optional normal-output warnings for execution and validation, omission when empty,
+  secret-free details, and CLI warning output on stderr in quiet mode;
 - JSON document or input-source failure after accepted work, including preservation
   of completed results, cancellation of unfinished work, and an invocation-level
   error;
@@ -1728,7 +1777,8 @@ Maintain tests for behavior at these boundaries:
   valid records for both execution and validation;
 - schema operation lookup and per-request compatibility-date selection, including
   omitted, null, latest, valid and unavailable dates, mixed-schema batches, stable
-  pagination and retries, and cache isolation by resolved date;
+  pagination and retries, response compatibility dates differing from the requested
+  date, and cache isolation by resolved date;
 - request validation with every schema parameter location;
 - schema-defined boolean and array query parameters, their OpenAPI serialization,
   and matching deterministic cache keys that retain repeated values and their order;
@@ -1784,6 +1834,15 @@ Maintain tests for behavior at these boundaries:
 - independent HTTP freshness and 30-day disk retention, including retention renewal
   after revalidation, expiry after unused retention, hits that do not extend it, and
   an ordinary miss after eviction or retention expiry even if freshness was longer;
+- absent or malformed `Expires`, age-adjusted `max-age`, validator-only revalidation,
+  missing freshness and validators, and derived or unavailable `expires_at`;
+- valid `Expires` taking precedence when `max-age` would expire earlier, except
+  for `no-cache`;
+- `no-store` and `no-cache`, including a future `Expires`, absent validators, and
+  304 responses that make a previously stored entry non-cacheable;
+- supported and unsupported `Vary`, multiple case-insensitive fields, `Vary: *`,
+  effective 304 headers, `not-cacheable` status, and warning details without header
+  values or tokens;
 - no size-based HTTP-cache eviction, including after reopening an existing cache,
   while expired entries remain eligible for cleanup;
 - selected diskcache-oxide version's behavior for a missing or cut-short large-value
