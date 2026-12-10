@@ -21,6 +21,11 @@ being developed:
 - copied eve-snippets helpers, with eve-snippets removed as a runtime dependency;
 - support for both standalone CLI use and embedding in another Python application.
 
+Use UTC for application-managed absolute timestamps, including stored state, response
+metadata, and logs. Preserve raw HTTP headers where they are exposed. Durations are
+elapsed intervals rather than timestamps. Assume the system clock is accurate and
+consistent across processes and restarts.
+
 ## Objectives
 
 1. Reduce the public surface to coherent, typed, documented concepts.
@@ -167,6 +172,19 @@ array of request objects, while JSONL contains one request object per line. This
 avoids requiring the current UUID-keyed group object and permits hand-edited JSON
 input with streaming JSONL output.
 
+Each request can select its schema with an optional `compatibility_date` field.
+Omitting the field, setting it to `null`, or setting it to `"latest"` selects the
+latest available schema in the cached valid set; it does not promise that a newer
+date has not appeared since the last check. A date string in `YYYY-MM-DD` form
+selects that exact schema. Requests in a batch can select different schemas.
+Validate and execute each request against its selected schema, send the resolved
+compatibility date to ESI, and use that date in the HTTP cache key. Keep the resolved
+date fixed throughout a logical request, including its pages and retries.
+
+An invalid date or unavailable explicit schema is a request error; do not silently
+substitute the latest schema. Preserve the submitted field unchanged in the copied
+request in the result, including whether it was omitted, `null`, or `"latest"`.
+
 Each request has an optional user-supplied string field named `user_data`. It is opaque
 user data: it can be a name, a UUID string, or a string containing JSON. Eve-link does
 not parse it or use it for validation,
@@ -180,6 +198,7 @@ names remain to be finalized):
 ```json
 {
   "user_data": "tritanium-history",
+  "compatibility_date": "latest",
   "operation_id": "GetMarketsRegionIdHistory",
   "path_parameters": {"region_id": 10000002},
   "query_parameters": {"type_id": 34}
@@ -192,12 +211,14 @@ Illustrative JSON batch input:
 [
   {
     "user_data": "tritanium-history",
+    "compatibility_date": "latest",
     "operation_id": "GetMarketsRegionIdHistory",
     "path_parameters": {"region_id": 10000002},
     "query_parameters": {"type_id": 34}
   },
   {
     "user_data": "{\"item\":\"pyerite\",\"source\":\"example\"}",
+    "compatibility_date": "2020-01-01",
     "operation_id": "GetMarketsRegionIdHistory",
     "path_parameters": {"region_id": 10000002},
     "query_parameters": {"type_id": 35}
@@ -208,8 +229,8 @@ Illustrative JSON batch input:
 The equivalent JSONL input has one complete request object on each line:
 
 ```jsonl
-{"user_data":"tritanium-history","operation_id":"GetMarketsRegionIdHistory","path_parameters":{"region_id":10000002},"query_parameters":{"type_id":34}}
-{"user_data":"{\"item\":\"pyerite\",\"source\":\"example\"}","operation_id":"GetMarketsRegionIdHistory","path_parameters":{"region_id":10000002},"query_parameters":{"type_id":35}}
+{"user_data":"tritanium-history","compatibility_date":"latest","operation_id":"GetMarketsRegionIdHistory","path_parameters":{"region_id":10000002},"query_parameters":{"type_id":34}}
+{"user_data":"{\"item\":\"pyerite\",\"source\":\"example\"}","compatibility_date":"2020-01-01","operation_id":"GetMarketsRegionIdHistory","path_parameters":{"region_id":10000002},"query_parameters":{"type_id":35}}
 ```
 
 Return one result record per request, containing a copy of the submitted request, a
@@ -221,6 +242,7 @@ error. For example:
   "input_index": 0,
   "request": {
     "user_data": "tritanium-history",
+    "compatibility_date": "latest",
     "operation_id": "GetMarketsRegionIdHistory",
     "path_parameters": {"region_id": 10000002},
     "query_parameters": {"type_id": 34}
@@ -228,6 +250,7 @@ error. For example:
   "result": {
     "status": "success",
     "data": [],
+    "http_status": 200,
     "received_at": "2026-01-01T12:00:00Z",
     "expires_at": "2026-01-01T13:00:00Z",
     "cache_status": "hit"
@@ -262,10 +285,16 @@ The index is zero-based in input order, regardless of completion order. Copy the
 submitted request rather than the normalized request, preserving its supplied fields
 and `user_data` without adding defaults. Do not include runtime tokens. A paginated
 request produces one combined result, not a result per page.
-Successful responses include `received_at`, `expires_at`, and `cache_status` by
-default. For a paginated response, both timestamps come from the first page, including
-its updated metadata after revalidation; a cache hit retains that page's recorded
-values. Use `null` for unavailable metadata, such as a missing `expires_at`.
+Successful responses include `http_status`, `received_at`, `expires_at`, and
+`cache_status` by default. A successful bodyless 204 has `data: null`; preserve
+ordinary JSON values, including JSON `null` and empty arrays, unchanged. The HTTP
+status distinguishes a 204 with no body from a 200 containing JSON `null`.
+
+Report the effective successful response status rather than 304 for a revalidated
+cache entry. For a paginated response, the status and both timestamps come from the
+first page, including its updated metadata after revalidation; a cache hit retains
+that page's recorded values. Use `null` for unavailable metadata, such as a missing
+`expires_at`.
 `cache_status` describes the overall result:
 
 - `hit`: served entirely from a fresh cache entry.
@@ -274,6 +303,24 @@ values. Use `null` for unavailable metadata, such as a missing `expires_at`.
 - `refreshed`: cached data changed; a complete result was downloaded and the cache
   updated.
 - `bypass`: caching was intentionally disabled.
+- `not-cacheable`: caching is enabled, but the request or response is ineligible for
+  caching under the applicable rules.
+
+Do not cache 204 responses. If caching is intentionally disabled, report `bypass`
+rather than `not-cacheable`. Neither status represents a storage failure.
+
+A bodyless success result has this shape:
+
+```json
+{
+  "status": "success",
+  "data": null,
+  "http_status": 204,
+  "received_at": "2026-01-01T12:00:00Z",
+  "expires_at": null,
+  "cache_status": "not-cacheable"
+}
+```
 
 For X-Pages, the status describes the combined entry, not individual page records.
 On a cache write failure, the affected request fails explicitly rather than reporting
@@ -453,8 +500,18 @@ Use `diskcache-oxide` as the default HTTP response cache:
 
 Define the cached response as a `msgspec.Struct`, not a loosely typed dictionary or
 dataclass. Include only the fields needed to reconstruct a response, including status,
-headers, body bytes or an encoded representation, received time, and expiry metadata.
-Transport metadata should remain backend-neutral.
+headers, decoded JSON data, received time, and expiry metadata. Serialize the entry
+with a `msgspec` codec for storage as a diskcache-oxide-supported value; do not assume
+diskcache-oxide stores a `msgspec.Struct` directly. Transport metadata should remain
+backend-neutral. Do not cache failed or invalid responses.
+
+On 2026-12-10, the oldest and newest advertised ESI schemas (`2020-01-01` and
+`2026-11-19`) declared only `application/json` for successful responses with a body.
+Both also declared successful bodyless 204 responses for POST, PUT, and DELETE
+operations. These are two schema snapshots, not a guarantee about all schema dates or
+future responses. Treat a malformed or non-JSON body where the selected schema expects
+JSON as an explicit response error, not a cacheable result. A valid bodyless success
+is not an invalid JSON response.
 
 All local storage failures, including HTTP cache, schema files, rate-limit state,
 authentication storage, and application-managed files, must fail explicitly with an
@@ -574,18 +631,42 @@ For the rewrite baseline:
 
 - implement ESI `X-Pages` pagination first;
 - derive whether and how to page from the selected operation schema;
-- calculate pages from response headers when the first page indicates them;
+- determine the total page count from page 1's `X-Pages` response header;
+- for routes using X-Pages, fail the logical request if any required page has a
+  missing or invalid effective `X-Pages` value; do not assume one page. Other
+  routes are not required to provide that header;
 - construct all page requests deterministically;
 - validate page query behavior before scheduling;
 - keep page-number values out of user-provided query parameters;
 - return one successful logical response only when every required page succeeds and
-  their available `Last-Modified` values are consistent;
+  has a valid `Last-Modified` value consistent with the other pages;
 - Treat missing pages or inconsistent `Last-Modified` values as a failed collection
   attempt, not a partial success. Retry eligible failures within the job's retry
   budget; if attempts are exhausted, fail the logical request with a useful error.
 - Once the logical request is known to have failed, cancel its outstanding page
   requests and do not schedule remaining pages. Clean up cancelled tasks; unrelated
   logical requests in the batch should continue where possible.
+
+#### Pagination header investigation
+
+The official [X-Pages documentation](https://developers.eveonline.com/docs/services/esi/pagination/x-pages/)
+identifies the response's `X-Pages` header as the total page count and uses page 1 to
+discover it. The [ESI caching guidance](https://developers.eveonline.com/docs/services/esi/best-practices/#caching)
+recommends comparing `Last-Modified` across pages.
+
+On 2026-12-10, a live inspection of the oldest and newest advertised schema dates
+(`2020-01-01` and `2026-11-19`) found 40 and 38 operations, respectively, with an
+explicit `page` query parameter. Every such operation declared `X-Pages`,
+`Last-Modified`, and `ETag` in its 200 response; none declared `Expires`. These are
+two schema snapshots, not a guarantee about all dates or runtime
+responses. The repository's minimal schema test fixtures do not establish paginated
+response-header behavior.
+
+A live public market-orders request on the newer date returned `X-Pages: 420` and the
+same `Last-Modified` on pages 1 and 2. Both responses also included `ETag` and
+`Expires`, even though the sampled schema did not declare `Expires`. Runtime headers
+remain authoritative for the actual response; schema declarations alone do not prove
+that a header is present or absent.
 
 #### Caching X-Pages results
 
@@ -596,9 +677,9 @@ For the rewrite baseline:
   or incomplete fetch must not replace a complete cached entry or be cached as a
   complete result; return the failure according to the public result policy.
 - Preserve page order and enough per-page data and metadata inside the combined entry
-  to revalidate safely, including page boundaries, validators, freshness information,
-  and page-count metadata where available. Do not treat one page's ETag as a validator
-  for the whole collection.
+  to revalidate safely, including decoded page data, page boundaries, validators,
+  freshness information, and page-count metadata where available. Do not treat one
+  page's ETag as a validator for the whole collection.
 - Consider the combined entry fresh only while every required page is fresh. On
   revalidation, apply a 304 only to the matching page, retaining that page's body and
   merging its headers. If a page's cached data is not confirmed unchanged, fetch the
@@ -606,10 +687,13 @@ For the rewrite baseline:
   page has no validator, fetch it normally to determine whether a complete refresh is
   required. The public `expires_at` comes from page 1 and does not guarantee every
   other page remains fresh until then.
-- Detect changes in page count from applicable response metadata. If the count or
-  pagination metadata is inconsistent, discard the candidate update and refetch the
-  collection rather than publishing a potentially incomplete result. A failed
-  revalidation is reported; it must not make an incomplete result appear successful.
+- Detect changes in page count from applicable response metadata. A 304 may retain a
+  valid cached `X-Pages` value when the header is absent from the 304 itself. If an
+  effective `X-Pages` value is missing or invalid, fail the logical request and report
+  the affected page. If valid counts or pagination metadata are inconsistent, discard
+  the candidate update and refetch the collection rather than publishing a potentially
+  incomplete result. A failed revalidation is reported; it must not make an
+  incomplete result appear successful.
 - Compare each page's effective `Last-Modified` with page 1's, including cached headers
   merged with 304 headers during revalidation. The
   [ESI caching guidance](https://developers.eveonline.com/docs/services/esi/best-practices/#caching)
@@ -617,9 +701,11 @@ For the rewrite baseline:
   the collection attempt: cancel remaining pages, discard that attempt, and retry
   the complete collection within the job's retry budget. Never combine pages across
   mismatched attempts or publish a mismatched aggregate.
-- Treat missing or invalid `Last-Modified` as an unresolved consistency signal, not
-  evidence of a match. Decide the fallback policy before implementation; test both
-  cases. Equal values are a useful check, not proof of snapshot consistency.
+- Missing or invalid effective `Last-Modified` on any required page fails the
+  logical request. Cancel outstanding pages, report the affected pages and reason,
+  and do not publish or return a successful aggregate. A 304 may retain a valid cached
+  value when the header is absent from the 304 itself. Equal values are a useful
+  check, not proof of snapshot consistency.
 - Replace the combined entry as one cache value only after a complete refresh. As with
   the initial multi-page fetch, page responses may represent different moments in time;
   do not claim snapshot consistency unless ESI provides it.
@@ -697,8 +783,8 @@ and restarts:
   credential-name key is the rate-limit identity. Account conservatively for costs
   not known until responses arrive and for requests interrupted after sending.
 - Persist applicable 429 `Retry-After`, 420 error-limit resets, and the one-minute
-  suspected Monolith route cooldown. Store restart-safe deadlines and account for
-  clock changes without silently shortening a cooldown.
+  suspected Monolith route cooldown. Store restart-safe UTC deadlines, relying on the
+  stated system-clock assumption.
 - On a state-store failure, explicitly report an actionable error and do not send
   network requests that depend on the unavailable state. A fresh HTTP cache hit can
   still be served if it does not depend on the failed store.
@@ -707,6 +793,20 @@ and restarts:
   authoritative and local accounting must not claim global knowledge.
 
 For schema-defined floating-window buckets, use a persistent reservation ledger:
+
+Store one record per real ESI bucket, keyed by its rate-limit group and applicable
+ESI identity, without separating it by compatibility date. The record contains
+timestamped usage costs, in-flight reservations with internal IDs and restart-safe
+timeout deadlines, applicable limits, and relevant server observations. Store route
+and error-limit cooldowns as separate records keyed by their actual scope. Use
+diskcache-oxide-supported values and avoid storing access tokens.
+
+Use short atomic transactions to check every applicable window and reserve capacity,
+then reconcile the matching reservation after a response. Preserve records across
+schema updates, extending their retention when a longer applicable window requires
+it. Expiration must not remove a bucket record while it still contains relevant usage
+or in-flight reservations. If a changed window extends beyond already expired history,
+apply the retained history and server feedback as described below.
 
 1. Before sending a network request, atomically reserve a conservative token cost in
    the applicable bucket. If capacity is insufficient, wait until reservations expire
@@ -729,7 +829,8 @@ conservatively, and report a configuration or policy error rather than waiting
 forever if a request cannot fit within the usable capacity. This is a capacity margin,
 not an additional time margin for uncertain reservations.
 
-Use expiration and restart-safe timestamps to preserve the applicable floating window.
+Use expiration and restart-safe UTC timestamps to preserve the applicable floating
+window. No special recovery for system-clock adjustments is required.
 Treat server headers as observations of server state: concurrent or external clients
 can change the bucket. Apply these reconciliation rules:
 
@@ -746,8 +847,9 @@ can change the bucket. Apply these reconciliation rules:
   missing information rather than guessing a cooldown.
 - Never let an older observation increase available capacity or shorten a cooldown.
 
-Specify and test the ledger representation and restart-safe timeout deadlines before
-implementation.
+Test restart-safe timeout deadlines and benchmark realistic bucket sizes: updating a
+single record rewrites its contents, so optimize the representation if measured
+contention or storage costs make it necessary without weakening atomic coordination.
 
 #### Compatibility-date investigation
 
@@ -804,9 +906,16 @@ Initial investigation on 2026-12-10:
   missing or invalid headers, and cooldown.
 - For GET timeouts, connection failures, and selected transient 5xx responses, use
   bounded backoff; use jitter for transient server errors.
-- Token refresh is the responsibility of eve-auth, not eve-link. Verify the dev
-  auth-manager interface before deciding whether an expired-token response can safely
-  trigger token reacquisition and one retry.
+- Token refresh is the responsibility of eve-auth, not eve-link. When reacquiring
+  after an applicable token rejection, request `min_seconds=1200` for now. The next
+  eve-auth refactor is expected to support forced refresh with `min_seconds=-1`; do
+  not assume the current implementation supports that sentinel.
+- After an applicable token rejection on a GET, retry that HTTP request at most once
+  for authentication, and only if eve-auth returns a different access token.
+  If reacquisition fails, the token is unchanged, or the retry fails, report the error.
+  This retry also consumes the normal page/request and logical-job retry budgets.
+  Do not treat every authorization failure as an expired token or automatically retry
+  non-idempotent operations.
 - If a 304 cannot be paired with a usable cached body, retry once without conditional
   headers.
 - Retry X-Pages `Last-Modified` mismatches by restarting the complete collection,
@@ -828,9 +937,8 @@ Default retry delays:
   1 second for the first retry and between 1 and 2 seconds for the second.
 - X-Pages `Last-Modified` mismatches: randomize between 2 and 4 seconds before the
   first collection restart and between 4 and 8 seconds before the second.
-- Unusable 304: retry immediately without conditional headers. If the auth-manager
-  interface supports token reacquisition after an expired-token response, any approved
-  retry after reacquisition also requires no additional backoff.
+- Unusable 304: retry immediately without conditional headers. An eligible retry
+  after token reacquisition also requires no additional backoff.
 - 420 and 429: do not retry the job; retain the applicable cooldown.
 
 Honor any longer server-provided wait. A missing header alone does not prove a Monolith
@@ -871,6 +979,49 @@ Use the dev branch until the family rewrite is complete. Eve-auth owns token ref
 eve-link must not implement it independently. Check the dev interface during
 integration. Record any behavior needed from eve-auth but unavailable there separately
 for its next refactor cycle, rather than assuming or implementing it in eve-link.
+
+#### Eve-auth token reacquisition investigation
+
+The eve-auth dev branch at commit `c3504ab6278bd6310a16ac692064ab596cde15e0`
+exposes [`EveAuthManager.get_authorization_payload()`](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/blob/c3504ab6278bd6310a16ac692064ab596cde15e0/src/pfmsoft/eve_auth_manager/service.py#L264)
+by credential ID or name and character ID. It calls
+[`refresh_character()`](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/blob/c3504ab6278bd6310a16ac692064ab596cde15e0/src/pfmsoft/eve_auth_manager/sqlite/manager.py#L490),
+whose default minimum remaining token lifetime is 300 seconds. The SQLite manager
+refreshes and stores the token when its stored remaining lifetime is below that
+threshold; otherwise it returns the existing token unchanged. Its
+[tests](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/blob/c3504ab6278bd6310a16ac692064ab596cde15e0/tests/pfmsoft/eve_auth_manager/test_sqlite_manager.py#L567)
+cover both expired and locally fresh tokens.
+
+For planning, tokens returned using the default `min_seconds` can be expected to have
+at least 300 seconds of remaining life. For now, request `min_seconds=1200` when
+reacquiring after an applicable rejection; this is expected to trigger a refresh in
+most cases but is not a guarantee, because the current check uses
+`expires_in < min_seconds`. A token with 1200 seconds or more remaining can be
+returned unchanged. The current expiry check
+does not implement a force-refresh sentinel; `min_seconds=-1` must not be used as a
+forced refresh until eve-auth explicitly supports it. The lower-level refresh helper
+does not itself provide the managed validation and storage workflow; eve-link must
+not reimplement that workflow.
+
+**Eve-auth next refactor cycle:** `min_seconds=-1` is expected to force refresh in the
+managed API. Consider concurrent callers and a token that another caller has already
+replaced, without logging token values. Not every authorization failure indicates an
+expired token.
+
+For each authorized identity in a batch, initially request a token from eve-auth with
+`min_seconds=600` and keep its expiry in memory. Before each network request,
+including pages and retries, check the expiry; reacquire through eve-auth when less
+than one minute remains. Perform this check after any rate-limit or retry wait so a
+long queue cannot leave the request using an expired token. This avoids an auth-manager
+lookup for every page while allowing long-running batches to refresh when needed.
+
+**Concurrent token replacement proposal, not yet decided:** keep the current token
+and expiry together in per-identity in-memory state. Coordinate reacquisition for
+concurrent requests so they can share the new token; each already-started HTTP request
+keeps its own token snapshot. A replacement applies to subsequent sends and does not
+by itself invalidate successful responses or cached data for the same identity.
+On an applicable authentication rejection, reacquire through eve-auth and apply the
+GET retry policy above. Never log or serialize token values.
 
 Authorized cache keys must distinguish credentials and characters without containing
 the access token. Runtime response objects must purge or omit access tokens before
@@ -1049,6 +1200,8 @@ tests are established.
 - [ ] Rebuild typed schema operation indexes.
 - [ ] Define schema-derived pagination and rate-limit metadata.
 - [ ] Add compatibility-date and latest-schema public operations.
+- [ ] Resolve each request's schema selector and retain its resolved date for the
+  logical request, including pages, retries, and cache keys.
 - [ ] Cache every valid schema and refresh the entire valid set when a new date is
   discovered, respecting ESI caching and reporting incomplete refreshes.
 - [ ] Expose manual date checks and schema refreshes, and report stale or missing
@@ -1118,12 +1271,19 @@ Maintain tests for behavior at these boundaries:
   independent rate-limit buckets alongside cache hits;
 - structured errors, malformed JSONL records followed by valid input, and malformed
   whole-document JSON with nonzero exit;
-- schema operation lookup and compatibility-date selection;
+- schema operation lookup and per-request compatibility-date selection, including
+  omitted, null, latest, valid and unavailable dates, mixed-schema batches, stable
+  pagination and retries, and cache isolation by resolved date;
 - request validation with every schema parameter location;
 - authorization requirement and token purge;
 - settings propagation through CLI and embedded API, including auth-manager settings;
 - runtime URL construction and deterministic string cache keys;
-- X-Pages discovery, scheduling, partial failure, and result grouping;
+- decoded JSON cache entries, including JSON null and paginated page boundaries,
+  round trips, cache hits, and 304 revalidation without changing response data;
+- malformed or non-JSON responses where JSON is expected fail without being cached;
+  valid bodyless 204 responses are not treated as malformed JSON;
+- X-Pages discovery, scheduling, partial failure, and result grouping; missing or
+  invalid page counts, cached counts retained after 304, and routes without X-Pages;
 - useful failure messages after retry exhaustion, and no successful or cached
   aggregate from missing or inconsistent pages;
 - X-Pages mismatch retries restart the full collection without mixing attempts;
@@ -1133,9 +1293,15 @@ Maintain tests for behavior at these boundaries:
 - 420 and 429 fail the affected job without retry, honor cooldowns for subsequent
   work, and do not unnecessarily block unrelated jobs or fresh cache hits;
 - persistent rate-limit reservations and cooldowns across processes and restarts,
-  including concurrent updates, expired state, and storage failure;
+  including UTC deadlines, concurrent updates, expired state, and storage failure;
+  benchmark realistic bucket sizes and update contention;
 - schema compatibility-date comparisons and shared-bucket handling when rate-limit
   metadata is missing, changes, or conflicts;
+- auth token acquisition with a 600-second minimum, reacquisition below one minute,
+  rejection-triggered reacquisition with `min_seconds=1200` including unchanged-token
+  cases, one GET retry only with a different token, retry budget exhaustion,
+  long-running batches, expiry checks around waits, and explicit propagation of
+  refresh errors;
 - discovery of a new compatibility date, full-set refresh, unchanged schemas,
   incomplete refreshes, and preservation of existing bucket state;
 - manual schema checks and refreshes; CLI date-check warnings just below, at, and
@@ -1150,10 +1316,11 @@ Maintain tests for behavior at these boundaries:
   cannot fit within usable capacity;
 - cancellation of outstanding pages after an X-Pages failure without cancelling
   independent requests in the batch;
-- first-page `received_at` and `expires_at` on paginated results, including cache hits
-  and revalidation when pages have different timestamps;
+- default `http_status`, including 204 versus JSON null, and first-page status,
+  `received_at`, and `expires_at` on paginated results, cache hits, and revalidation;
 - default `cache_status` for hits, misses, revalidation, refreshes, and intentional
-  bypasses, including paginated results; cache write failures are explicit errors;
+  bypasses, plus non-cacheable responses including 204; cache write failures are
+  explicit errors;
 - detailed elapsed-time serialization and timing semantics for single, paginated, and
   cache-hit results; paginated page counts, including cache hits; and single-response
   header output without secrets;
@@ -1187,19 +1354,25 @@ The rewrite is complete when:
   responses return the prior body rather than an empty or failed response;
 - cache keys are deterministic strings and never contain access tokens;
 - X-Pages pagination is schema-selected and covered by tests;
+- missing or invalid effective `X-Pages` values fail requests for routes using that
+  pagination strategy, without affecting routes that do not use it;
 - one fresh X-Pages cache hit returns the full combined result without HTTP requests;
   incomplete refreshes never replace a complete cached result;
-- default successful response metadata includes `cache_status`;
+- default successful response metadata includes `http_status` and `cache_status`;
+- successful 204 responses return `data: null` and are not cached;
 - detailed response metadata includes elapsed time in a documented JSON-friendly
   format;
 - request and batch performance are visible in logs without leaking sensitive data;
-- mismatched X-Pages `Last-Modified` values do not produce a cached complete result;
+- missing, invalid, or mismatched X-Pages `Last-Modified` values do not produce a
+  successful or newly cached complete result;
 - rate-limit behavior is derived from schema/response metadata and server errors are
   preserved;
 - local rate-limit state and cooldowns survive invocations and coordinate processes
   sharing the state directory;
 - every valid compatibility-date schema is cached and a newly discovered date triggers
   refresh of the complete valid set;
+- each request can select the latest available schema or an exact compatibility date,
+  including independently within a batch;
 - users can manually check dates and refresh schemas; the CLI reports when the last
   successful date check is more than one week old;
 - public progress and cancellation are available to embedded applications;
@@ -1236,12 +1409,6 @@ workflow and protocol boundaries are proven.
 
 ## Open Questions
 
-- Which `X-Pages` headers are authoritative in the current schema fixtures?
-- What ledger representation should be used when bucket limits or windows change?
-- Does the eve-auth dev interface support reacquiring a usable token after an
-  expired-token response, or is additional behavior needed in its next refactor cycle?
-- Should cache entries be returned as `msgspec.Struct`, and how should response bytes
-  and JSON be represented?
 - Should diskcache-oxide use `Cache` or `FanoutCache` by default for eve-link workloads?
 - Should progress callbacks be sync, async, or both?
 - How should CLI progress interact with stdout-only JSON and stderr terminal output?
