@@ -16,10 +16,7 @@ deferred do not block the initial X-Pages implementation.
 
 ### Decisions to resolve
 
-- **Rate-limit visibility:** Review the proposed 420/429 diagnostic details and
-  batch summaries below. Early warnings before a budget is exhausted are not
-  required for the initial rewrite. Retry budgets and delays are already specified
-  in [Retry cases](#retry-cases).
+No unresolved decisions are currently identified.
 
 ### External follow-ups
 
@@ -1831,24 +1828,26 @@ Honor any longer server-provided wait. A missing header alone does not prove a M
 limit; do not report the cause as certain. The fallback is a reactive delay, not an
 inferred Monolith quota. Never retry indefinitely or guess undocumented limits.
 
-#### Proposed visibility for 420 and 429
+#### Visibility for 420 and 429
 
 Treat these responses as signals to investigate a possible development or rate-limit
 design issue, not as ordinary retry events. Do not implement early warnings solely
 because a documented remaining budget is low in the initial rewrite. Existing
 rate-limit admission and response-driven cooldown rules still apply.
 
-The following diagnostic details remain proposed:
-
-- Log a warning with the status, operation, cache key or URL, attempt number, and
-  server-provided wait and rate-limit headers when available.
+- Log the first 420 and the first 429 observed per job as warnings, with the status,
+  operation, cache key or URL, attempt number, and server-provided wait and
+  rate-limit headers when available. Aggregate later occurrences in the job summary
+  rather than emitting the same detailed warning for every response.
 - Capture `X-Ratelimit-Group`, `X-Ratelimit-Limit`, `X-Ratelimit-Remaining`,
   `X-Ratelimit-Used`, `Retry-After`, and, for the error-limit scheme,
   `X-ESI-Error-Limit-Remain` and `X-ESI-Error-Limit-Reset` when present. Headers
   may be absent, including for Monolith limits; do not infer a bucket or limit.
-- Include 420/429 counts, affected operations or buckets, and cumulative wait time
-  in the batch summary. Keep bucket observations separate and timestamp them; a
-  concurrent response is not necessarily the latest server-side state.
+- Include counts by status, affected operations or known buckets, and cumulative
+  rate-limit wait time in the job summary. Keep bucket observations separate and
+  timestamp them; a concurrent response is not necessarily the latest server-side
+  state. Aggregation does not suppress individual request errors or other required
+  warnings, such as a missing or invalid cooldown.
 
 ### 8. Authentication
 
@@ -2526,6 +2525,10 @@ Maintain tests for behavior at these boundaries:
 - 420 and 429 fail the affected request without retry, honor cooldowns for
   subsequent work, and do not block fresh cache hits or network requests outside
   their applicable cooldown scope;
+- the first 420 and first 429 per job produce diagnostic warnings; repeated
+  occurrences are counted in the summary with affected operations or known buckets
+  and cumulative wait, without suppressing individual errors or required cooldown
+  warnings;
 - recognized Monolith 520 throttling fails without retry and uses a valid reported
   duration, including documented labels, tick conversion, and untrusted or malformed
   error fields; its cooldown covers the same route and character across credentials
