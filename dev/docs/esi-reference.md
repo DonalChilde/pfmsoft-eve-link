@@ -142,7 +142,9 @@ use this limiter.
 The documented token costs are 2 for 2xx, 1 for 3xx, 5 for 4xx excluding 429,
 and 0 for 5xx. Bucket responses may provide `X-Ratelimit-Group`,
 `X-Ratelimit-Limit`, `X-Ratelimit-Remaining`, and `X-Ratelimit-Used`; a 429 may
-include `Retry-After`. The OpenAPI `x-rate-limit` extension describes a group,
+include `Retry-After`, which ESI documents in seconds. General
+[HTTP semantics](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
+also allow an HTTP-date. The OpenAPI `x-rate-limit` extension describes a group,
 window size, and maximum tokens where present.
 
 The older error limit is separate. ESI describes a fixed window and the
