@@ -24,6 +24,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
 
 - `src/pfmsoft/eve_link/`
   - `__init__.py` exports the main library types and settings helpers.
+  - `configuration.py` provides side-effect-free, typed settings resolution for the
+    in-progress rewrite. The current CLI and API still use `settings.py`.
   - `esi_link.py` contains `EsiLink`, the async request executor, and `SimpleRequests`,
     a convenience wrapper for one-off or short-lived scripts.
   - `esi_request/models.py` defines request, runtime-request, response, and request-group
