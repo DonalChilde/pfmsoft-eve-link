@@ -27,10 +27,11 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   - `configuration.py` provides side-effect-free, typed settings resolution for the
     in-progress rewrite. The current CLI and API still use `settings.py`.
   - `models.py` contains in-progress rewrite request and result models.
-  - `request_decoding.py` decodes individual rewrite request records, rejects
-    duplicate keys, and redacts caller-supplied authorization headers in invalid
-    records. Batch framing, schema validation, server-error redaction, and integration
-    with the existing CLI and API are not yet implemented.
+  - `request_decoding.py` decodes individual rewrite request records and incrementally
+    reads JSONL streams, rejecting duplicate keys and redacting caller-supplied
+    authorization headers in invalid records. Whole-document JSON framing, schema
+    validation, server-error redaction, and integration with the existing CLI and API
+    are not yet implemented.
   - `esi_link.py` contains `EsiLink`, the async request executor, and `SimpleRequests`,
     a convenience wrapper for one-off or short-lived scripts.
   - `esi_request/models.py` defines request, runtime-request, response, and request-group

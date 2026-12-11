@@ -2188,9 +2188,9 @@ tests are established.
 
 Implementation started with the new dependencies, side-effect-free settings
 resolution in `eve_link/configuration.py`, request/result models in
-`eve_link/models.py`, and individual-record decoding in
+`eve_link/models.py`, and individual-record and incremental JSONL decoding in
 `eve_link/request_decoding.py`. This is a foundation only: the existing CLI and
-library still use the legacy settings and models. JSON and JSONL batch framing,
+library still use the legacy settings and models. Whole-document JSON framing,
 schema validation, server-error redaction, configuration initialization, the new
 facade, request execution, and the rest of the rewrite remain to be implemented.
 

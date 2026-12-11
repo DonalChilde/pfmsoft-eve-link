@@ -1,11 +1,12 @@
 """Decode individual submitted requests without leaking rejected header values.
 
-This boundary does not implement document or JSONL streaming, schema validation,
+This boundary does not implement whole-document JSON framing, schema validation,
 or server-error redaction.
 """
 
 import json
 import math
+from collections.abc import AsyncGenerator, AsyncIterable
 from dataclasses import dataclass
 from typing import TypeGuard, cast
 
@@ -150,3 +151,27 @@ def decode_request_record(raw: str | bytes) -> DecodedRequest | InvalidRequestRe
     except msgspec.ValidationError:
         return _invalid("invalid_request", "Invalid request envelope", safe_submitted)
     return DecodedRequest(request=request, submitted=safe_submitted)
+
+
+async def decode_jsonl_records(
+    chunks: AsyncIterable[bytes],
+) -> AsyncGenerator[DecodedRequest | InvalidRequestRecord]:
+    """Decode JSONL records on demand from a caller-owned async byte stream.
+
+    The caller assigns input indexes and handles source exceptions as invocation
+    failures. Only the current record and the current source chunk are buffered;
+    callers should keep chunks bounded. The source is not explicitly closed.
+    """
+    pending = bytearray()
+    async for chunk in chunks:
+        start = 0
+        while (end := chunk.find(b"\n", start)) != -1:
+            pending.extend(memoryview(chunk)[start:end])
+            record = decode_request_record(bytes(pending))
+            pending.clear()
+            yield record
+            start = end + 1
+        pending.extend(memoryview(chunk)[start:])
+
+    if pending:
+        yield decode_request_record(bytes(pending))
