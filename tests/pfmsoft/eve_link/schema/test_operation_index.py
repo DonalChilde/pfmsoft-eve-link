@@ -90,11 +90,6 @@ def test_index_pins_operation_identity_and_schema_date() -> None:
         {
             "openapi": "3.0.3",
             "info": {"version": "2026-11-19"},
-            "paths": {"/status/": {"$ref": "#/components/pathItems/Status"}},
-        },
-        {
-            "openapi": "3.0.3",
-            "info": {"version": "2026-11-19"},
             "paths": {"/status/": {"GET": {"operationId": "GetStatus"}}},
         },
     ],
@@ -145,3 +140,43 @@ def test_index_handles_openapi_extensions_and_trace_method() -> None:
         }
     )
     assert index.operations["TraceStatus"].method == "TRACE"
+
+
+def test_index_resolves_path_item_reference() -> None:
+    """Path-item references contribute operations at the submitted path."""
+    schema: dict[str, object] = {
+        "openapi": "3.0.3",
+        "info": {"version": "2026-11-19"},
+        "paths": {"/status/": {"$ref": "#/components/pathItems/Status"}},
+        "components": {"pathItems": {"Status": {"get": {"operationId": "GetStatus"}}}},
+    }
+
+    index = build_operation_index(schema)
+    schema["components"] = {}
+
+    assert index.operations["GetStatus"] == OperationIdentity(
+        operation_id="GetStatus", method="GET", path="/status/"
+    )
+
+
+@pytest.mark.parametrize(
+    "path_item",
+    [
+        {"$ref": "#/components/pathItems/Missing"},
+        {"$ref": "https://example.invalid/schema.json"},
+        {"$ref": "#/components/pathItems/Status", "post": {"operationId": "Extra"}},
+        {"$ref": "#/paths/~1status~1"},
+    ],
+)
+def test_index_rejects_unresolvable_path_item_references(
+    path_item: dict[str, object],
+) -> None:
+    """Unsupported, missing, ambiguous, and cyclic path references fail explicitly."""
+    schema: dict[str, object] = {
+        "openapi": "3.0.3",
+        "info": {"version": "2026-11-19"},
+        "paths": {"/status/": path_item},
+        "components": {"pathItems": {"Status": {"get": {"operationId": "GetStatus"}}}},
+    }
+    with pytest.raises(SchemaIndexError):
+        build_operation_index(schema)

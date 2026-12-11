@@ -11,6 +11,11 @@ from typing import Literal
 
 import msgspec
 
+from pfmsoft.eve_link.schema.references import (
+    SchemaReferenceError,
+    resolve_reference_object,
+)
+
 type HttpMethod = Literal[
     "GET", "PUT", "POST", "DELETE", "OPTIONS", "HEAD", "PATCH", "TRACE"
 ]
@@ -94,26 +99,22 @@ def _validate_date(value: str) -> None:
         raise SchemaIndexError("Invalid schema compatibility date")
 
 
-def _path_item(value: object) -> _PathItem:
+def _path_item(root: object, *, value: object) -> _PathItem:
     try:
-        raw = msgspec.convert(value, type=dict[str, object], strict=True)
-        if "$ref" in raw:
-            raise SchemaIndexError(
-                "Path-item references must be resolved before indexing"
-            )
+        raw = resolve_reference_object(root, value=value)
         if any(
             key not in _PATH_ITEM_FIELDS and not key.startswith("x-") for key in raw
         ):
             raise SchemaIndexError("Invalid path-item field")
         return msgspec.convert(raw, type=_PathItem, strict=True)
-    except msgspec.ValidationError as exc:
+    except (msgspec.ValidationError, SchemaReferenceError) as exc:
         raise SchemaIndexError("Invalid path-item operation metadata") from exc
 
 
 def build_operation_index(schema: object) -> OperationIndex:
     """Extract operation identities from an OpenAPI 3 schema.
 
-    Path-item references must already be resolved. Other schema metadata is not
+    Local path-item reference chains are resolved. Other schema metadata is not
     interpreted by this index. Unknown or duplicate operation IDs cannot be silently
     omitted. The returned identities do not retain mutable data from the input.
     """
@@ -131,7 +132,7 @@ def build_operation_index(schema: object) -> OperationIndex:
             continue
         if not path.startswith("/"):
             raise SchemaIndexError("Invalid OpenAPI path")
-        item = _path_item(value)
+        item = _path_item(schema, value=value)
         methods: tuple[tuple[HttpMethod, _Operation | msgspec.UnsetType], ...] = (
             ("GET", item.get),
             ("PUT", item.put),
