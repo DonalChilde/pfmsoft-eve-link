@@ -1,6 +1,7 @@
 """Resolve local OpenAPI reference objects without expanding recursive schemas."""
 
 import re
+from collections.abc import Mapping, Sequence
 from typing import cast
 from urllib.parse import unquote
 
@@ -31,13 +32,13 @@ def _pointer_target(root: object, reference: str) -> object:
         if _BAD_POINTER_ESCAPE.search(escaped_token):
             raise SchemaReferenceError("Invalid JSON pointer escape")
         token = escaped_token.replace("~1", "/").replace("~0", "~")
-        if isinstance(current, dict):
-            mapping = cast(dict[object, object], current)
+        if isinstance(current, Mapping):
+            mapping = cast(Mapping[object, object], current)
             if token not in mapping:
                 raise SchemaReferenceError("Schema reference target does not exist")
             current = mapping[token]
-        elif isinstance(current, list):
-            items = cast(list[object], current)
+        elif isinstance(current, (list, tuple)):
+            items = cast(Sequence[object], current)
             if (
                 not token.isascii()
                 or not token.isdecimal()

@@ -117,7 +117,9 @@ def test_index_detaches_from_caller_supplied_operation_mapping() -> None:
             operation_id="GetStatus", method="GET", path="/status/"
         )
     }
-    index = OperationIndex(compatibility_date="2026-11-19", operations=operations)
+    index = OperationIndex(
+        compatibility_date="2026-11-19", operations=operations, schema_document={}
+    )
 
     operations.clear()
 

@@ -9,6 +9,7 @@ from pfmsoft.eve_link.schema.operation_index import (
     SchemaIndexError,
     build_operation_index,
 )
+from pfmsoft.eve_link.schema.references import SchemaReferenceError
 
 
 def _document(
@@ -26,6 +27,15 @@ def _document(
             }
         },
         "components": {
+            "schemas": {
+                "Item": {"type": "integer"},
+                "Alias": {"$ref": "#/components/schemas/Item"},
+                "Recursive": {
+                    "type": "array",
+                    "items": {"$ref": "#/components/schemas/Recursive"},
+                },
+                "Choices": [{"type": "boolean"}],
+            },
             "parameters": {
                 "Tenant": {
                     "name": "X-Tenant",
@@ -37,7 +47,7 @@ def _document(
                     "in": "header",
                     "schema": {"type": "string", "default": "singularity"},
                 },
-            }
+            },
         },
     }
 
@@ -112,9 +122,94 @@ def test_parameter_metadata_snapshots_nested_schema_and_references() -> None:
         "items": {"$ref": "#/components/schemas/Item"},
         "enum": ((1, 2),),
     }
+    assert index.resolve_schema_reference(reference="#/components/schemas/Alias") == {
+        "type": "integer"
+    }
     mutable_schema = cast(MutableMapping[str, object], ids.schema)
     with pytest.raises(TypeError):
         mutable_schema["type"] = "object"
+
+
+def test_schema_references_use_a_deeply_immutable_snapshot() -> None:
+    """Resolve nested or recursive references against the original schema snapshot."""
+    doc = _document(
+        path_parameters=[],
+        operation_parameters=[
+            {
+                "name": "ids",
+                "in": "query",
+                "schema": {"$ref": "#/components/schemas/Recursive"},
+            }
+        ],
+    )
+    index = build_operation_index(doc)
+    doc["components"] = {}
+
+    recursive = index.resolve_schema_reference(
+        reference="#/components/schemas/Recursive"
+    )
+    assert recursive == {
+        "type": "array",
+        "items": {"$ref": "#/components/schemas/Recursive"},
+    }
+    assert index.resolve_schema_reference(
+        reference="#/components/schemas/Choices/0"
+    ) == {"type": "boolean"}
+    items = cast(MutableMapping[str, object], recursive["items"])
+    with pytest.raises(TypeError):
+        items["$ref"] = "changed"
+    snapshot = cast(MutableMapping[str, object], index.schema_document)
+    with pytest.raises(TypeError):
+        snapshot["components"] = {}
+
+
+def test_schema_reference_target_is_detached_from_source() -> None:
+    """Mutating a nested source object cannot alter a pinned reference target."""
+    target: dict[str, object] = {"type": "integer", "minimum": 1}
+    doc = _document(path_parameters=[], operation_parameters=[])
+    doc["components"] = {"schemas": {"Target": target}}
+    index = build_operation_index(doc)
+
+    target["type"] = "string"
+    target["minimum"] = 20
+
+    assert index.resolve_schema_reference(reference="#/components/schemas/Target") == {
+        "type": "integer",
+        "minimum": 1,
+    }
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "#/components/schemas/Missing",
+        "https://example.invalid/schema",
+        "#/info/version",
+    ],
+)
+def test_invalid_schema_reference_fails_explicitly(reference: str) -> None:
+    """Missing, external, and non-object schema references cannot become schemas."""
+    index = build_operation_index(
+        _document(path_parameters=[], operation_parameters=[])
+    )
+
+    with pytest.raises(SchemaReferenceError):
+        index.resolve_schema_reference(reference=reference)
+
+
+def test_schema_reference_does_not_silently_discard_siblings() -> None:
+    """Ambiguous reference siblings are reported rather than silently discarded."""
+    doc = _document(path_parameters=[], operation_parameters=[])
+    doc["components"] = {
+        "schemas": {
+            "Alias": {"$ref": "#/components/schemas/Target", "nullable": True},
+            "Target": {"type": "integer"},
+        }
+    }
+    index = build_operation_index(doc)
+
+    with pytest.raises(SchemaReferenceError):
+        index.resolve_schema_reference(reference="#/components/schemas/Alias")
 
 
 def test_parameter_names_are_scoped_by_location() -> None:

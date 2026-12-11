@@ -36,19 +36,19 @@ def _freeze_json(value: object) -> FrozenJson:
         return value
     if isinstance(value, float):
         if not math.isfinite(value):
-            raise SchemaIndexError("Parameter schema contains a non-JSON number")
+            raise SchemaIndexError("Schema contains a non-JSON number")
         return value
     if isinstance(value, Mapping):
         mapping = cast(Mapping[object, object], value)
         frozen: dict[str, FrozenJson] = {}
         for key, item in mapping.items():
             if not isinstance(key, str):
-                raise SchemaIndexError("Parameter schema has a non-string key")
+                raise SchemaIndexError("Schema has a non-string key")
             frozen[key] = _freeze_json(item)
         return MappingProxyType(frozen)
     if isinstance(value, (list, tuple)):
         return tuple(_freeze_json(item) for item in cast(Sequence[object], value))
-    raise SchemaIndexError("Parameter schema contains a non-JSON value")
+    raise SchemaIndexError("Schema contains a non-JSON value")
 
 
 def _freeze_schema(schema: Mapping[str, object]) -> Mapping[str, FrozenJson]:
@@ -57,9 +57,7 @@ def _freeze_schema(schema: Mapping[str, object]) -> Mapping[str, FrozenJson]:
             {key: _freeze_json(value) for key, value in schema.items()}
         )
     except RecursionError as exc:
-        raise SchemaIndexError(
-            "Parameter schema is cyclic or too deeply nested"
-        ) from exc
+        raise SchemaIndexError("Schema is cyclic or too deeply nested") from exc
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -92,14 +90,29 @@ class OperationIdentity:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OperationIndex:
-    """Immutable operation identities for one compatibility-date snapshot."""
+    """Immutable operation metadata and its compatibility-date schema snapshot."""
 
     compatibility_date: str
     operations: Mapping[str, OperationIdentity]
+    schema_document: Mapping[str, FrozenJson]
 
     def __post_init__(self) -> None:
-        """Detach the index from the caller's mapping."""
+        """Detach the index and schema document from caller-owned objects."""
         object.__setattr__(self, "operations", MappingProxyType(dict(self.operations)))
+        object.__setattr__(
+            self, "schema_document", _freeze_schema(self.schema_document)
+        )
+
+    def resolve_schema_reference(self, *, reference: str) -> Mapping[str, FrozenJson]:
+        """Resolve a local schema reference against this index's pinned document.
+
+        Nested references remain intact. Invalid, external, cyclic, or ambiguous
+        reference chains raise SchemaReferenceError.
+        """
+        resolved = resolve_reference_object(
+            self.schema_document, value={"$ref": reference}
+        )
+        return _freeze_schema(resolved)
 
 
 class _Info(msgspec.Struct):
@@ -247,12 +260,14 @@ def build_operation_index(schema: object) -> OperationIndex:
     """Extract operation identities and parameters from an OpenAPI 3 schema.
 
     Local path-item and parameter reference chains are resolved. Parameter schema
-    keywords and nested references are preserved for later validation. Unknown or
-    duplicate operation IDs cannot be silently omitted. Returned metadata does not
-    retain mutable data from the input.
+    keywords and nested references are preserved for later validation against the
+    pinned document. Unknown or duplicate operation IDs cannot be silently omitted.
+    Returned metadata does not retain mutable data from the input.
     """
     try:
-        document = msgspec.convert(schema, type=_Document, strict=True)
+        raw_document = msgspec.convert(schema, type=dict[str, object], strict=True)
+        snapshot = _freeze_schema(raw_document)
+        document = msgspec.convert(snapshot, type=_Document, strict=True)
     except msgspec.ValidationError as exc:
         raise SchemaIndexError("Invalid OpenAPI schema metadata") from exc
 
@@ -265,8 +280,8 @@ def build_operation_index(schema: object) -> OperationIndex:
             continue
         if not path.startswith("/"):
             raise SchemaIndexError("Invalid OpenAPI path")
-        item = _path_item(schema, value=value)
-        inherited_parameters = _parameters(schema, item.parameters)
+        item = _path_item(snapshot, value=value)
+        inherited_parameters = _parameters(snapshot, item.parameters)
         methods: tuple[tuple[HttpMethod, _Operation | msgspec.UnsetType], ...] = (
             ("GET", item.get),
             ("PUT", item.put),
@@ -284,7 +299,7 @@ def build_operation_index(schema: object) -> OperationIndex:
             if not operation_id.strip() or operation_id in operations:
                 raise SchemaIndexError("Missing or duplicate operation ID")
             parameters = inherited_parameters | _parameters(
-                schema, operation.parameters
+                snapshot, operation.parameters
             )
             operations[operation_id] = OperationIdentity(
                 operation_id=operation_id,
@@ -295,4 +310,5 @@ def build_operation_index(schema: object) -> OperationIndex:
     return OperationIndex(
         compatibility_date=document.info.version,
         operations=operations,
+        schema_document=snapshot,
     )

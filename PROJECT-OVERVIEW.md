@@ -32,9 +32,9 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     authorization headers in invalid records.
   - `json_input.py` incrementally frames JSON objects and arrays for the rewrite.
   - `schema/operation_index.py` indexes immutable operations, parameter descriptors,
-    and their compatibility date for the rewrite. It resolves local path-item and
-    parameter references; parameter schema references and validation remain future
-    work.
+    and their compatibility date for the rewrite. Local path-item and parameter
+    references are resolved during indexing; local schema references can be resolved
+    on demand against the pinned document. Request validation remains future work.
   - `schema/references.py` resolves local reference-object chains for the rewrite
     without recursively expanding schemas.
   - Rewrite schema validation, server-error redaction, and integration with the
