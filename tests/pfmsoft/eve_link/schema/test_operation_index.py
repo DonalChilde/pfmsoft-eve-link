@@ -1,0 +1,147 @@
+"""Tests for the rewrite's schema operation identity index."""
+
+from collections.abc import MutableMapping
+from typing import cast
+
+import pytest
+
+from pfmsoft.eve_link.schema.operation_index import (
+    OperationIdentity,
+    OperationIndex,
+    SchemaIndexError,
+    build_operation_index,
+)
+
+
+def _schema() -> dict[str, object]:
+    return {
+        "openapi": "3.0.3",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/status/": {
+                "parameters": [{"$ref": "#/components/parameters/Tenant"}],
+                "get": {"operationId": "GetStatus", "responses": {}},
+            },
+            "/characters/{character_id}/notes/": {
+                "post": {
+                    "operationId": "PostNotes",
+                    "requestBody": {"$ref": "#/components/requestBodies/Notes"},
+                }
+            },
+        },
+    }
+
+
+def test_index_pins_operation_identity_and_schema_date() -> None:
+    """Look up methods and paths without retaining mutable source data."""
+    schema = _schema()
+    index = build_operation_index(schema)
+    schema["paths"] = {}
+    schema["info"] = {"version": "2020-01-01"}
+
+    assert index.compatibility_date == "2026-11-19"
+    assert index.operations["GetStatus"] == OperationIdentity(
+        operation_id="GetStatus", method="GET", path="/status/"
+    )
+    assert index.operations["PostNotes"] == OperationIdentity(
+        operation_id="PostNotes",
+        method="POST",
+        path="/characters/{character_id}/notes/",
+    )
+    assert index.operations.get("missing") is None
+    mutable_operations = cast(MutableMapping[str, OperationIdentity], index.operations)
+    with pytest.raises(TypeError):
+        mutable_operations["other"] = index.operations["GetStatus"]
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"info": {"version": "2026-11-19"}, "paths": {}},
+        {"openapi": "2.0.0", "info": {"version": "2026-11-19"}, "paths": {}},
+        {"openapi": "3.0.3", "info": {"version": "2026-02-30"}, "paths": {}},
+        {"openapi": "3.0.3", "info": {"version": "20261119"}, "paths": {}},
+        {"openapi": "3.0.3", "info": {"version": "2026-11-19"}, "paths": []},
+        {
+            "openapi": "3.0.3",
+            "info": {"version": "2026-11-19"},
+            "paths": {"status": {"get": {"operationId": "GetStatus"}}},
+        },
+        {
+            "openapi": "3.0.3",
+            "info": {"version": "2026-11-19"},
+            "paths": {"/status/": {"get": {}}},
+        },
+        {
+            "openapi": "3.0.3",
+            "info": {"version": "2026-11-19"},
+            "paths": {"/status/": {"get": {"operationId": ""}}},
+        },
+        {
+            "openapi": "3.0.3",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/status/": {
+                    "get": {"operationId": "same"},
+                    "post": {"operationId": "same"},
+                }
+            },
+        },
+        {
+            "openapi": "3.0.3",
+            "info": {"version": "2026-11-19"},
+            "paths": {"/status/": {"$ref": "#/components/pathItems/Status"}},
+        },
+        {
+            "openapi": "3.0.3",
+            "info": {"version": "2026-11-19"},
+            "paths": {"/status/": {"GET": {"operationId": "GetStatus"}}},
+        },
+    ],
+)
+def test_index_rejects_invalid_or_unresolved_identity_metadata(
+    schema: dict[str, object],
+) -> None:
+    """Invalid or unresolved operation metadata must not become an incomplete index."""
+    with pytest.raises(SchemaIndexError):
+        build_operation_index(schema)
+
+
+def test_empty_paths_form_a_valid_empty_index() -> None:
+    """An explicitly empty OpenAPI paths object has no operations."""
+    index = build_operation_index(
+        {"openapi": "3.0.3", "info": {"version": "2026-11-19"}, "paths": {}}
+    )
+    assert not index.operations
+
+
+def test_index_detaches_from_caller_supplied_operation_mapping() -> None:
+    """Direct construction cannot leave a mutable alias into an index."""
+    operations = {
+        "GetStatus": OperationIdentity(
+            operation_id="GetStatus", method="GET", path="/status/"
+        )
+    }
+    index = OperationIndex(compatibility_date="2026-11-19", operations=operations)
+
+    operations.clear()
+
+    assert "GetStatus" in index.operations
+
+
+def test_index_handles_openapi_extensions_and_trace_method() -> None:
+    """OpenAPI extensions are ignored without being mistaken for operations."""
+    index = build_operation_index(
+        {
+            "openapi": "3.0.3",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "x-metadata": "extension",
+                "/status/": {
+                    "x-metadata": "extension",
+                    "trace": {"operationId": "TraceStatus"},
+                },
+            },
+        }
+    )
+    assert index.operations["TraceStatus"].method == "TRACE"
