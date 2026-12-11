@@ -131,10 +131,17 @@ exports, validation-only execution, schema cache reports, and Markdown schema ou
 - Provide an optional top-level `--application-directory` to select the application directory
   before settings and logging are initialized. An explicit CLI value overrides the
   environment-backed default and propagates through eve-link and eve-auth settings.
+- For `run` and `validate`, use `--from` and `--to` for input and output. An omitted
+  `--from` defaults to stdin and an omitted `--to` defaults to stdout; `-` explicitly
+  selects the corresponding standard stream.
 - Detect JSON or JSONL input from a recognized file extension; allow an explicit
   `--input-format` to override detection and handle stdin or ambiguous filenames.
   Require `--input-format` for stdin or unrecognized file extensions; report a clear
   invocation error when it is omitted.
+- For `run` and `validate`, let `--output-format` select JSON or JSONL independently
+  of input. Without it, infer the format from a `.json` or `.jsonl` file destination
+  and default stdout to JSON. Require `--output-format` for an unrecognized file
+  extension. An explicit format overrides the destination extension.
 - Support an `--indent` option for JSON output. JSONL must remain one complete
   compact record per line; indentation does not apply to JSONL.
 - Retain human-friendly documentation generated from a dereferenced ESI schema.
@@ -535,7 +542,10 @@ a successful result's cache status. Storage failures are not cache misses.
 JSONL output emits one compact result record per line as requests finish; output can
 be out of order. Progress goes to stderr, not the JSON/JSONL response stream.
 
-Detailed output retains the same envelope and adds a `details` object with:
+The `run --details` option enables detailed output; expose the same selection to
+embedded callers through `EveLink.run`. This controls response metadata, independently
+of diagnostic logging. Detailed output retains the same envelope and adds a
+`details` object with:
 
 - `elapsed`: end-to-end time for the logical request, measured from submission to
   completion of its result. It includes cache lookup, authentication, rate-limit
@@ -585,6 +595,20 @@ nonzero exit status. If an invocation-level failure occurs after accepting work,
 publish the completed and cancelled results if the output can be finalized.
 Stdout remains a direct stream. Forced termination or an output failure can leave a
 temporary file without publishing a destination.
+
+On Unix, create temporary output files with owner-only permissions, no broader than
+`0600`, and retain that restriction after publication, including with `--overwrite`.
+Replacing an existing file therefore does not preserve broader destination
+permissions. Report permission-setting failures rather than publishing a less
+restricted file. On non-Unix systems, document that access follows platform and
+directory controls; callers remain responsible for stdout redirection.
+
+For file input and output, refuse a destination that is the input file even with
+`--overwrite`, including existing paths referring to the same file through symbolic
+or hard links. Check before starting execution and again before publication. Report
+inspection failures explicitly; a non-cooperating process can still change paths
+between a check and publication. Shell redirection of standard streams is outside
+this path-based protection.
 
 If output serialization or writing fails, including a broken stdout pipe, stop
 reading input, cancel unfinished accepted work, and wait for cleanup without
@@ -696,6 +720,12 @@ An unset source remains eligible for fallback. Validate raw values before conver
 them to paths; a `Path` already normalized to `.` cannot reveal whether its caller
 originally constructed it from an empty string.
 
+Resolve a relative application directory against the current working directory when
+settings are resolved, without requiring the target to exist or creating it. For
+explicitly supplied settings, resolve any relative application directory when the
+facade is constructed. Keep the resulting absolute path in the facade's settings
+snapshot so a later working-directory change does not redirect its storage.
+
 The configuration file is `<application_directory>/config.toml`. When configuration
 is initialized and the file is absent, create a default file with explanatory
 comments. Maintain the commented default as a project-owned template, with values
@@ -723,7 +753,8 @@ not yet provide that capability. The eve-link rewrite and eve-auth configuration
 refactor may proceed in parallel, but completing their integration requires an
 eve-auth version that implements the agreed configuration lifecycle. Eve-link
 must invoke eve-auth's own configuration initializer rather than writing eve-auth's
-configuration itself.
+configuration itself. Track this work in
+[eve-auth#18](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/18).
 
 Provide a configuration-only factory reset in each app that restores only that app's
 configuration from its default template. Require confirmation and save a backup
@@ -825,11 +856,18 @@ cache revalidation is not a redirect and follows the separate revalidation polic
 Apply a fixed 60-second total deadline to each eve-link HTTP attempt, including
 connection and response-body download. This applies separately to pages,
 revalidations, retries, and schema or metadata fetches; it excludes scheduler queues,
-rate-limit waits, and retry delays. Enforce elapsed time with a monotonic clock and
-store the corresponding UTC deadline in any rate-limit reservation before sending,
-so a crashed process leaves a restart-safe bound. A timeout after a request may have
-been sent has an uncertain outcome; retain the reservation and follow the existing
-retry policy. Eve-auth owns the timeout policy for requests it sends itself.
+rate-limit waits, and retry delays. Start the deadline immediately before the final
+reservation write, after those waits, and persist the corresponding UTC deadline in
+the reservation before sending. If no reservation is needed, start it before final
+send preparation. Enforce elapsed time with a monotonic clock; network I/O has the
+time remaining after the write and any final checks. If the deadline expires before
+sending, do not send, release a definitely unsent reservation, and report an attempt
+timeout under the existing retry rules. This preserves a restart-safe bound even when
+the reservation write is slow. A timeout after a request may have been sent has an
+uncertain outcome; retain the reservation and follow the existing retry policy.
+If final admission finds insufficient capacity, abandon that deadline before
+waiting and start a new one for the next admission attempt; this is not a network
+request or retry. Eve-auth owns the timeout policy for requests it sends itself.
 
 Every eve-link ESI request, including schema and metadata fetches, must identify
 eve-link by name, version, and project URL in `User-Agent`. An embedding application
@@ -845,7 +883,8 @@ through the public API without replacing eve-auth's identity. Validate host
 information as a safe HTTP header value. When nested, propagate available parent
 identification through the supported API so the request identifies both eve-auth
 and its host. Do not assume the current eve-auth version already supports host
-identification.
+identification. Track this work in
+[eve-auth#17](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/17).
 
 ### 3. Disk cache
 
@@ -1163,9 +1202,15 @@ fetching it automatically.
 Share one in-progress first-use initialization among concurrent schema-dependent
 workflows on the same facade. Cancelling one waiter must not cancel initialization
 still needed by another. Report an initialization failure to each affected workflow
-and allow a later attempt. Separate facades or processes may initialize concurrently;
-the existing atomic schema-set publication rules still apply. This does not add
-single-flight coordination for ordinary ESI response-cache misses.
+and allow a later attempt. When the last waiter leaves, cancel initialization, stop
+starting downloads, and clean up without publishing a partial set. Preserve applicable
+reservations and wait for already-started blocking calls under the existing
+cancellation rules. A new waiter arriving during cancellation waits for cleanup and
+then starts a fresh attempt. Coordinate waiter changes and cancellation so a
+remaining waiter is not accidentally abandoned. Separate facades or processes may
+initialize concurrently; the existing atomic schema-set publication rules still
+apply. This does not add single-flight coordination for ordinary ESI response-cache
+misses.
 
 Expose manual compatibility-date checking and schema refresh through both the public
 API and CLI. A manual schema refresh must respect ESI freshness and conditional
@@ -1397,6 +1442,20 @@ Schedule eligible work already read without waiting for an unrelated blocked buc
 subject to output backpressure. If the bounded buffer fills with blocked requests,
 later unread requests can be delayed even when their buckets are available. Do not
 read an unbounded stream merely to discover eligible work farther ahead.
+
+Consume synchronous input iterables on the event-loop thread and require their
+iteration to be non-blocking. Document that a blocking synchronous iterator can stall
+other work and cancellation; callers with I/O-bound input should provide a
+cooperative async stream instead. The CLI must handle waiting for streamed input
+without blocking the event loop, while retaining the existing bounded-input and
+cancellation rules.
+
+Caller-supplied iterables and their iterators remain caller-owned; the job does not
+explicitly call `close()` or `aclose()` on them. Stop consumption and wait for any
+in-progress read to finish or be cancelled before cleanup completes. Cancelling an
+async read can itself cause the source to close or run cleanup, so later resumption
+is not guaranteed. Callers must clean up their own sources; the CLI closes files and
+other resources it opens itself.
 
 When no bucket is known for a route, use the configured local scheduler and any
 applicable known cooldowns; do not invent or configure a fallback bucket quota.
@@ -1782,7 +1841,10 @@ not reimplement that workflow.
 **Eve-auth next refactor cycle:** `min_seconds=-1` is expected to force refresh in the
 managed API. Consider concurrent callers and a token that another caller has already
 replaced, without logging token values. Not every authorization failure indicates an
-expired token.
+expired token. Track force refresh in
+[eve-auth#15](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/15) and
+the shared `min_seconds` type boundary in
+[eve-auth#16](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/16).
 
 When an authorized identity first needs an ESI network request in a batch, request a
 token from eve-auth with `min_seconds=600` and keep its expiry in memory. A fresh
@@ -1904,11 +1966,12 @@ Record decisions explicitly rather than inheriting historical names:
 
 - `run` and `validate` accept the same single and batch input forms.
 - Keep execution and validation result envelopes consistent with the shapes above.
-- Does debug output include runtime metadata but never secrets?
-- Is stdin/stdout the primary pipe contract?
+- Detailed output includes runtime metadata without tokens or secret headers.
+- `run` and `validate` default to stdin and stdout for pipeable workflows.
 - Generated request builders and a separate schema-cache clearing command are
   deferred from the initial CLI.
-- Should CLI command names be nested by noun/verb or simplified?
+- Use nested noun/verb command groups, for example `eve-link schema refresh` and
+  `eve-link config reset`, rather than flat or abbreviated command names.
 
 ## Public API Shape
 
@@ -1936,6 +1999,12 @@ single-object and batch shapes.
 `EveLink.validate(...)` accepts the same input forms and returns a handle streaming
 per-request validation results, without executing the submitted ESI operations.
 It may fetch missing schema metadata as described above.
+
+Bind each facade to one event loop on its first asynchronous use. Its jobs, schema
+operations, and closure run on that loop; concurrent jobs on that loop are supported.
+Reject use from a different event loop explicitly. Direct cross-thread access is not
+supported; hosts can marshal work to the owning loop or create a separate facade for
+another loop. Compatible local caches can still coordinate separate facades.
 
 Start each job when `run()` or `validate()` creates it, without waiting for result
 iteration. Work can proceed, including sending state-changing requests, before the
@@ -1982,6 +2051,11 @@ their cleanup before closing facade-owned resources. Cleanup must not require re
 consumption. Facade closure does not discard undelivered results from jobs that
 remain open; callers can still drain or explicitly close those jobs. Closing one
 facade must not cancel jobs owned by another facade.
+
+Backend instances supplied by an embedding caller remain caller-owned. Facade
+closure waits for that facade's work using them to finish, but does not close those
+instances; the caller is responsible for their lifecycle. Close resources created
+by the facade without cascading closure into caller-owned backends.
 
 On Ctrl-C, the CLI requests job cancellation, writes completed and cancelled
 results that remain available, and exits with status 130. Report any overlapping
@@ -2133,7 +2207,7 @@ tests are established.
 ### Phase 4: CLI and utilities
 
 - [ ] Rewrite CLI command definitions as API adapters.
-- [ ] Decide and implement final nested command names.
+- [ ] Implement the approved nested command names.
 - [ ] Preserve useful stdin/stdout, file, plain, and quiet behavior.
 - [ ] Add the application-directory override, input-format detection, JSON
   indentation, schema export, cached changelog, and dereferenced-schema
@@ -2168,6 +2242,12 @@ Maintain tests for behavior at these boundaries:
   `--overwrite`, a destination created during execution, preservation of an existing
   file until publication, partial request failures, graceful cancellation, and
   explicit write or publication failures;
+- on Unix, staged and published result files have no group or other permissions,
+  including when replacing a previously broader destination; permission failures
+  prevent publication;
+- file input and output referring to the same file are refused even with
+  `--overwrite`, including symbolic and hard-link aliases and a destination changed
+  to the input file before publication;
 - output serialization or write failure, including a broken pipe, stops input and
   cancels unfinished work without publishing an incomplete file or waiting for
   further result consumption; already-sent operations may have unknown outcomes;
@@ -2254,6 +2334,9 @@ Maintain tests for behavior at these boundaries:
   the process environment or another env-file entry;
 - explicitly empty or whitespace-only application-directory values in each source
   fail without falling back or initializing files in the current directory;
+- relative application directories are resolved once to an absolute path, including
+  for explicitly supplied settings, and remain stable if the working directory
+  later changes;
 - valid and invalid TOML scheduler limits and logging verbosity, omitted and unknown
   fields, case-insensitive logging levels, and no host logging reconfiguration in
   embedded use;
@@ -2285,6 +2368,11 @@ Maintain tests for behavior at these boundaries:
   with ESI operations, including first-use initialization without a loaded schema;
 - bounded streaming lookahead schedules already-read eligible work around blocked
   buckets, but does not consume unbounded input to reach later eligible requests;
+- a waiting async input source does not block already-accepted work, and CLI streamed
+  input waits without blocking the event loop; synchronous iterables follow the
+  documented non-blocking contract;
+- caller-owned input iterators are not explicitly closed by the job; cancellation
+  settles in-progress reads, and CLI-opened input resources are closed;
 - routes with no known bucket use scheduler limits and applicable known cooldowns
   without an invented fallback quota;
 - valid response headers teach an unknown route's bucket to workers sharing the state
@@ -2427,6 +2515,9 @@ Maintain tests for behavior at these boundaries:
 - concurrent first-use workflows on one facade share initialization; cancelling one
   waiter leaves another unaffected, failures reach affected workflows, and a later
   attempt can retry;
+- the last initialization waiter leaving cancels remaining downloads and prevents
+  partial publication; a new waiter during cleanup starts a fresh attempt after it
+  finishes, with in-flight reservations and blocking work handled safely;
 - manual schema checks and refreshes; CLI date-check warnings just below, at, and
   above one week, plus missing and failed checks;
 - conservative handling of conflicting bucket limits and windows, reuse and extended
@@ -2436,7 +2527,9 @@ Maintain tests for behavior at these boundaries:
   interrupted requests, missing or invalid headers, out-of-order observations, and cache
   hits without reservations;
 - 60-second total HTTP attempt deadlines, including slow response bodies and
-  restart-safe reservation deadlines, excluding scheduler and retry waits;
+  restart-safe reservation deadlines, excluding scheduler and retry waits; a slow
+  final reservation write consumes the attempt deadline and an expired attempt is
+  not sent;
 - the 5% bucket capacity margin, including integer boundaries and requests that
   cannot fit within usable capacity;
 - cancellation of outstanding pages after an X-Pages failure without cancelling
@@ -2454,6 +2547,11 @@ Maintain tests for behavior at these boundaries:
 - facade closure cancels and cleans up active jobs before closing owned resources,
   rejects new jobs, preserves undelivered results in open jobs, and does not affect
   jobs on another facade;
+- concurrent jobs share their facade's event loop; attempts to use that facade from
+  another loop fail explicitly, while separate facades can use compatible caches;
+- caller-supplied backend instances remain open after facade closure and can be
+  shared with another facade; facade-created resources are closed after its work
+  finishes;
 - CLI interruption with completed and cancelled results, a closed writable JSON
   array, valid JSONL records, and exit status 130;
 - default `http_status`, including 204 versus JSON null, and first-page status,
@@ -2462,8 +2560,8 @@ Maintain tests for behavior at these boundaries:
   responses including 204; cache write failures are
   explicit errors;
 - detailed elapsed-time serialization and timing semantics for single, paginated, and
-  cache-hit results; paginated page counts, including cache hits; and single-response
-  header output without secrets;
+  cache-hit results; CLI and API detail selection independently of logging; paginated
+  page counts, including cache hits; and single-response header output without secrets;
 - performance log counts and timing, storage errors, and token redaction;
 - standard and unexpected ESI HTTP status handling;
 - conservative fallback and warning for suspected Monolith limits without usable
@@ -2483,10 +2581,14 @@ Maintain tests for behavior at these boundaries:
   progress, including piped stdout; redirected stderr has no live bar, and quiet
   mode does not suppress errors or warnings;
 - CLI stdin/stdout/file behavior and exit codes;
+- omitted `--from` and `--to` use stdin and stdout respectively; explicit `-`
+  selects the same streams, including the stdin input-format requirement;
 - application-directory overrides, input extension detection and explicit format
-  overrides, required formats for stdin and unknown extensions, JSON indentation,
-  compact JSONL, single/all raw/dereferenced/both schema export, generated filenames,
-  stdout restricted to exactly one schema, cached and missing schema changelogs after
+  overrides, required input formats for stdin and unknown extensions, independent
+  output-format overrides and destination-extension inference, JSON stdout by
+  default, required output formats for unknown extensions, JSON indentation, compact
+  JSONL, single/all raw/dereferenced/both schema export, generated filenames, stdout
+  restricted to exactly one schema, cached and missing schema changelogs after
   initialization, schema changelog refresh, and schema documentation output;
 - auth-manager adapter behavior;
 - sample request and schema report generation.
