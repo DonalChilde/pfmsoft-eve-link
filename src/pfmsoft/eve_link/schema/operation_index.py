@@ -1,13 +1,15 @@
-"""Build a typed operation identity index for the eve-link rewrite.
+"""Build a typed operation index for the eve-link rewrite.
 
-This index does not yet normalize parameter, body, security, or response metadata.
+Parameter schemas retain their keywords and nested references for later validation.
+Body, security, and response metadata are not yet normalized.
 """
 
-from collections.abc import Mapping
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from types import MappingProxyType
-from typing import Literal
+from typing import Literal, cast
 
 import msgspec
 
@@ -19,19 +21,73 @@ from pfmsoft.eve_link.schema.references import (
 type HttpMethod = Literal[
     "GET", "PUT", "POST", "DELETE", "OPTIONS", "HEAD", "PATCH", "TRACE"
 ]
+type ParameterLocation = Literal["path", "query", "header"]
+type FrozenJson = (
+    str | int | float | bool | None | tuple[FrozenJson, ...] | Mapping[str, FrozenJson]
+)
 
 
 class SchemaIndexError(ValueError):
-    """The schema cannot produce a complete operation identity index."""
+    """The schema cannot produce the requested operation metadata."""
+
+
+def _freeze_json(value: object) -> FrozenJson:
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise SchemaIndexError("Parameter schema contains a non-JSON number")
+        return value
+    if isinstance(value, Mapping):
+        mapping = cast(Mapping[object, object], value)
+        frozen: dict[str, FrozenJson] = {}
+        for key, item in mapping.items():
+            if not isinstance(key, str):
+                raise SchemaIndexError("Parameter schema has a non-string key")
+            frozen[key] = _freeze_json(item)
+        return MappingProxyType(frozen)
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_json(item) for item in cast(Sequence[object], value))
+    raise SchemaIndexError("Parameter schema contains a non-JSON value")
+
+
+def _freeze_schema(schema: Mapping[str, object]) -> Mapping[str, FrozenJson]:
+    try:
+        return MappingProxyType(
+            {key: _freeze_json(value) for key, value in schema.items()}
+        )
+    except RecursionError as exc:
+        raise SchemaIndexError(
+            "Parameter schema is cyclic or too deeply nested"
+        ) from exc
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ParameterMetadata:
+    """A resolved parameter definition and its immutable schema keywords."""
+
+    name: str
+    location: ParameterLocation
+    required: bool
+    style: str
+    explode: bool
+    allow_reserved: bool
+    allow_empty_value: bool
+    schema: Mapping[str, FrozenJson]
+
+    def __post_init__(self) -> None:
+        """Detach nested schema values from caller-owned objects."""
+        object.__setattr__(self, "schema", _freeze_schema(self.schema))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OperationIdentity:
-    """The schema-defined identity of an ESI operation."""
+    """The schema-defined identity and parameters of an ESI operation."""
 
     operation_id: str
     method: HttpMethod
     path: str
+    parameters: tuple[ParameterMetadata, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -58,9 +114,11 @@ class _Document(msgspec.Struct):
 
 class _Operation(msgspec.Struct):
     operation_id: str = msgspec.field(name="operationId")
+    parameters: list[object] | msgspec.UnsetType = msgspec.UNSET
 
 
 class _PathItem(msgspec.Struct):
+    parameters: list[object] | msgspec.UnsetType = msgspec.UNSET
     get: _Operation | msgspec.UnsetType = msgspec.UNSET
     put: _Operation | msgspec.UnsetType = msgspec.UNSET
     post: _Operation | msgspec.UnsetType = msgspec.UNSET
@@ -69,6 +127,17 @@ class _PathItem(msgspec.Struct):
     head: _Operation | msgspec.UnsetType = msgspec.UNSET
     patch: _Operation | msgspec.UnsetType = msgspec.UNSET
     trace: _Operation | msgspec.UnsetType = msgspec.UNSET
+
+
+class _Parameter(msgspec.Struct, kw_only=True):
+    name: str
+    location: ParameterLocation = msgspec.field(name="in")
+    schema: dict[str, object]
+    required: bool = False
+    style: str | msgspec.UnsetType = msgspec.UNSET
+    explode: bool | msgspec.UnsetType = msgspec.UNSET
+    allow_reserved: bool = msgspec.field(name="allowReserved", default=False)
+    allow_empty_value: bool = msgspec.field(name="allowEmptyValue", default=False)
 
 
 _PATH_ITEM_FIELDS = frozenset(
@@ -88,6 +157,16 @@ _PATH_ITEM_FIELDS = frozenset(
         "trace",
     }
 )
+_DEFAULT_STYLE: dict[ParameterLocation, str] = {
+    "path": "simple",
+    "query": "form",
+    "header": "simple",
+}
+_ALLOWED_STYLES: dict[ParameterLocation, frozenset[str]] = {
+    "path": frozenset({"matrix", "label", "simple"}),
+    "query": frozenset({"form", "spaceDelimited", "pipeDelimited", "deepObject"}),
+    "header": frozenset({"simple"}),
+}
 
 
 def _validate_date(value: str) -> None:
@@ -111,12 +190,66 @@ def _path_item(root: object, *, value: object) -> _PathItem:
         raise SchemaIndexError("Invalid path-item operation metadata") from exc
 
 
-def build_operation_index(schema: object) -> OperationIndex:
-    """Extract operation identities from an OpenAPI 3 schema.
+def _parameters(
+    root: object, values: list[object] | msgspec.UnsetType
+) -> dict[tuple[ParameterLocation, str], ParameterMetadata]:
+    if isinstance(values, msgspec.UnsetType):
+        return {}
+    parameters: dict[tuple[ParameterLocation, str], ParameterMetadata] = {}
+    for value in values:
+        try:
+            raw = resolve_reference_object(root, value=value)
+            if "content" in raw:
+                raise SchemaIndexError("Content-based parameters are not supported")
+            parameter = msgspec.convert(raw, type=_Parameter, strict=True)
+        except (SchemaReferenceError, msgspec.ValidationError) as exc:
+            raise SchemaIndexError("Invalid parameter metadata") from exc
 
-    Local path-item reference chains are resolved. Other schema metadata is not
-    interpreted by this index. Unknown or duplicate operation IDs cannot be silently
-    omitted. The returned identities do not retain mutable data from the input.
+        location = parameter.location
+        if not parameter.name.strip() or (
+            location == "path" and not parameter.required
+        ):
+            raise SchemaIndexError("Invalid parameter name or required flag")
+        if location != "query" and (
+            parameter.allow_reserved or parameter.allow_empty_value
+        ):
+            raise SchemaIndexError("Query-only parameter option on another location")
+        style = (
+            _DEFAULT_STYLE[location]
+            if isinstance(parameter.style, msgspec.UnsetType)
+            else parameter.style
+        )
+        if style not in _ALLOWED_STYLES[location]:
+            raise SchemaIndexError("Invalid parameter serialization style")
+        explode = (
+            style == "form"
+            if isinstance(parameter.explode, msgspec.UnsetType)
+            else parameter.explode
+        )
+        name_key = parameter.name.casefold() if location == "header" else parameter.name
+        key = (location, name_key)
+        if key in parameters:
+            raise SchemaIndexError("Duplicate parameter definition")
+        parameters[key] = ParameterMetadata(
+            name=parameter.name,
+            location=location,
+            required=parameter.required,
+            style=style,
+            explode=explode,
+            allow_reserved=parameter.allow_reserved,
+            allow_empty_value=parameter.allow_empty_value,
+            schema=_freeze_schema(parameter.schema),
+        )
+    return parameters
+
+
+def build_operation_index(schema: object) -> OperationIndex:
+    """Extract operation identities and parameters from an OpenAPI 3 schema.
+
+    Local path-item and parameter reference chains are resolved. Parameter schema
+    keywords and nested references are preserved for later validation. Unknown or
+    duplicate operation IDs cannot be silently omitted. Returned metadata does not
+    retain mutable data from the input.
     """
     try:
         document = msgspec.convert(schema, type=_Document, strict=True)
@@ -133,6 +266,7 @@ def build_operation_index(schema: object) -> OperationIndex:
         if not path.startswith("/"):
             raise SchemaIndexError("Invalid OpenAPI path")
         item = _path_item(schema, value=value)
+        inherited_parameters = _parameters(schema, item.parameters)
         methods: tuple[tuple[HttpMethod, _Operation | msgspec.UnsetType], ...] = (
             ("GET", item.get),
             ("PUT", item.put),
@@ -149,8 +283,14 @@ def build_operation_index(schema: object) -> OperationIndex:
             operation_id = operation.operation_id
             if not operation_id.strip() or operation_id in operations:
                 raise SchemaIndexError("Missing or duplicate operation ID")
+            parameters = inherited_parameters | _parameters(
+                schema, operation.parameters
+            )
             operations[operation_id] = OperationIdentity(
-                operation_id=operation_id, method=method, path=path
+                operation_id=operation_id,
+                method=method,
+                path=path,
+                parameters=tuple(parameters.values()),
             )
     return OperationIndex(
         compatibility_date=document.info.version,

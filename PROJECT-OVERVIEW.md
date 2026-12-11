@@ -31,9 +31,10 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     reads JSONL streams, rejecting duplicate keys and redacting caller-supplied
     authorization headers in invalid records.
   - `json_input.py` incrementally frames JSON objects and arrays for the rewrite.
-  - `schema/operation_index.py` indexes immutable operation identities and their
-    compatibility date for the rewrite, including local path-item references. It
-    does not yet normalize operation validation metadata.
+  - `schema/operation_index.py` indexes immutable operations, parameter descriptors,
+    and their compatibility date for the rewrite. It resolves local path-item and
+    parameter references; parameter schema references and validation remain future
+    work.
   - `schema/references.py` resolves local reference-object chains for the rewrite
     without recursively expanding schemas.
   - Rewrite schema validation, server-error redaction, and integration with the

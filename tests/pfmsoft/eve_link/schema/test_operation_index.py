@@ -19,7 +19,7 @@ def _schema() -> dict[str, object]:
         "info": {"version": "2026-11-19"},
         "paths": {
             "/status/": {
-                "parameters": [{"$ref": "#/components/parameters/Tenant"}],
+                "parameters": [],
                 "get": {"operationId": "GetStatus", "responses": {}},
             },
             "/characters/{character_id}/notes/": {
