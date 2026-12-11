@@ -1,0 +1,114 @@
+"""Typed request and result models for the eve-link rewrite.
+
+Result construction must use sanitized request and error data. Parsing, schema
+validation, and redaction are performed by the request workflow, not these models.
+"""
+
+from datetime import UTC, datetime, timedelta
+from typing import Literal
+
+import msgspec
+
+# msgspec cannot analyze a recursive JSON union; the JSON boundary validates values.
+type JsonValue = object
+type CacheStatus = Literal["hit", "miss", "revalidated", "refreshed", "not-cacheable"]
+
+
+class EsiAuthorization(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
+    """Credential and character selected by an authorized request."""
+
+    credential_name: str
+    character_id: int
+
+
+class EsiRequest(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
+    """An unnormalized submitted ESI request."""
+
+    operation_id: str
+    user_data: str | msgspec.UnsetType = msgspec.UNSET
+    compatibility_date: str | None | msgspec.UnsetType = msgspec.UNSET
+    authorization: EsiAuthorization | msgspec.UnsetType = msgspec.UNSET
+    path_parameters: dict[str, JsonValue] | msgspec.UnsetType = msgspec.UNSET
+    query_parameters: dict[str, JsonValue] | msgspec.UnsetType = msgspec.UNSET
+    header_parameters: dict[str, JsonValue] | msgspec.UnsetType = msgspec.UNSET
+    request_body: JsonValue | msgspec.UnsetType = msgspec.UNSET
+
+
+class EsiWarning(msgspec.Struct, kw_only=True):
+    """A nonfatal warning associated with a result."""
+
+    code: str
+    message: str
+
+
+class EsiError(msgspec.Struct, kw_only=True):
+    """A structured error with optional sanitized server details."""
+
+    code: str
+    message: str
+    http_status: int | msgspec.UnsetType = msgspec.UNSET
+    server_error: JsonValue | msgspec.UnsetType = msgspec.UNSET
+    outcome_unknown: Literal[True] | msgspec.UnsetType = msgspec.UNSET
+
+
+class EsiDetails(msgspec.Struct, kw_only=True):
+    """Optional logical-request timing and response details."""
+
+    elapsed: timedelta
+    http_elapsed: timedelta | None
+    headers: dict[str, str] | msgspec.UnsetType = msgspec.UNSET
+    page_count: int | msgspec.UnsetType = msgspec.UNSET
+
+
+class EsiSuccess(msgspec.Struct, kw_only=True, tag="success", tag_field="status"):
+    """A successful ESI operation and its effective cache metadata."""
+
+    data: JsonValue
+    http_status: int | None
+    received_at: datetime | None
+    expires_at: datetime | None
+    cache_status: CacheStatus
+    details: EsiDetails | msgspec.UnsetType = msgspec.UNSET
+
+    def __post_init__(self) -> None:
+        """Validate bodyless responses and normalize timestamps to UTC."""
+        if self.http_status == 204 and (
+            self.data is not None or self.cache_status != "not-cacheable"
+        ):
+            raise ValueError("204 responses must have no body and cannot be cached")
+        for field in ("received_at", "expires_at"):
+            value = getattr(self, field)
+            if value is not None:
+                if value.utcoffset() is None:
+                    raise ValueError(f"{field} must have a timezone")
+                setattr(self, field, value.astimezone(UTC))
+
+
+class EsiFailure(msgspec.Struct, kw_only=True, tag="error", tag_field="status"):
+    """A failed or cancelled request."""
+
+    error: EsiError
+
+
+class EsiValid(msgspec.Struct, kw_only=True, tag="valid", tag_field="status"):
+    """A request that passed validation."""
+
+
+class EsiInvalid(msgspec.Struct, kw_only=True, tag="invalid", tag_field="status"):
+    """A request that did not pass validation."""
+
+    errors: list[EsiError]
+
+
+class EsiResult(msgspec.Struct, kw_only=True):
+    """A sanitized request correlated with its execution or validation result."""
+
+    input_index: int
+    request: dict[str, JsonValue] | None
+    result: EsiSuccess | EsiFailure | EsiValid | EsiInvalid
+    warnings: list[EsiWarning] | msgspec.UnsetType = msgspec.UNSET
+
+    def __post_init__(self) -> None:
+        """Omit warnings when a result has none."""
+        if isinstance(self.warnings, list) and not self.warnings:
+            self.warnings = msgspec.UNSET

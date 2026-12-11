@@ -2186,10 +2186,12 @@ tests are established.
 
 ## Incremental Rewrite Plan
 
-Implementation started with the new dependencies and side-effect-free settings
-resolution in `eve_link/configuration.py`. This is a foundation only: the existing
-CLI and library still use the legacy settings module, and configuration initialization,
-the new facade, request execution, and the rest of the rewrite remain to be implemented.
+Implementation started with the new dependencies, side-effect-free settings
+resolution in `eve_link/configuration.py`, and request/result models in
+`eve_link/models.py`. This is a foundation only: the existing CLI and library still
+use the legacy settings and models. Request decoding, schema validation and
+redaction, configuration initialization, the new facade, request execution, and
+the rest of the rewrite remain to be implemented.
 
 ### Phase 0: Baseline and decisions
 
