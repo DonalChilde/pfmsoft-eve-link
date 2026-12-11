@@ -16,38 +16,39 @@ deferred do not block the initial X-Pages implementation.
 
 ### Decisions to resolve
 
-- **Public naming:** Confirm whether the proposed API names in
-  [Public API Shape](#public-api-shape) are final, and choose whether public and CLI
-  terminology should use “group” or “batch.” The CLI currently proposes `run-group`.
-- **Settings scope across pfmsoft:** Decide whether moving away from
-  `pydantic-settings` is required for every pfmsoft app or only for eve-link's own
-  settings. Eve-link's plan uses `python-dotenv` and typed TOML; eve-auth's current
-  `dev` branch still uses `pydantic-settings`.
-- **Cross-process token refresh:** Decide whether supported deployments require
-  eve-auth to serialize token refreshes across processes sharing a database. The
-  current eve-auth refresh lock is process-local; its conditional update prevents a
-  stale database overwrite but does not prevent concurrent remote refresh requests.
-- **Retry policy:** Set retry limits and delay/backoff policy. Preserve the existing
-  retry eligibility, `Retry-After`, deadlines, and rate-limit rules while resolving
-  this policy.
-- **Low-budget warnings:** Decide whether to warn before a documented rate-limit
-  budget is exhausted, including thresholds and how repeated warnings are suppressed
-  or aggregated.
-- **Backup-name convention:** Decide whether eve-auth should adopt eve-link's
-  `config.toml.<UTC timestamp>.bak` convention or intentionally keep its own format.
-  This is an integration convention, not a lifecycle-safety requirement.
+- **Rate-limit visibility:** Review the proposed 420/429 diagnostic details and
+  batch summaries below. Early warnings before a budget is exhausted are not
+  required for the initial rewrite. Retry budgets and delays are already specified
+  in [Retry cases](#retry-cases).
 
 ### External follow-ups
 
 - **Configuration lifecycle safety — [eve-auth#21](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/21):** Resolve atomic no-clobber config creation and conflict-safe reset before treating eve-auth's lifecycle helpers as meeting eve-link's requirements.
-- **Backup naming — [eve-auth#22](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/22):** Resolve the separate filename convention above.
 
 ### Deferred by initial scope
 
+- **Cross-process token refresh:** Explore serialization across processes sharing
+  an eve-auth database in the future; it is not an initial rewrite requirement.
+  Concurrent CLI or API processes using the same auth database may issue overlapping
+  remote refresh requests and are not guaranteed safe from refresh races. This
+  deferral does not change the separately specified cross-process HTTP cache and
+  rate-limit coordination.
+- **Settings scope across pfmsoft:** Eve-link can begin its rewrite without other
+  family apps moving away from `pydantic-settings`. Whether to adopt that change
+  family-wide remains a separate future decision; this does not change the separate
+  eve-auth lifecycle integration requirements.
+- **Backup-name convention:** After eve-link work has progressed, decide whether
+  eve-auth should adopt eve-link's `config.toml.<UTC timestamp>.bak` convention or
+  retain its own format. Track this separate, non-safety question in
+  [eve-auth#22](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/22);
+  it does not block eve-link work.
 - **Pagination beyond X-Pages:** X-Pages is the only required initial strategy.
   For each future cursor, streaming, or endpoint-specific strategy, decide whether
   results are complete or partial, how continuation state affects keys, which
   validators and expiry apply, and how changed pages or interrupted traversal work.
+- **Disk-backed request spooling:** Keep bounded in-memory lookahead for the initial
+  rewrite. Reconsider a bounded disk-backed spool only if future measurements show
+  that delayed requests behind blocked buckets warrant its added complexity.
 
 The rewrite must preserve the useful behavior of eve-link while removing the
 temporary boundaries and implementation choices introduced while the package was
@@ -801,14 +802,13 @@ The new lifecycle is a useful base, but does not yet meet all guarantees above:
 `initialize_config()` creates the destination exclusively and writes the template
 directly, so a concurrent reader could observe a partially written file. Reset
 backs up then atomically replaces the config, but does not coordinate concurrent
-resets or detect edits made after the backup. Its backup name also differs from the
-agreed `config.toml.<UTC timestamp>.bak` convention. Require atomic no-clobber
-publication for initialization, a source-version check/coordination strategy for
-reset, and the agreed backup naming before treating eve-auth's helpers as satisfying
-eve-link's full lifecycle contract. Track the general safety design in
-[eve-auth#21](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/21);
-keep the eve-link-specific backup-name convention separate in
-[eve-auth#22](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/22).
+resets or detect edits made after the backup. Require atomic no-clobber publication
+for initialization and a source-version check/coordination strategy for reset before
+treating eve-auth's helpers as satisfying eve-link's lifecycle safety requirements.
+Track the general safety design in
+[eve-auth#21](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/21).
+Eve-auth's backup name differs from eve-link's convention; that separate question is
+deferred in [eve-auth#22](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/22).
 
 Provide a configuration-only factory reset in each app that restores only that app's
 configuration from its default template. Require confirmation and save a backup
@@ -845,9 +845,10 @@ Adopt this initialization pattern for the pfmsoft family:
 - Eve-link passes nested eve-auth settings through, while eve-auth owns initializing
   its storage. The current eve-auth `dev` branch separates settings resolution from
   directory creation, but still uses `pydantic-settings` for environment and dotenv
-  resolution and declares no TOML-configurable settings. Keep the planned move away
-  from `pydantic-settings` as a separate eve-auth concern if it remains a family-wide
-  requirement; do not conflate it with the now-available lifecycle API.
+  resolution and declares no TOML-configurable settings. Other family apps do not
+  need to move away from `pydantic-settings` before eve-link work begins. Any
+  family-wide migration is a separate future decision; do not conflate it with the
+  lifecycle API or its remaining integration requirements.
 - Schema downloads happen on first schema-dependent use, not during settings
   resolution or installation.
 
@@ -1494,9 +1495,8 @@ fails. A blocked rate-limit bucket must not unnecessarily block unrelated bucket
 fresh cache hits, while genuinely shared limits must still be respected. Check the
 cache before scheduling network work where possible. Retrying or resubmitting a batch
 can reuse successful cached GET results without sending those hits to ESI; never cache
-failed or incomplete paginated results as successes. Retry limits and delay policy
-remain separate decisions; see the
-[outstanding decisions register](#outstanding-decisions-and-follow-ups).
+failed or incomplete paginated results as successes. Retry limits and delays are
+specified in [Retry cases](#retry-cases).
 
 Treat batch requests as independent: input order does not guarantee their execution,
 network-send, or completion order, including for requests to the same URI. A later
@@ -1509,7 +1509,9 @@ Use bounded lookahead for streamed input rather than a disk-backed input queue.
 Schedule eligible work already read without waiting for an unrelated blocked bucket,
 subject to output backpressure. If the bounded buffer fills with blocked requests,
 later unread requests can be delayed even when their buckets are available. Do not
-read an unbounded stream merely to discover eligible work farther ahead.
+read an unbounded stream merely to discover eligible work farther ahead. Reconsider
+bounded disk-backed spooling later only if measurements show this delay warrants it;
+it is not part of the initial rewrite.
 
 Consume synchronous input iterables on the event-loop thread and require their
 iteration to be non-blocking. Document that a blocking synchronous iterator can stall
@@ -1780,9 +1782,8 @@ Initial investigation on 2026-12-10:
   including unrecognized 520 responses, fail without automatic retry. Classify the
   HTTP status independently of whether an error response body is valid JSON.
 - Token refresh is the responsibility of eve-auth, not eve-link. When reacquiring
-  after an applicable token rejection, request `min_seconds=1200` for now. The next
-  eve-auth refactor is expected to support forced refresh with `min_seconds=-1`; do
-  not assume the current implementation supports that sentinel.
+  after an applicable token rejection, request a forced refresh through eve-auth
+  with `min_seconds=-1`.
 - Treat HTTP 401 on an authenticated GET as an applicable token rejection, even if
   `WWW-Authenticate` is absent. Retry that HTTP request at most once for
   authentication, and only with a different access token. If reacquisition fails,
@@ -1832,8 +1833,12 @@ inferred Monolith quota. Never retry indefinitely or guess undocumented limits.
 
 #### Proposed visibility for 420 and 429
 
-Treat these responses as signals to investigate rate-limit design, not as ordinary
-retry events:
+Treat these responses as signals to investigate a possible development or rate-limit
+design issue, not as ordinary retry events. Do not implement early warnings solely
+because a documented remaining budget is low in the initial rewrite. Existing
+rate-limit admission and response-driven cooldown rules still apply.
+
+The following diagnostic details remain proposed:
 
 - Log a warning with the status, operation, cache key or URL, attempt number, and
   server-provided wait and rate-limit headers when available.
@@ -1844,9 +1849,6 @@ retry events:
 - Include 420/429 counts, affected operations or buckets, and cumulative wait time
   in the batch summary. Keep bucket observations separate and timestamp them; a
   concurrent response is not necessarily the latest server-side state.
-- Consider an early warning when a documented remaining budget is low. Thresholds
-  and suppression or aggregation of repeated warnings need review; see the
-  [outstanding decisions register](#outstanding-decisions-and-follow-ups).
 
 ### 8. Authentication
 
@@ -1902,12 +1904,11 @@ and returns a token another caller has already replaced; a conditional database
 update prevents a stale response from overwriting newer stored token state. The
 branch includes a concurrent forced-refresh test. This lock is process-local:
 separate processes can still make overlapping remote refresh requests, although
-the conditional update prevents a stale database overwrite. Confirm whether
-cross-process refresh serialization is needed for the deployment before relying on
-the single-process guarantee; see the
-[outstanding decisions register](#outstanding-decisions-and-follow-ups). Eve-link
-must use the managed API and must not
-reimplement eve-auth's token validation or storage workflow.
+the conditional update prevents a stale database overwrite. Cross-process refresh
+serialization is deferred, not a requirement for the initial rewrite; document the
+risk for overlapping CLI and API processes using the same auth database. Eve-link
+must use the managed API and must not reimplement eve-auth's token validation or
+storage workflow.
 
 When an authorized identity first needs an ESI network request in a batch, request a
 token from eve-auth with `min_seconds=600` and keep its expiry in memory. A fresh
@@ -1926,8 +1927,9 @@ data for the same identity.
 
 On an applicable authentication rejection, reuse a different token already obtained
 from eve-auth for that identity if one is available; otherwise reacquire through
-eve-auth and apply the GET retry policy above. This in-memory coordination does not
-coordinate separate eve-link instances. Never log or serialize token values.
+eve-auth with `min_seconds=-1` and apply the GET retry policy above. This in-memory
+coordination does not coordinate separate eve-link instances. Never log or serialize
+token values.
 
 Authorized cache keys must use the resolved credential ID and character ID without
 containing the access token. Runtime response objects must purge or omit access tokens
@@ -2038,7 +2040,7 @@ Record decisions explicitly rather than inheriting historical names:
 
 ## Public API Shape
 
-Proposed public names, pending confirmation in Phase 0:
+Use these public names:
 
 - `EveLink`: public facade.
 - `EveLinkSettings`: application settings.
@@ -2189,11 +2191,11 @@ tests are established.
 
 - [x] Confirm the clean-rewrite scope: this plan replaces 0.x interfaces rather than
   preserving compatibility.
-- [x] Specify eve-link's settings improvements and defaults; the remaining cross-app
-  `pydantic-settings` question is in the outstanding decisions register above.
+- [x] Specify eve-link's settings improvements and defaults; migration by other
+  family apps is not a prerequisite for starting the rewrite.
 - [ ] Document retained and removed CLI/API capabilities.
-- [ ] Confirm final request, response, result, progress, error, and group/batch names;
-  see the outstanding decisions register above.
+- [x] Specify public request, result, progress, and error names and use one `run`
+  interface for single and batch execution.
 - [x] Establish the JSON and debug-output secrets policy; the rules are specified
   throughout the request, result, and logging sections.
 - [ ] Capture current behavior and known bugs in maintained tests.
@@ -2554,7 +2556,7 @@ Maintain tests for behavior at these boundaries:
 - schema compatibility-date comparisons and shared-bucket handling when rate-limit
   metadata is missing, changes, or conflicts;
 - auth token acquisition with a 600-second minimum, reacquisition below one minute,
-  rejection-triggered reacquisition with `min_seconds=1200` including unchanged-token
+  rejection-triggered reacquisition with `min_seconds=-1` including unchanged-token
   cases, per-identity coordination and reuse of a concurrently replaced token, one
   authenticated GET retry on 401 only with a different token, including a missing
   `WWW-Authenticate` header, no authentication retry for 403 or public requests,
