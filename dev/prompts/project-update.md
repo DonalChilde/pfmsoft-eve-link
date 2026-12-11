@@ -433,6 +433,14 @@ a whole document, report an invocation error and exit nonzero. If output has alr
 been streamed before malformed input is detected, previously emitted records cannot
 be retracted; do not report the invocation as successful.
 
+Reject a request record containing duplicate JSON object keys at any nesting level,
+rather than selecting one value. Report it as an invalid record with its input index
+and `request: null`, without echoing raw input or secret values. Continue with other
+records in a valid JSON array or JSONL input. This exception to copying the submitted
+request avoids silently losing duplicate fields when representing it as an object.
+Apply it to both execution and validation input; ordinary whole-document syntax
+failures retain the invocation-level behavior above.
+
 Treat a blank or whitespace-only JSONL line as an invalid record: assign it an
 input index, emit an error with `request: null`, and continue. A normal terminating
 newline does not create an additional blank record.
@@ -709,6 +717,13 @@ to assemble its owned services for CLI and embedded callers. Pass nested eve-aut
 settings to the auth adapter, and pass each service the settings it needs. Preserve
 protocol-based backend replacement; avoid duplicate settings-to-service mappings.
 
+Capture an effective settings snapshot when constructing `EveLink`. Editing or
+resetting configuration, changing environment variables, or mutating an explicitly
+supplied settings object does not reconfigure that facade or its jobs. Construct a
+new facade with newly resolved settings to apply such changes. This does not freeze
+the schema snapshots selected by future jobs or the authentication state, which
+continue to follow their separate lifecycle rules.
+
 The CLI settings lookup must check both its context and the settings value instead of
 using an unchecked cast. Report missing or invalid settings as a clear CLI
 configuration error on stderr with a nonzero exit, without disturbing eve-auth's
@@ -739,6 +754,13 @@ consistent behavior.
 
 The default HTTP implementation should be asynchronous, support concurrent in-flight
 work, bound burst size, and use an explicit close/shutdown lifecycle.
+
+Disable automatic redirects for ESI operations and schema or metadata fetches.
+Report redirect responses, including 301, 302, 303, 307, and 308, as explicit
+failures without following `Location` or retrying the redirect. Account for the
+received response under any applicable rate-limit policy. This avoids untracked
+additional requests and forwarding credentials to a redirect target. A 304 used for
+cache revalidation is not a redirect and follows the separate revalidation policy.
 
 Apply a fixed 60-second total deadline to each eve-link HTTP attempt, including
 connection and response-body download. This applies separately to pages,
@@ -809,6 +831,13 @@ future responses. Treat a malformed or non-JSON body where the selected schema e
 JSON as an explicit response error, not a cacheable result. A valid bodyless success
 is not an invalid JSON response.
 
+Do not validate successful response bodies against the complete selected response
+schema in the initial rewrite. Preserve decoded JSON, including fields and enum values
+not present in the cached schema; ESI can add these without a new compatibility date.
+Still check the structure required by the selected pagination strategy and fail
+explicitly when it cannot produce a complete result. This does not change request
+validation.
+
 All detected local storage failures, including HTTP cache, schema files, rate-limit
 state, authentication storage, and application-managed files, must fail explicitly
 with an actionable error identifying the operation, location where applicable, and
@@ -832,6 +861,27 @@ warns against fetching a resource before its `Expires` time; an unrestricted
 payload-cache bypass could violate that guidance. Backend replacement remains
 available, but cache implementations used with live ESI must honor the same
 freshness requirements.
+
+After an unsafe request receives a 2xx or 3xx response, invalidate all stored
+responses for its exact target URI, including the query, across cached identities and
+other variants. Do this even if the response is otherwise reported as a failure,
+such as a redirect or malformed success body. This follows the target-URI rule in
+[RFC 9111](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.4) but can cause
+an early refetch before ESI's advertised expiry. Do not infer or invalidate other
+URIs, including `Location` or `Content-Location` targets. Related data may therefore
+remain cached, and this policy does not guarantee read-after-write consistency.
+If the request may have been sent but no response is received, its outcome is
+unknown and this response-triggered invalidation does not apply.
+
+Coordinate invalidation and cache publication atomically across processes. A fetch
+started before invalidation must not republish the invalidated representation after
+the invalidation, even if the cache entry was absent when the fetch began; use a
+target-URI generation or equivalent durable fence in addition to entry-version
+checks. Preserve the fence while any older fetch could still publish. On conflict,
+use the existing re-read and refresh policy. A cache hit already in progress may
+race with invalidation. If invalidation fails, report the storage error explicitly
+and indicate that the unsafe operation may already have succeeded; do not retry that
+operation automatically.
 
 Protect concurrent publication across processes with an atomic entry-version check.
 Capture the version, or absence, of the entry used for a fetch or revalidation;
@@ -911,8 +961,8 @@ conflict, and therefore carries the risk identified in ESI's caching guidance. I
 effective headers after a 304 make an existing entry non-cacheable under these rules,
 do not retain or reuse that entry for subsequent requests.
 
-When a complete successful refresh is non-cacheable, atomically remove the old entry
-if its version still matches the one refreshed, then return the new response with
+When a complete successful GET refresh produces a non-cacheable response, atomically
+remove the old entry if its version still matches the one refreshed, then return it with
 `cache_status: "not-cacheable"`. This includes a new 200 with `no-store` or
 unsupported `Vary`, and a successful 204. Apply the X-Pages page 1 `Cache-Control`
 rule above. If another worker changed the entry, do not delete that newer version;
@@ -1010,16 +1060,21 @@ latest cache entry, fetching updates, listing entries, clearing entries, and fet
 or storing schema artifacts.
 
 Cache a schema for every currently valid compatibility date, not just the latest. When
-a new compatibility date is discovered, fetch its schema and refresh the cached
-schemas for all other valid dates to pick up backported rate-limit changes. Respect
-ESI cache headers and use conditional requests where appropriate; if a refresh cannot
+a compatibility-date check discovers any change in the advertised set, including
+removal without an addition, refresh the complete remaining valid set to pick up
+backported rate-limit changes. Compare the advertised dates with the published set,
+not merely the last observed dates, so an unsuccessful or pending refresh remains
+eligible for a later attempt. Respect ESI cache headers and use conditional requests
+where appropriate; if a refresh cannot
 yet be performed, report that it is pending rather than claiming the set is current.
 For a manual refresh, stage a complete replacement rather than clearing the working
 cache first. Refresh the cached schema changelog whenever schemas are refreshed,
-whether manually or after discovering a new compatibility date. Publish the
+whether manually or after discovering a date-set change. Publish the
 replacement and clear or retire the old schema set only after every required schema
 and the changelog have refreshed successfully; on failure, retain the previous working
-set and report the fetch or storage error explicitly.
+set and report the fetch or storage error explicitly. Once the new set is published,
+new requests cannot select a removed date; requests already pinned to it retain their
+snapshot and report any ESI rejection.
 
 Publish a refreshed set atomically so concurrent readers see either the complete old
 set or the complete new set, never a mixture. Each input request retains the schema
@@ -1065,12 +1120,19 @@ For the rewrite baseline:
 - for routes using X-Pages, fail the logical request if any required page has a
   missing or invalid effective `X-Pages` value; do not assume one page. Other
   routes are not required to provide that header;
+- accept an `X-Pages` count of zero only when page 1 succeeds with an empty array;
+  preserve the zero count in the cache when otherwise eligible and report
+  `page_count: 0` in detailed output. Page 1 must still satisfy the required header
+  checks, including a valid `Last-Modified`. Reject zero with nonempty data and
+  reject negative or malformed counts;
 - construct all page requests deterministically;
 - validate page query behavior before scheduling;
 - keep page-number values out of user-provided query parameters;
 - combine page data in ascending page-number order regardless of completion order,
   preserving each page's item order and duplicates; return the same ordering on a
   cache hit;
+- require each page's decoded data to be an array for this combination; fail the
+  logical request without publishing a partial aggregate if a page is not an array;
 - return one successful logical response only when every required page succeeds and
   has a valid `Last-Modified` value consistent with the other pages;
 - Treat missing pages or inconsistent `Last-Modified` values as a failed collection
@@ -1224,8 +1286,11 @@ in-flight ESI requests and 600 ESI request starts per minute. Pace starts roughl
 100 milliseconds apart rather than releasing a 600-request burst. These are local
 scheduler defaults applied separately to each eve-link instance, not claims about
 ESI's limits; schema-defined bucket constraints and cooldowns still apply. Count each
-network request, including pages, revalidations, and retries; fresh cache hits do not
-count.
+network request, including schema and metadata fetches, pages, revalidations, and
+retries; fresh cache hits do not count. Schema and metadata fetches share these same
+per-facade limits with ESI operations, including during first-use initialization. Do not
+require schema-derived bucket metadata before fetching the schemas needed to obtain
+it; continue to apply applicable known cooldowns and response-driven policy.
 
 Schedule other eligible buckets while one waits, and check fresh cache entries before
 network admission. Avoid holding cache transactions while waiting or sending.
@@ -1246,6 +1311,13 @@ cache before scheduling network work where possible. Retrying or resubmitting a 
 can reuse successful cached GET results without sending those hits to ESI; never cache
 failed or incomplete paginated results as successes. Retry limits and delay policy
 remain separate decisions.
+
+Treat batch requests as independent: input order does not guarantee their execution,
+network-send, or completion order, including for requests to the same URI. A later
+GET may therefore run before an earlier state-changing request completes. Callers
+that require an ordering dependency must submit the later request only after the
+earlier one finishes; a CLI caller can use separate invocations. Sequencing alone
+does not guarantee read-after-write consistency for related cached URIs or ESI data.
 
 Use bounded lookahead for streamed input rather than a disk-backed input queue.
 Schedule eligible work already read without waiting for an unrelated blocked bucket,
@@ -1430,8 +1502,8 @@ contention or storage costs make it necessary without weakening atomic coordinat
 #### Compatibility-date investigation
 
 Different ESI schema compatibility dates can describe different rate-limit metadata.
-Maintain and refresh the complete valid schema set when a new compatibility date is
-discovered, as described in the schema system above. Do not assume that
+Maintain and refresh the complete valid schema set when advertised dates change, as
+described in the schema system above. Do not assume that
 different compatibility dates imply independent ESI buckets: requests may share the
 same real bucket and must not receive separate token budgets merely because they use
 different schemas.
@@ -1523,6 +1595,14 @@ Initial investigation on 2026-12-10:
   its collection-restart count. Enforce the total across concurrent page retries.
   When a logical request definitively fails, cancel its outstanding pages as
   described above.
+
+Give each schema or metadata HTTP operation its own budget of at most two retries
+under the same GET retry and delay rules, whether it is part of first-use
+initialization, a check, or a refresh. An unusable 304 may trigger at most one
+unconditional retry within that budget; 420 and 429 are not retried. These budgets
+are separate from submitted requests' budgets. If a required artifact ultimately
+fails, report the initialization or refresh failure and do not publish a partial
+schema set.
 
 Default retry delays:
 
@@ -1660,9 +1740,10 @@ known total.
 
 The CLI and embedded applications use the same public progress interface. For
 example, a web server embedding eve-link can read snapshots while displaying an update
-progress bar. A slow or absent consumer may miss intermediate states but must not
-block execution or cause an unbounded queue to accumulate. The final snapshot remains
-available after completion. Progress state is local to the running instance;
+progress bar. A slow or absent progress consumer may miss intermediate states but
+must not block execution or cause an unbounded queue to accumulate. Result streams
+still apply bounded output backpressure. The final snapshot remains available after
+completion. Progress state is local to the running instance;
 cross-process or persistent monitoring is not required for this initial design.
 Detailed request outcomes and diagnostics remain available through results and logs.
 Allow cancellation from embedding code and quiet and verbose CLI modes. CLI progress
@@ -1750,6 +1831,7 @@ Use these public names:
   when available, and success or failure.
 - `EsiSuccess` and `EsiFailure`: result variants.
 - `EsiError`: error code, message, and optional HTTP status.
+- `EveLinkJobError`: typed exception for an invocation-level job failure.
 - `ProgressSnapshot`: current batch progress.
 - `EveLinkJob`: execution or validation handle.
 - `EsiSchema`: schema model.
@@ -1763,6 +1845,21 @@ single-object and batch shapes.
 `EveLink.validate(...)` accepts the same input forms and returns a handle streaming
 per-request validation results, without executing the submitted ESI operations.
 It may fetch missing schema metadata as described above.
+
+Start each job when `run()` or `validate()` creates it, without waiting for result
+iteration. Work can proceed, including sending state-changing requests, before the
+caller reads results. Bounded input and output buffering still apply, so a job may
+pause under result backpressure. Callers must cancel or close jobs they no longer
+want; schema initialization and batch snapshot pinning follow the rules above.
+
+For an invocation-level failure, retain a structured `EsiError` on the job and set
+its state to `failed`. Yield the available completed and cancelled request results
+first, then raise `EveLinkJobError` carrying that structured error when result
+iteration reaches the failure. The error remains inspectable on the job without
+draining its stream. Do not invent an input index or per-request result for the
+invocation error. Individual request failures remain result records and do not raise
+this exception. Normalize backend-specific exceptions, and apply the existing secret
+redaction rules to the exposed error.
 
 Cancellation of either job stops reading new input and starting work. Preserve
 completed results and produce a cancelled failure for each accepted request that
@@ -1781,6 +1878,13 @@ closing the job discards them. Provide explicit async closure and an async conte
 manager. Closing an active job cancels it and waits for cleanup without closing the
 shared `EveLink` facade or unrelated jobs. Breaking out of result iteration alone
 does not implicitly close the job.
+
+Provide explicit async closure and an async context manager for `EveLink` as well.
+When facade closure begins, reject new jobs, cancel its active jobs, and wait for
+their cleanup before closing facade-owned resources. Cleanup must not require result
+consumption. Facade closure does not discard undelivered results from jobs that
+remain open; callers can still drain or explicitly close those jobs. Closing one
+facade must not cancel jobs owned by another facade.
 
 On Ctrl-C, the CLI requests job cancellation, writes completed and cancelled
 results that remain available, and exits with status 130. Finish a started JSON
@@ -1881,8 +1985,8 @@ tests are established.
 - [ ] Add compatibility-date and latest-schema public operations.
 - [ ] Resolve each request's schema selector and retain its resolved date for the
   logical request, including pages, retries, and cache keys.
-- [ ] Cache every valid schema and refresh the entire valid set when a new date is
-  discovered, respecting ESI caching and reporting incomplete refreshes.
+- [ ] Cache every valid schema and refresh the entire valid set when advertised dates
+  change, respecting ESI caching and reporting incomplete refreshes.
 - [ ] Expose manual date checks and schema refreshes, and report stale or missing
   successful date checks in the CLI.
 - [ ] Test valid and invalid request JSON, unknown fields, and missing operation metadata.
@@ -1961,12 +2065,17 @@ Maintain tests for behavior at these boundaries:
 - msgspec decode/encode and unknown-field handling;
 - single and batch JSON/JSONL combinations, opaque and duplicate `user_data` values,
   input/result correlation, streaming and out-of-order completion;
+- independently scheduled batch requests, including a later GET completing while an
+  earlier same-target state-changing request is still in flight;
 - atomic `run` and `validate` file output, including refusal to clobber without
   `--overwrite`, a destination created during execution, preservation of an existing
   file until publication, partial request failures, graceful cancellation, and
   explicit write or publication failures;
 - the single public execution method with individual, iterable, and async-stream
   inputs, streamed results, progress snapshots, and cancellation;
+- execution and validation jobs start without result iteration; cover an execution
+  sending a state-changing request before consumption, bounded output backpressure,
+  and cancellation or closure without consuming results;
 - validation with the same input forms and streamed per-request results, without
   executing submitted ESI operations, including first-use schema initialization,
   mixed valid and invalid batches, malformed JSONL recovery, output shapes, and
@@ -1975,11 +2084,18 @@ Maintain tests for behavior at these boundaries:
   independent rate-limit buckets alongside cache hits;
 - structured errors, malformed JSONL records followed by valid input, and malformed
   whole-document JSON with nonzero exit;
+- duplicate JSON keys at the top level, in nested bodies, and in authorization
+  headers produce an invalid record with no raw input or secrets; other records in
+  valid JSON arrays and JSONL continue for execution and validation;
 - optional normal-output warnings for execution and validation, omission when empty,
   secret-free details, and CLI warning output on stderr in quiet mode;
 - JSON document or input-source failure after accepted work, including preservation
   of completed results, cancellation of unfinished work, and an invocation-level
   error;
+- invocation-level job failures expose a structured error without draining the stream
+  and raise a typed job exception after completed and cancelled results; the CLI
+  finalizes publishable output and exits nonzero, while individual request failures
+  remain result records;
 - blank and whitespace-only JSONL records, a normal final newline, and subsequent
   valid records for both execution and validation;
 - schema operation lookup and per-request compatibility-date selection, including
@@ -1997,6 +2113,9 @@ Maintain tests for behavior at these boundaries:
   otherwise invalid records;
 - default and host-augmented ESI User-Agent headers for requests and schema fetches,
   including rejection of invalid host header values;
+- redirect responses for ESI operations and schema or metadata fetches fail without
+  sending a follow-up request, including authenticated and cross-origin cases;
+  applicable rate accounting and 304 revalidation remain intact;
 - nested host identification passed to the refactored eve-auth API when supported,
   without replacing eve-auth's own identity;
 - selected-schema language and tenant defaults, explicit overrides, and cache-key
@@ -2013,6 +2132,9 @@ Maintain tests for behavior at these boundaries:
 - settings propagation through CLI and embedded API, including auth-manager settings;
 - one shared settings-to-service construction path for CLI and embedded use, including
   nested auth settings and replaceable protocol backends;
+- facade-lifetime settings snapshots across configuration edits, resets, environment
+  changes, and mutations of supplied settings; newly constructed facades use newly
+  resolved values without freezing schema refresh or authentication state;
 - checked CLI settings lookup for missing context, missing or invalid settings, and
   preservation of eve-auth's context entry;
 - settings resolution without directory creation, explicit service and standalone
@@ -2041,6 +2163,8 @@ Maintain tests for behavior at these boundaries:
 - configurable in-flight and paced request-start limits, including page requests,
   retries, cache hits, independent instances, and shared schema-defined bucket
   restrictions where the state directory is shared;
+- schema and metadata fetches share the facade's concurrency and start-rate limits
+  with ESI operations, including first-use initialization without a loaded schema;
 - bounded streaming lookahead schedules already-read eligible work around blocked
   buckets, but does not consume unbounded input to reach later eligible requests;
 - routes with no known bucket use scheduler limits and applicable known cooldowns
@@ -2079,6 +2203,10 @@ Maintain tests for behavior at these boundaries:
 - a complete non-cacheable refresh removes only the old matching cache version and
   returns `not-cacheable`; cover `no-store`, unsupported `Vary`, 204, competing
   replacement, transaction failures, and the X-Pages page 1 policy;
+- unsafe 2xx and 3xx responses invalidate all same-target URI cache variants, including
+  for malformed success bodies and failed redirects; cover unrelated URIs, unknown
+  outcomes, explicit invalidation failures, and a pre-invalidation fetch attempting
+  publication after invalidation, including when its entry was initially absent;
 - X-Pages cache-control decisions based on page 1 even when later pages specify
   `no-store` or `no-cache`;
 - supported and unsupported `Vary`, multiple case-insensitive fields, `Vary: *`,
@@ -2090,9 +2218,15 @@ Maintain tests for behavior at these boundaries:
   file, distinguishing backend-reported misses from explicitly surfaced errors;
 - malformed or non-JSON responses where JSON is expected fail without being cached;
   valid bodyless 204 responses are not treated as malformed JSON;
+- successful JSON containing fields or enum values absent from the cached response
+  schema is preserved; a non-array X-Pages body fails without a partial result or
+  cache publication;
 - X-Pages discovery, scheduling, partial failure, and result grouping; missing or
   invalid page counts, cached page counts on hits, full stale refresh, and routes
   without X-Pages;
+- zero X-Pages with an empty page-1 array succeeds and retains a zero page count on
+  a cache hit; zero with nonempty data, negative counts, and invalid required page-1
+  headers fail;
 - X-Pages responses completing out of order are combined in page-number order,
   preserving within-page order and duplicates both initially and on a cache hit;
 - explicitly unsupported identified pagination strategies without reporting partial
@@ -2108,6 +2242,9 @@ Maintain tests for behavior at these boundaries:
   including page allowance resets on restart, independent batch requests,
   concurrent retries, and collections with more than 100 pages;
 - retry delay ranges and longer server-provided waits, without real sleeps;
+- schema and metadata operations retry eligible GET failures at most twice per
+  operation, including an unusable 304 within that budget; 420 and 429 fail without
+  retry and required-artifact failure leaves the prior schema set intact;
 - GET retries for 500, 502, 503, and 504, including non-JSON error bodies; no
   automatic retry for other 5xx statuses or potentially non-idempotent operations;
 - 420 and 429 fail the affected request without retry, honor cooldowns for
@@ -2146,9 +2283,12 @@ Maintain tests for behavior at these boundaries:
   `WWW-Authenticate` header, no authentication retry for 403 or public requests,
   retry budget exhaustion, long-running batches, expiry checks around waits, and
   explicit propagation of refresh errors;
-- discovery of a new compatibility date, full-set refresh, unchanged schemas,
-  incomplete refreshes, staged manual replacement, changelog failures, retention of
-  the prior set on failure, and preservation of existing bucket state;
+- discovery of added or removed compatibility dates, full-set refresh, unchanged
+  schemas, incomplete refreshes, subsequent retry of a pending date-set change,
+  staged manual replacement, changelog failures, retention of the prior set on
+  failure, and preservation of existing bucket state;
+- removed dates are unavailable to new requests after publication, while requests
+  already pinned to a removed date retain their snapshot and report ESI rejection;
 - atomic schema-set publication and concurrent refreshes, with active requests
   retaining their original schema snapshots across pages and retries while shared
   rate-limit constraints update conservatively;
@@ -2176,6 +2316,9 @@ Maintain tests for behavior at these boundaries:
   and unread inputs; unknown state-changing outcomes, retained rate reservations,
   bounded buffering, cleanup when the result consumer stops reading, async context
   exit, and independence of other jobs sharing the facade;
+- facade closure cancels and cleans up active jobs before closing owned resources,
+  rejects new jobs, preserves undelivered results in open jobs, and does not affect
+  jobs on another facade;
 - CLI interruption with completed and cancelled results, a closed writable JSON
   array, valid JSONL records, and exit status 130;
 - default `http_status`, including 204 versus JSON null, and first-page status,
@@ -2252,8 +2395,8 @@ The rewrite is complete when:
   preserved;
 - local rate-limit state and cooldowns survive invocations and coordinate processes
   sharing the same compatible cache, subject to the documented format-change risk;
-- every valid compatibility-date schema is cached and a newly discovered date triggers
-  refresh of the complete valid set;
+- every valid compatibility-date schema is cached and an advertised date-set change
+  triggers refresh of the complete valid set;
 - each request can select the latest available schema or an exact compatibility date,
   including independently within a batch;
 - users can manually check dates and refresh schemas; the CLI reports when the last
