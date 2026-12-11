@@ -8,6 +8,47 @@ For documented ESI behavior and dated investigation findings, see the
 [ESI behavior reference](../docs/esi-reference.md). This plan remains the
 authority for approved rewrite decisions.
 
+## Outstanding Decisions and Follow-ups
+
+This register collects decisions and dependency follow-ups that remain open.
+Detailed requirements below remain authoritative; items explicitly described as
+deferred do not block the initial X-Pages implementation.
+
+### Decisions to resolve
+
+- **Public naming:** Confirm whether the proposed API names in
+  [Public API Shape](#public-api-shape) are final, and choose whether public and CLI
+  terminology should use “group” or “batch.” The CLI currently proposes `run-group`.
+- **Settings scope across pfmsoft:** Decide whether moving away from
+  `pydantic-settings` is required for every pfmsoft app or only for eve-link's own
+  settings. Eve-link's plan uses `python-dotenv` and typed TOML; eve-auth's current
+  `dev` branch still uses `pydantic-settings`.
+- **Cross-process token refresh:** Decide whether supported deployments require
+  eve-auth to serialize token refreshes across processes sharing a database. The
+  current eve-auth refresh lock is process-local; its conditional update prevents a
+  stale database overwrite but does not prevent concurrent remote refresh requests.
+- **Retry policy:** Set retry limits and delay/backoff policy. Preserve the existing
+  retry eligibility, `Retry-After`, deadlines, and rate-limit rules while resolving
+  this policy.
+- **Low-budget warnings:** Decide whether to warn before a documented rate-limit
+  budget is exhausted, including thresholds and how repeated warnings are suppressed
+  or aggregated.
+- **Backup-name convention:** Decide whether eve-auth should adopt eve-link's
+  `config.toml.<UTC timestamp>.bak` convention or intentionally keep its own format.
+  This is an integration convention, not a lifecycle-safety requirement.
+
+### External follow-ups
+
+- **Configuration lifecycle safety — [eve-auth#21](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/21):** Resolve atomic no-clobber config creation and conflict-safe reset before treating eve-auth's lifecycle helpers as meeting eve-link's requirements.
+- **Backup naming — [eve-auth#22](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/22):** Resolve the separate filename convention above.
+
+### Deferred by initial scope
+
+- **Pagination beyond X-Pages:** X-Pages is the only required initial strategy.
+  For each future cursor, streaming, or endpoint-specific strategy, decide whether
+  results are complete or partial, how continuation state affects keys, which
+  validators and expiry apply, and how changed pages or interrupted traversal work.
+
 The rewrite must preserve the useful behavior of eve-link while removing the
 temporary boundaries and implementation choices introduced while the package was
 being developed:
@@ -748,13 +789,26 @@ after installation but before their first request. It reports the file paths and
 does not download schemas or open databases. Each nested app owns its own
 configuration and template: for example, eve-link supplies eve-auth's directory
 under its own application directory, and eve-auth initializes and reads its own
-`config.toml`. This requires a separate eve-auth refactor; the current version does
-not yet provide that capability. The eve-link rewrite and eve-auth configuration
-refactor may proceed in parallel, but completing their integration requires an
-eve-auth version that implements the agreed configuration lifecycle. Eve-link
-must invoke eve-auth's own configuration initializer rather than writing eve-auth's
-configuration itself. Track this work in
-[eve-auth#18](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/18).
+`config.toml`. The eve-auth `dev` branch at
+[83cc9be](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/commit/83cc9be3a1e27c4446e0499545436a4ec17d2763)
+now exposes side-effect-free `get_settings()` and explicit
+`initialize_config()`/`initialize_app()` APIs; issue
+[eve-auth#18](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/18)
+is closed. Eve-link must invoke eve-auth's own initializer rather than writing
+eve-auth's configuration itself.
+
+The new lifecycle is a useful base, but does not yet meet all guarantees above:
+`initialize_config()` creates the destination exclusively and writes the template
+directly, so a concurrent reader could observe a partially written file. Reset
+backs up then atomically replaces the config, but does not coordinate concurrent
+resets or detect edits made after the backup. Its backup name also differs from the
+agreed `config.toml.<UTC timestamp>.bak` convention. Require atomic no-clobber
+publication for initialization, a source-version check/coordination strategy for
+reset, and the agreed backup naming before treating eve-auth's helpers as satisfying
+eve-link's full lifecycle contract. Track the general safety design in
+[eve-auth#21](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/21);
+keep the eve-link-specific backup-name convention separate in
+[eve-auth#22](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/22).
 
 Provide a configuration-only factory reset in each app that restores only that app's
 configuration from its default template. Require confirmation and save a backup
@@ -789,9 +843,11 @@ Adopt this initialization pattern for the pfmsoft family:
   started; the standalone CLI separately creates its log directory when initializing
   logging. Storage initialization errors are reported explicitly.
 - Eve-link passes nested eve-auth settings through, while eve-auth owns initializing
-  its storage. Record the move away from `pydantic-settings` and the separation of
-  settings resolution from directory creation for the next eve-auth refactor; do not
-  assume the current eve-auth dev branch already implements either change.
+  its storage. The current eve-auth `dev` branch separates settings resolution from
+  directory creation, but still uses `pydantic-settings` for environment and dotenv
+  resolution and declares no TOML-configurable settings. Keep the planned move away
+  from `pydantic-settings` as a separate eve-auth concern if it remains a family-wide
+  requirement; do not conflate it with the now-available lifecycle API.
 - Schema downloads happen on first schema-dependent use, not during settings
   resolution or installation.
 
@@ -876,15 +932,25 @@ eve-link identity rather than replacing it. This follows
 [ESI's User-Agent guidance](https://developers.eveonline.com/docs/services/esi/best-practices/#user-agents).
 Validate supplied host information as a safe HTTP header value.
 
-**Eve-auth next refactor cycle:** adopt the same User-Agent mechanism for requests
-eve-auth sends itself: always include eve-auth's name, version, and project URL, and
-allow an embedding application to add its own product and contact information
-through the public API without replacing eve-auth's identity. Validate host
-information as a safe HTTP header value. When nested, propagate available parent
-identification through the supported API so the request identifies both eve-auth
-and its host. Do not assume the current eve-auth version already supports host
-identification. Track this work in
-[eve-auth#17](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/17).
+Eve-auth's `dev` branch implements this pattern in `user_agent.py` and issue
+[eve-auth#17](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/17)
+is closed. Its `HostIdentity` chain is ordered narrow-to-broad; the primary
+application supplies product name, version, and contact, values are restricted to
+printable ASCII, and comment delimiters in contact data are escaped. The builder
+appends Eve Auth's own name, version, and project URL instead of replacing the host.
+`EveAuthManager` propagates the composed value through its HTTP client, OAuth
+metadata, JWKS, refresh, and revocation requests; `lookup_names()` accepts the same
+host chain for ESI lookups. See the
+[User-Agent builder at the inspected commit](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/blob/83cc9be3a1e27c4446e0499545436a4ec17d2763/src/pfmsoft/eve_auth_manager/user_agent.py)
+and [manager propagation](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/blob/83cc9be3a1e27c4446e0499545436a4ec17d2763/src/pfmsoft/eve_auth_manager/sqlite/manager.py).
+
+Follow the same composition model in eve-link: every eve-link ESI request includes
+eve-link's identity, and a supplied embedding-application identity is retained as
+the primary host identity rather than replacing eve-link. When passed to eve-auth,
+provide the ordered host chain through its supported `host_identity` API; Eve Auth
+appends its own identity. Validate the complete primary identity (product, version,
+and contact) and reject unsafe header values. Without embedding-host details,
+eve-link is the primary identity.
 
 ### 3. Disk cache
 
@@ -1365,7 +1431,8 @@ Before approving each strategy, decide whether results are complete or partial, 
 query parameters and continuation state affect keys, which validators and expiry apply,
 and how to handle changed pages or interrupted traversal. If those properties are not
 known, do not cache a complete aggregate. X-Pages is the only required initial
-implementation; other strategies remain open for design.
+implementation; other strategies remain open for design as noted in the
+[outstanding decisions register](#outstanding-decisions-and-follow-ups).
 
 The pagination protocol should allow future strategies, including endpoint-specific
 schemes or response-body cursor schemes, to be selected by operation metadata. Do not
@@ -1428,7 +1495,8 @@ fresh cache hits, while genuinely shared limits must still be respected. Check t
 cache before scheduling network work where possible. Retrying or resubmitting a batch
 can reuse successful cached GET results without sending those hits to ESI; never cache
 failed or incomplete paginated results as successes. Retry limits and delay policy
-remain separate decisions.
+remain separate decisions; see the
+[outstanding decisions register](#outstanding-decisions-and-follow-ups).
 
 Treat batch requests as independent: input order does not guarantee their execution,
 network-send, or completion order, including for requests to the same URI. A later
@@ -1777,7 +1845,8 @@ retry events:
   in the batch summary. Keep bucket observations separate and timestamp them; a
   concurrent response is not necessarily the latest server-side state.
 - Consider an early warning when a documented remaining budget is low. Thresholds
-  and suppression or aggregation of repeated warnings need review.
+  and suppression or aggregation of repeated warnings need review; see the
+  [outstanding decisions register](#outstanding-decisions-and-follow-ups).
 
 ### 8. Authentication
 
@@ -1817,34 +1886,28 @@ revocation.
 
 #### Eve-auth token reacquisition investigation
 
-The eve-auth dev branch at commit `c3504ab6278bd6310a16ac692064ab596cde15e0`
-exposes [`EveAuthManager.get_authorization_payload()`](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/blob/c3504ab6278bd6310a16ac692064ab596cde15e0/src/pfmsoft/eve_auth_manager/service.py#L264)
-by credential ID or name and character ID. It calls
-[`refresh_character()`](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/blob/c3504ab6278bd6310a16ac692064ab596cde15e0/src/pfmsoft/eve_auth_manager/sqlite/manager.py#L490),
-whose default minimum remaining token lifetime is 300 seconds. The SQLite manager
-refreshes and stores the token when its stored remaining lifetime is below that
-threshold; otherwise it returns the existing token unchanged. Its
-[tests](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/blob/c3504ab6278bd6310a16ac692064ab596cde15e0/tests/pfmsoft/eve_auth_manager/test_sqlite_manager.py#L567)
-cover both expired and locally fresh tokens.
+The eve-auth `dev` branch at
+[83cc9be](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/commit/83cc9be3a1e27c4446e0499545436a4ec17d2763)
+exposes [`EveAuthManager.get_authorization_payload()`](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/blob/83cc9be3a1e27c4446e0499545436a4ec17d2763/src/pfmsoft/eve_auth_manager/service.py#L284)
+by credential ID or name and character ID. The API accepts strict `min_seconds`
+values from `-1` through `1200`; `-1` forces token refresh even when the stored token
+is fresh. Issues
+[eve-auth#15](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/15)
+and [eve-auth#16](https://github.com/DonalChilde/pfmsoft/eve-auth-manager/issues/16)
+are closed.
 
-For planning, tokens returned using the default `min_seconds` can be expected to have
-at least 300 seconds of remaining life. For now, request `min_seconds=1200` when
-reacquiring after an applicable rejection; this is expected to trigger a refresh in
-most cases but is not a guarantee, because the current check uses
-`expires_in < min_seconds`. A token with 1200 seconds or more remaining can be
-returned unchanged. The current expiry check
-does not implement a force-refresh sentinel; `min_seconds=-1` must not be used as a
-forced refresh until eve-auth explicitly supports it. The lower-level refresh helper
-does not itself provide the managed validation and storage workflow; eve-link must
-not reimplement that workflow.
-
-**Eve-auth next refactor cycle:** `min_seconds=-1` is expected to force refresh in the
-managed API. Consider concurrent callers and a token that another caller has already
-replaced, without logging token values. Not every authorization failure indicates an
-expired token. Track force refresh in
-[eve-auth#15](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/15) and
-the shared `min_seconds` type boundary in
-[eve-auth#16](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/16).
+The SQLite manager serializes refreshes per database path, credential, and character
+within one process. It re-reads the stored authorization after acquiring that lock
+and returns a token another caller has already replaced; a conditional database
+update prevents a stale response from overwriting newer stored token state. The
+branch includes a concurrent forced-refresh test. This lock is process-local:
+separate processes can still make overlapping remote refresh requests, although
+the conditional update prevents a stale database overwrite. Confirm whether
+cross-process refresh serialization is needed for the deployment before relying on
+the single-process guarantee; see the
+[outstanding decisions register](#outstanding-decisions-and-follow-ups). Eve-link
+must use the managed API and must not
+reimplement eve-auth's token validation or storage workflow.
 
 When an authorized identity first needs an ESI network request in a batch, request a
 token from eve-auth with `min_seconds=600` and keep its expiry in memory. A fresh
@@ -1975,7 +2038,7 @@ Record decisions explicitly rather than inheriting historical names:
 
 ## Public API Shape
 
-Use these public names:
+Proposed public names, pending confirmation in Phase 0:
 
 - `EveLink`: public facade.
 - `EveLinkSettings`: application settings.
@@ -2124,12 +2187,15 @@ tests are established.
 
 ### Phase 0: Baseline and decisions
 
-- [ ] Approve the clean-rewrite scope and public naming direction.
-- [ ] Review the settings improvement opportunities and decide which to adopt.
+- [x] Confirm the clean-rewrite scope: this plan replaces 0.x interfaces rather than
+  preserving compatibility.
+- [x] Specify eve-link's settings improvements and defaults; the remaining cross-app
+  `pydantic-settings` question is in the outstanding decisions register above.
 - [ ] Document retained and removed CLI/API capabilities.
-- [ ] Choose request, response, result, progress, and error names.
-- [ ] Decide group versus batch terminology.
-- [ ] Establish JSON and debug-output secrets policy.
+- [ ] Confirm final request, response, result, progress, error, and group/batch names;
+  see the outstanding decisions register above.
+- [x] Establish the JSON and debug-output secrets policy; the rules are specified
+  throughout the request, result, and logging sections.
 - [ ] Capture current behavior and known bugs in maintained tests.
 - [ ] Create benchmark fixtures for one-page, many-page, and cache-miss workloads.
 
