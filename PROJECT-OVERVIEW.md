@@ -34,11 +34,13 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   - `schema/operation_index.py` indexes immutable operations, parameter descriptors,
     and their compatibility date for the rewrite. Local path-item and parameter
     references are resolved during indexing; local schema references can be resolved
-    on demand against the pinned document. Request validation remains future work.
+    on demand against the pinned document.
+  - `schema/parameter_validation.py` validates a subset of OpenAPI 3.0 parameter
+    schemas and explicitly rejects unsupported constraints. Full request validation
+    and integration with the existing CLI and API remain future work.
   - `schema/references.py` resolves local reference-object chains for the rewrite
     without recursively expanding schemas.
-  - Rewrite schema validation, server-error redaction, and integration with the
-    existing CLI and API are not yet implemented.
+  - Rewrite request validation and server-error redaction are not yet implemented.
   - `esi_link.py` contains `EsiLink`, the async request executor, and `SimpleRequests`,
     a convenience wrapper for one-off or short-lived scripts.
   - `esi_request/models.py` defines request, runtime-request, response, and request-group
