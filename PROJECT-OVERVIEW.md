@@ -34,12 +34,14 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   - `schema/operation_index.py` indexes immutable operations, parameter descriptors,
     and their compatibility date for the rewrite. Local path-item and parameter
     references are resolved during indexing; local schema references can be resolved
-    on demand against the pinned document.
+    on demand against the pinned document. Declared X-Pages responses are identified
+    without classifying other operations as unpaginated.
   - `schema/parameter_validation.py` validates a subset of OpenAPI 3.0 parameter
-    schemas and explicitly rejects unsupported constraints.
+    schemas and explicitly rejects unsupported constraints. The sampled
+    `2026-11-19` ESI schema uses OpenAPI 3.1 and is not yet supported by this validator.
   - `schema/request_parameters.py` checks submitted parameter maps against the pinned
-    operation index. Full request validation and integration with the existing CLI
-    and API remain future work.
+    operation index, including runtime ownership of X-Pages page parameters. Full
+    request validation and integration with the existing CLI and API remain future work.
   - `schema/references.py` resolves local reference-object chains for the rewrite
     without recursively expanding schemas.
   - Complete rewrite request validation and server-error redaction are not yet

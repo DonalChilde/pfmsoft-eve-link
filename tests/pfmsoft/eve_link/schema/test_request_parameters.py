@@ -249,3 +249,114 @@ def test_unsupported_supplied_parameter_schema_raises() -> None:
 
     with pytest.raises(ParameterSchemaError):
         validate_request_parameters(request, index=index)
+
+
+def _pagination_index(
+    *,
+    response_headers: dict[str, object],
+    page_schema: dict[str, object] | None = None,
+    include_page: bool = True,
+    page_style: str = "form",
+    openapi: str = "3.0.3",
+) -> OperationIndex:
+    parameters: list[dict[str, object]] = []
+    if include_page:
+        parameters.append(
+            {
+                "name": "page",
+                "in": "query",
+                "required": True,
+                "style": page_style,
+                "schema": (
+                    page_schema
+                    if page_schema is not None
+                    else {"type": "integer", "minimum": 1}
+                ),
+            }
+        )
+    schema: dict[str, object] = {
+        "openapi": openapi,
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/items": {
+                "get": {
+                    "operationId": "GetItems",
+                    "parameters": parameters,
+                    "responses": {"200": {"headers": response_headers}},
+                }
+            }
+        },
+    }
+    return build_operation_index(schema)
+
+
+def test_x_pages_parameter_is_runtime_managed() -> None:
+    """A required page is supplied internally, never by the logical request."""
+    index = _pagination_index(response_headers={"X-Pages": {"schema": {}}})
+
+    assert (
+        validate_request_parameters(EsiRequest(operation_id="GetItems"), index=index)
+        == []
+    )
+    errors = validate_request_parameters(
+        EsiRequest(operation_id="GetItems", query_parameters={"page": "secret"}),
+        index=index,
+    )
+    assert len(errors) == 1
+    assert errors[0].message == "Page parameter is managed by the runtime"
+
+
+def test_unknown_pagination_does_not_make_page_runtime_managed() -> None:
+    """A page query parameter alone does not establish an X-Pages contract."""
+    index = _pagination_index(response_headers={})
+
+    missing = validate_request_parameters(
+        EsiRequest(operation_id="GetItems"), index=index
+    )
+    supplied = validate_request_parameters(
+        EsiRequest(operation_id="GetItems", query_parameters={"page": 2}), index=index
+    )
+
+    assert [error.message for error in missing] == ["Missing required query parameter"]
+    assert supplied == []
+
+
+@pytest.mark.parametrize(
+    "page_schema,include_page",
+    [
+        ({"type": "integer", "minimum": 2}, True),
+        ({"type": "string"}, True),
+        ({"type": "integer", "multipleOf": 2}, True),
+        (None, False),
+    ],
+)
+def test_invalid_x_pages_contract_fails_explicitly(
+    page_schema: dict[str, object] | None, include_page: bool
+) -> None:
+    """The selected schema must support an internally generated first page."""
+    index = _pagination_index(
+        response_headers={"X-Pages": {}},
+        page_schema=page_schema,
+        include_page=include_page,
+    )
+
+    with pytest.raises(ParameterSchemaError):
+        validate_request_parameters(EsiRequest(operation_id="GetItems"), index=index)
+
+
+def test_unsupported_page_serialization_fails_explicitly() -> None:
+    """The runtime cannot schedule pages using an unsupported query style."""
+    index = _pagination_index(
+        response_headers={"X-Pages": {}}, page_style="spaceDelimited"
+    )
+
+    with pytest.raises(ParameterSchemaError, match="page parameter"):
+        validate_request_parameters(EsiRequest(operation_id="GetItems"), index=index)
+
+
+def test_x_pages_with_unsupported_openapi_dialect_fails_explicitly() -> None:
+    """The first page is not treated as validated under an unsupported dialect."""
+    index = _pagination_index(response_headers={"X-Pages": {}}, openapi="3.1.0")
+
+    with pytest.raises(ParameterSchemaError, match="OpenAPI 3.0"):
+        validate_request_parameters(EsiRequest(operation_id="GetItems"), index=index)

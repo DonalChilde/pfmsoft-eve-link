@@ -1,7 +1,7 @@
 """Build a typed operation index for the eve-link rewrite.
 
 Parameter schemas retain their keywords and nested references for later validation.
-Body, security, and response metadata are not yet normalized.
+Body, security, and most response metadata are not yet normalized.
 """
 
 import math
@@ -22,6 +22,7 @@ type HttpMethod = Literal[
     "GET", "PUT", "POST", "DELETE", "OPTIONS", "HEAD", "PATCH", "TRACE"
 ]
 type ParameterLocation = Literal["path", "query", "header"]
+type PaginationMetadata = Literal["x-pages", "undetermined"]
 type FrozenJson = (
     str | int | float | bool | None | tuple[FrozenJson, ...] | Mapping[str, FrozenJson]
 )
@@ -86,6 +87,7 @@ class OperationIdentity:
     method: HttpMethod
     path: str
     parameters: tuple[ParameterMetadata, ...] = ()
+    pagination: PaginationMetadata = "undetermined"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -128,6 +130,7 @@ class _Document(msgspec.Struct):
 class _Operation(msgspec.Struct):
     operation_id: str = msgspec.field(name="operationId")
     parameters: list[object] | msgspec.UnsetType = msgspec.UNSET
+    responses: dict[str, object] | msgspec.UnsetType = msgspec.UNSET
 
 
 class _PathItem(msgspec.Struct):
@@ -256,6 +259,31 @@ def _parameters(
     return parameters
 
 
+def _pagination(
+    root: object, responses: dict[str, object] | msgspec.UnsetType
+) -> PaginationMetadata:
+    if isinstance(responses, msgspec.UnsetType) or "200" not in responses:
+        return "undetermined"
+    try:
+        response = resolve_reference_object(root, value=responses["200"])
+        if "headers" not in response:
+            return "undetermined"
+        headers = msgspec.convert(
+            response["headers"], type=dict[str, object], strict=True
+        )
+        matches = [
+            value for name, value in headers.items() if name.casefold() == "x-pages"
+        ]
+        if len(matches) > 1:
+            raise SchemaIndexError("Duplicate X-Pages response headers")
+        if not matches:
+            return "undetermined"
+        resolve_reference_object(root, value=matches[0])
+    except (msgspec.ValidationError, SchemaReferenceError) as exc:
+        raise SchemaIndexError("Invalid pagination response metadata") from exc
+    return "x-pages"
+
+
 def build_operation_index(schema: object) -> OperationIndex:
     """Extract operation identities and parameters from an OpenAPI 3 schema.
 
@@ -306,6 +334,7 @@ def build_operation_index(schema: object) -> OperationIndex:
                 method=method,
                 path=path,
                 parameters=tuple(parameters.values()),
+                pagination=_pagination(snapshot, operation.responses),
             )
     return OperationIndex(
         compatibility_date=document.info.version,

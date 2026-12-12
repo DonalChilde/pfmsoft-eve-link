@@ -10,6 +10,7 @@ from pfmsoft.eve_link.request_decoding import (
     is_runtime_managed_header,
 )
 from pfmsoft.eve_link.schema.operation_index import (
+    OperationIdentity,
     OperationIndex,
     ParameterLocation,
     ParameterMetadata,
@@ -64,6 +65,7 @@ def _validate_location(
     location: ParameterLocation,
     parameters: tuple[ParameterMetadata, ...],
     index: OperationIndex,
+    managed_page: bool,
 ) -> list[EsiError]:
     if location == "header" and has_invalid_request_headers(values):
         return [_error("Request contains invalid headers")]
@@ -77,6 +79,9 @@ def _validate_location(
     supplied = {normalize(name): value for name, value in values.items()}
     errors: list[EsiError] = []
     for name, value in supplied.items():
+        if location == "query" and name == "page" and managed_page:
+            errors.append(_error("Page parameter is managed by the runtime"))
+            continue
         parameter = declared.get(name)
         if parameter is None:
             errors.append(_error(f"Unknown {location} parameter"))
@@ -88,6 +93,8 @@ def _validate_location(
     for name, parameter in declared.items():
         if name in supplied:
             continue
+        if location == "query" and name == "page" and managed_page:
+            continue
         if location == "header":
             if is_runtime_managed_header(name):
                 continue
@@ -98,6 +105,26 @@ def _validate_location(
         if parameter.required:
             errors.append(_error(f"Missing required {location} parameter"))
     return errors
+
+
+def _validate_pagination_contract(
+    operation: OperationIdentity, *, index: OperationIndex
+) -> bool:
+    if operation.pagination != "x-pages":
+        return False
+    parameter = next(
+        (
+            parameter
+            for parameter in operation.parameters
+            if parameter.location == "query" and parameter.name == "page"
+        ),
+        None,
+    )
+    if parameter is None or parameter.style != "form":
+        raise ParameterSchemaError("Invalid X-Pages page parameter")
+    if validate_parameter_value(1, parameter=parameter, index=index) is not None:
+        raise ParameterSchemaError("X-Pages page parameter does not allow page 1")
+    return True
 
 
 def validate_request_parameters(
@@ -116,6 +143,7 @@ def validate_request_parameters(
     if operation is None:
         return [_error("Unknown operation identifier")]
 
+    managed_page = _validate_pagination_contract(operation, index=index)
     errors: list[EsiError] = []
     maps: tuple[tuple[ParameterLocation, object], ...] = (
         ("path", request.path_parameters),
@@ -129,7 +157,11 @@ def validate_request_parameters(
             continue
         errors.extend(
             _validate_location(
-                values, location=location, parameters=operation.parameters, index=index
+                values,
+                location=location,
+                parameters=operation.parameters,
+                index=index,
+                managed_page=managed_page,
             )
         )
     return errors

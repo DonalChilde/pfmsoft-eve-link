@@ -54,6 +54,91 @@ def test_index_pins_operation_identity_and_schema_date() -> None:
         mutable_operations["other"] = index.operations["GetStatus"]
 
 
+def test_index_detects_x_pages_from_referenced_response() -> None:
+    """Pagination detection follows response references and HTTP header casing."""
+    schema: dict[str, object] = {
+        "openapi": "3.0.3",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/items": {
+                "get": {
+                    "operationId": "GetItems",
+                    "responses": {"200": {"$ref": "#/components/responses/Items"}},
+                }
+            },
+            "/other": {"get": {"operationId": "GetOther", "responses": {}}},
+        },
+        "components": {
+            "responses": {
+                "Items": {
+                    "headers": {"x-PAGES": {"$ref": "#/components/headers/PageCount"}}
+                }
+            },
+            "headers": {"PageCount": {"schema": {"type": "integer"}}},
+        },
+    }
+
+    index = build_operation_index(schema)
+    schema["components"] = {}
+
+    assert index.operations["GetItems"].pagination == "x-pages"
+    assert index.operations["GetOther"].pagination == "undetermined"
+
+
+def test_index_does_not_infer_pagination_from_query_names_or_error_headers() -> None:
+    """Unrecognized metadata is not evidence that an operation is unpaginated."""
+    schema: dict[str, object] = {
+        "openapi": "3.0.3",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/items": {
+                "get": {
+                    "operationId": "GetItems",
+                    "parameters": [
+                        {"name": name, "in": "query", "schema": {"type": "string"}}
+                        for name in ("before", "after")
+                    ],
+                    "responses": {
+                        "200": {"headers": {}},
+                        "400": {"headers": {"X-Pages": {}}},
+                    },
+                }
+            }
+        },
+    }
+
+    assert build_operation_index(schema).operations["GetItems"].pagination == (
+        "undetermined"
+    )
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"$ref": "#/components/responses/Missing"},
+        {"headers": []},
+        {"headers": {"X-Pages": 123}},
+        {"headers": {"X-Pages": {}, "x-pages": {}}},
+    ],
+)
+def test_index_rejects_malformed_pagination_response_metadata(
+    response: dict[str, object],
+) -> None:
+    """Malformed response references or header metadata are never silently ignored."""
+    schema: dict[str, object] = {
+        "openapi": "3.0.3",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/items": {
+                "get": {"operationId": "GetItems", "responses": {"200": response}}
+            }
+        },
+    }
+
+    with pytest.raises(SchemaIndexError):
+        build_operation_index(schema)
+
+
 @pytest.mark.parametrize(
     "schema",
     [
