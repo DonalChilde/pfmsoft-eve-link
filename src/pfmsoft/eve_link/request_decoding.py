@@ -6,7 +6,7 @@ or server-error redaction.
 
 import json
 import math
-from collections.abc import AsyncGenerator, AsyncIterable
+from collections.abc import AsyncGenerator, AsyncIterable, Mapping
 from dataclasses import dataclass
 from typing import TypeGuard, cast
 
@@ -105,14 +105,17 @@ def _safe_submitted(submitted: dict[str, object]) -> dict[str, object]:
     return sanitized
 
 
-def _invalid_headers(submitted: dict[str, object]) -> bool:
-    headers = submitted.get("header_parameters")
-    if not _is_json_object(headers):
-        return False
+def is_runtime_managed_header(name: str) -> bool:
+    """Return whether the runtime owns a request header."""
+    return name.casefold() in _RUNTIME_HEADERS
+
+
+def has_invalid_request_headers(headers: Mapping[str, object]) -> bool:
+    """Reject runtime-owned or case-insensitively duplicated request headers."""
     seen: set[str] = set()
     for name in headers:
         normalized = name.casefold()
-        if normalized in seen or normalized in _RUNTIME_HEADERS:
+        if normalized in seen or is_runtime_managed_header(name):
             return True
         seen.add(normalized)
     return False
@@ -142,7 +145,8 @@ def decode_request_record(raw: str | bytes) -> DecodedRequest | InvalidRequestRe
         return _invalid("invalid_request", "Request must be a JSON object")
 
     safe_submitted = _safe_submitted(submitted)
-    if _invalid_headers(submitted):
+    headers = submitted.get("header_parameters")
+    if _is_json_object(headers) and has_invalid_request_headers(headers):
         return _invalid(
             "invalid_request", "Request contains invalid headers", safe_submitted
         )

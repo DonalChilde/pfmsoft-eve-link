@@ -36,11 +36,14 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     references are resolved during indexing; local schema references can be resolved
     on demand against the pinned document.
   - `schema/parameter_validation.py` validates a subset of OpenAPI 3.0 parameter
-    schemas and explicitly rejects unsupported constraints. Full request validation
-    and integration with the existing CLI and API remain future work.
+    schemas and explicitly rejects unsupported constraints.
+  - `schema/request_parameters.py` checks submitted parameter maps against the pinned
+    operation index. Full request validation and integration with the existing CLI
+    and API remain future work.
   - `schema/references.py` resolves local reference-object chains for the rewrite
     without recursively expanding schemas.
-  - Rewrite request validation and server-error redaction are not yet implemented.
+  - Complete rewrite request validation and server-error redaction are not yet
+    implemented.
   - `esi_link.py` contains `EsiLink`, the async request executor, and `SimpleRequests`,
     a convenience wrapper for one-off or short-lived scripts.
   - `esi_request/models.py` defines request, runtime-request, response, and request-group

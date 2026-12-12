@@ -1,0 +1,251 @@
+"""Tests for rewrite request parameter-map validation."""
+
+from typing import cast
+
+import msgspec
+import pytest
+
+from pfmsoft.eve_link.models import EsiRequest
+from pfmsoft.eve_link.request_decoding import DecodedRequest, decode_request_record
+from pfmsoft.eve_link.schema.operation_index import (
+    OperationIndex,
+    build_operation_index,
+)
+from pfmsoft.eve_link.schema.parameter_validation import ParameterSchemaError
+from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
+
+
+def _index(*, language_default: object = "en") -> OperationIndex:
+    language: dict[str, object] = {
+        "type": "string",
+        "enum": ["en", "fr"],
+    }
+    if language_default is not msgspec.UNSET:
+        language["default"] = language_default
+    schema: dict[str, object] = {
+        "openapi": "3.0.3",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/items/{item_id}": {
+                "get": {
+                    "operationId": "GetItems",
+                    "parameters": [
+                        {
+                            "name": "item_id",
+                            "in": "path",
+                            "required": True,
+                            "schema": {"type": "integer"},
+                        },
+                        {
+                            "name": "active",
+                            "in": "query",
+                            "required": True,
+                            "schema": {"type": "boolean"},
+                        },
+                        {
+                            "name": "ids",
+                            "in": "query",
+                            "schema": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                            },
+                        },
+                        {"$ref": "#/components/parameters/Language"},
+                        {
+                            "name": "X-Tenant",
+                            "in": "header",
+                            "schema": {
+                                "type": "string",
+                                "enum": ["tranquility", "singularity"],
+                                "default": "tranquility",
+                            },
+                        },
+                        {
+                            "name": "Authorization",
+                            "in": "header",
+                            "required": True,
+                            "schema": {"type": "string"},
+                        },
+                    ],
+                }
+            }
+        },
+        "components": {
+            "parameters": {
+                "Language": {
+                    "name": "Accept-Language",
+                    "in": "header",
+                    "required": True,
+                    "schema": {"$ref": "#/components/schemas/Language"},
+                }
+            },
+            "schemas": {"Language": language},
+        },
+    }
+    return build_operation_index(schema)
+
+
+def test_decoded_request_parameters_use_schema_and_preserve_input() -> None:
+    """Validate path, boolean and array queries, and a referenced header."""
+    decoded = decode_request_record(
+        b'{"operation_id":"GetItems","path_parameters":{"item_id":42},'
+        b'"query_parameters":{"active":true,"ids":[1,2]},'
+        b'"header_parameters":{"accept-language":"fr"}}'
+    )
+    assert isinstance(decoded, DecodedRequest)
+
+    assert validate_request_parameters(decoded.request, index=_index()) == []
+    assert decoded.submitted["header_parameters"] == {"accept-language": "fr"}
+
+
+def test_schema_header_default_satisfies_required_without_mutating_request() -> None:
+    """A missing runtime-defaulted header is validated without changing input."""
+    request = EsiRequest(
+        operation_id="GetItems",
+        path_parameters={"item_id": 42},
+        query_parameters={"active": False},
+    )
+
+    assert validate_request_parameters(request, index=_index()) == []
+    assert request.header_parameters is msgspec.UNSET
+
+
+def test_invalid_default_is_schema_failure_not_a_success() -> None:
+    """Invalid selected-schema defaults cannot pass as a valid request."""
+    request = EsiRequest(
+        operation_id="GetItems",
+        path_parameters={"item_id": 42},
+        query_parameters={"active": True},
+    )
+    with pytest.raises(ParameterSchemaError, match="default"):
+        validate_request_parameters(request, index=_index(language_default="bad"))
+
+
+def test_unknown_missing_and_invalid_parameters_return_structured_errors() -> None:
+    """Bad inputs fail without exposing caller-supplied names or values."""
+    request = EsiRequest(
+        operation_id="GetItems",
+        path_parameters={"item_id": "secret-value", "secret-name": 1},
+        query_parameters={"ids": [1, False]},
+        header_parameters={"Accept-Language": "xx"},
+    )
+
+    errors = validate_request_parameters(request, index=_index())
+
+    assert len(errors) == 5
+    assert all(error.code == "validation_error" for error in errors)
+    assert any("Unknown path" in error.message for error in errors)
+    assert any("Missing required query" in error.message for error in errors)
+    assert all("secret" not in error.message for error in errors)
+
+
+def test_unknown_operation_is_not_treated_as_valid() -> None:
+    """The selected schema must contain the requested operation."""
+    errors = validate_request_parameters(
+        EsiRequest(operation_id="secret-operation"), index=_index()
+    )
+
+    assert len(errors) == 1
+    assert errors[0].code == "validation_error"
+    assert "secret-operation" not in errors[0].message
+
+
+def test_invalid_programmatic_operation_identifier_is_rejected() -> None:
+    """Direct model construction cannot pass a non-string operation identifier."""
+    request = EsiRequest(operation_id=cast(str, ["secret"]))
+
+    errors = validate_request_parameters(request, index=_index())
+
+    assert len(errors) == 1
+    assert errors[0].message == "Invalid operation identifier"
+
+
+def test_missing_header_without_default_and_unknown_parameters_are_rejected() -> None:
+    """Missing required headers and unknown names are not silently accepted."""
+    request = EsiRequest(
+        operation_id="GetItems",
+        path_parameters={"ITEM_ID": 1},
+        query_parameters={"active": True, "extra": 1},
+        header_parameters={"extra": "value"},
+    )
+
+    errors = validate_request_parameters(
+        request, index=_index(language_default=msgspec.UNSET)
+    )
+
+    assert [error.message for error in errors] == [
+        "Unknown path parameter",
+        "Missing required path parameter",
+        "Unknown query parameter",
+        "Unknown header parameter",
+        "Missing required header parameter",
+    ]
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Authorization": "secret"},
+        {"accept-language": "en", "ACCEPT-LANGUAGE": "fr"},
+        {"user-agent": "secret"},
+        {"x-compatibility-date": "2026-11-19"},
+        {"if-none-match": "tag"},
+        {"If-Modified-Since": "date"},
+    ],
+)
+def test_direct_requests_reject_runtime_owned_and_ambiguous_headers(
+    headers: dict[str, object],
+) -> None:
+    """Programmatic requests cannot bypass decoder header policy."""
+    request = EsiRequest(
+        operation_id="GetItems",
+        path_parameters={"item_id": 1},
+        query_parameters={"active": True},
+        header_parameters=headers,
+    )
+
+    errors = validate_request_parameters(request, index=_index())
+
+    assert errors
+    assert all("secret" not in error.message for error in errors)
+
+
+@pytest.mark.parametrize("invalid", [None, {1: "value"}])
+def test_invalid_programmatic_parameter_map_is_rejected(invalid: object) -> None:
+    """A direct model constructor cannot silently replace an invalid map."""
+    request = EsiRequest(
+        operation_id="GetItems",
+        path_parameters=cast(dict[str, object], invalid),
+        query_parameters={"active": True},
+    )
+    errors = validate_request_parameters(request, index=_index())
+
+    assert errors
+    assert all(error.code == "validation_error" for error in errors)
+
+
+def test_unsupported_supplied_parameter_schema_raises() -> None:
+    """Unsupported schema constraints are never reported as a successful validation."""
+    schema: dict[str, object] = {
+        "openapi": "3.0.3",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/items": {
+                "get": {
+                    "operationId": "GetItems",
+                    "parameters": [
+                        {
+                            "name": "search",
+                            "in": "query",
+                            "schema": {"type": "string", "pattern": "^a"},
+                        }
+                    ],
+                }
+            }
+        },
+    }
+    index = build_operation_index(schema)
+    request = EsiRequest(operation_id="GetItems", query_parameters={"search": "abc"})
+
+    with pytest.raises(ParameterSchemaError):
+        validate_request_parameters(request, index=index)

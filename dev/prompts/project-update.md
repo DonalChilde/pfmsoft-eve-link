@@ -2198,10 +2198,13 @@ reference-object chains can be resolved on demand without recursively expanding
 schemas. References with sibling fields are rejected as ambiguous rather than
 silently discarded. A fail-closed OpenAPI 3.0 parameter-value validator handles
 primitive types, arrays, enums, basic bounds, and local references; it explicitly
-rejects unsupported schema features. This is a foundation only: request validation
-is not yet integrated, and the existing CLI and library still use the legacy settings
-and models. Server-error redaction, configuration initialization, the new facade,
-request execution, and the rest of the rewrite remain to be implemented.
+rejects unsupported schema features. A partial parameter-map validator checks
+operation lookup, supplied and required parameters, header ownership and casing,
+and applicable header defaults against that pinned snapshot. Pagination-specific
+parameter handling, complete request validation, and integration remain future work;
+the existing CLI and library still use the legacy settings and models. Server-error
+redaction, configuration initialization, the new facade, request execution, and the
+rest of the rewrite remain to be implemented.
 
 ### Phase 0: Baseline and decisions
 
