@@ -2196,20 +2196,21 @@ and inherited or referenced parameter descriptors, including serialization setti
 Parameter schema keywords are preserved with an immutable document snapshot; local
 reference-object chains can be resolved on demand without recursively expanding
 schemas. References with sibling fields are rejected as ambiguous rather than
-silently discarded. A fail-closed OpenAPI 3.0 parameter-value validator handles
-primitive types, arrays, enums, basic bounds, and local references; it explicitly
-rejects unsupported schema features. A partial parameter-map validator checks
+silently discarded. A fail-closed parameter-value validator handles subsets of
+OpenAPI 3.0 and the OpenAPI 3.1 base dialect: primitive types, arrays, enums, basic
+bounds, and local references. It supports 3.1 type arrays containing one supported
+type and optional null, plus integer-valued floats, while rejecting unsupported
+schema features and dialect boundaries. A partial parameter-map validator checks
 operation lookup, supplied and required parameters, header ownership and casing,
 and applicable header defaults against that pinned snapshot. The index identifies
 declared X-Pages responses, and parameter validation reserves their page parameter
 for the runtime and checks that the first page is allowed. Other pagination remains
 undetermined; strategy detection, execution, complete request validation, and
 integration remain future work. The sampled `2026-11-19` ESI schema declares OpenAPI
-3.1.0, so its parameter values, including the first X-Pages page, currently fail
-explicitly until the validator supports that dialect. The existing CLI and library
-still use the legacy settings and models. Server-error redaction, configuration
-initialization, the new facade, request execution, and the rest of the rewrite remain
-to be implemented.
+3.1.0; its 38 X-Pages first-page contracts have been checked, but other constraints
+and formats still require implementation. The existing CLI and library still use the
+legacy settings and models. Server-error redaction, configuration initialization, the
+new facade, request execution, and the rest of the rewrite remain to be implemented.
 
 ### Phase 0: Baseline and decisions
 

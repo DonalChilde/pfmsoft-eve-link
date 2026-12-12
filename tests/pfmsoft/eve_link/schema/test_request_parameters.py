@@ -354,9 +354,11 @@ def test_unsupported_page_serialization_fails_explicitly() -> None:
         validate_request_parameters(EsiRequest(operation_id="GetItems"), index=index)
 
 
-def test_x_pages_with_unsupported_openapi_dialect_fails_explicitly() -> None:
-    """The first page is not treated as validated under an unsupported dialect."""
+def test_x_pages_supports_openapi_31() -> None:
+    """The internally generated first page validates against OpenAPI 3.1."""
     index = _pagination_index(response_headers={"X-Pages": {}}, openapi="3.1.0")
 
-    with pytest.raises(ParameterSchemaError, match="OpenAPI 3.0"):
+    assert (
         validate_request_parameters(EsiRequest(operation_id="GetItems"), index=index)
+        == []
+    )

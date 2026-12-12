@@ -19,6 +19,7 @@ from pfmsoft.eve_link.schema.references import SchemaReferenceError
 
 type _Kind = Literal["string", "integer", "number", "boolean", "array"]
 type _Number = int | float
+type _Dialect = Literal["3.0", "3.1"]
 
 
 class ParameterSchemaError(ValueError):
@@ -30,6 +31,7 @@ class _CompiledSchema:
     kind: _Kind
     nullable: bool
     enum: tuple[FrozenJson, ...] | None
+    integral_floats: bool = False
     minimum: _Number | None = None
     maximum: _Number | None = None
     min_size: int | None = None
@@ -41,7 +43,6 @@ class _CompiledSchema:
 _COMMON_KEYS = frozenset(
     {
         "type",
-        "nullable",
         "enum",
         "title",
         "description",
@@ -52,6 +53,7 @@ _COMMON_KEYS = frozenset(
         "xml",
     }
 )
+_OAS_31_DIALECT = "https://spec.openapis.org/oas/3.1/dialect/base"
 _TYPE_KEYS: dict[_Kind, frozenset[str]] = {
     "string": frozenset({"minLength", "maxLength"}),
     "integer": frozenset({"minimum", "maximum", "format"}),
@@ -92,6 +94,7 @@ def _compile(
     *,
     index: OperationIndex,
     references: frozenset[str],
+    dialect: _Dialect,
 ) -> _CompiledSchema:
     if "$ref" in schema:
         reference = schema["$ref"]
@@ -100,25 +103,46 @@ def _compile(
         if reference in references:
             raise ParameterSchemaError("Recursive parameter schemas are not supported")
         try:
-            target = index.resolve_schema_reference(reference=reference)
+            target = index.resolve_schema_reference(
+                reference=reference, reject_schema_scopes=dialect == "3.1"
+            )
         except SchemaReferenceError as exc:
             raise ParameterSchemaError("Invalid parameter schema reference") from exc
-        return _compile(target, index=index, references=references | {reference})
+        return _compile(
+            target, index=index, references=references | {reference}, dialect=dialect
+        )
 
-    kind = schema.get("type")
+    raw_type = schema.get("type")
+    nullable = False
+    if dialect == "3.1" and isinstance(raw_type, tuple):
+        if (
+            not raw_type
+            or not all(isinstance(item, str) for item in raw_type)
+            or len(set(raw_type)) != len(raw_type)
+        ):
+            raise ParameterSchemaError("Invalid parameter schema type")
+        nullable = "null" in raw_type
+        non_null_types = [item for item in raw_type if item != "null"]
+        if len(non_null_types) != 1:
+            raise ParameterSchemaError("Unsupported parameter schema type")
+        kind = non_null_types[0]
+    else:
+        kind = raw_type
     if not isinstance(kind, str) or kind not in _TYPE_KEYS:
         raise ParameterSchemaError("Unsupported parameter schema type")
     if any(
         key not in _COMMON_KEYS
+        and not (key == "nullable" and dialect == "3.0")
         and key not in _TYPE_KEYS[kind]
         and not key.startswith("x-")
         for key in schema
     ):
         raise ParameterSchemaError("Unsupported parameter schema constraint")
 
-    nullable = schema.get("nullable", False)
-    if not isinstance(nullable, bool):
-        raise ParameterSchemaError("Invalid nullable schema setting")
+    if dialect == "3.0":
+        nullable = schema.get("nullable", False)
+        if not isinstance(nullable, bool):
+            raise ParameterSchemaError("Invalid nullable schema setting")
     enum = schema.get("enum")
     if "enum" in schema and (not isinstance(enum, tuple) or not enum):
         raise ParameterSchemaError("Invalid schema enum")
@@ -140,6 +164,7 @@ def _compile(
             cast(Mapping[str, FrozenJson], raw_items),
             index=index,
             references=references,
+            dialect=dialect,
         )
 
     min_key = "minLength" if kind == "string" else "minItems"
@@ -148,6 +173,7 @@ def _compile(
         kind=kind,
         nullable=nullable,
         enum=enum,
+        integral_floats=dialect == "3.1",
         minimum=_bound(schema, "minimum"),
         maximum=_bound(schema, "maximum"),
         min_size=_size(schema, min_key),
@@ -188,7 +214,14 @@ def _validate(value: object, schema: _CompiledSchema) -> EsiError | None:
             case "string":
                 valid_type = isinstance(value, str)
             case "integer":
-                valid_type = isinstance(value, int) and not isinstance(value, bool)
+                valid_type = (
+                    isinstance(value, int) and not isinstance(value, bool)
+                ) or (
+                    schema.integral_floats
+                    and isinstance(value, float)
+                    and math.isfinite(value)
+                    and value.is_integer()
+                )
             case "number":
                 valid_type = _number(value)
             case "boolean":
@@ -239,25 +272,38 @@ def _validate(value: object, schema: _CompiledSchema) -> EsiError | None:
     return None
 
 
+def _dialect(index: OperationIndex) -> _Dialect:
+    version = index.schema_document.get("openapi")
+    if not isinstance(version, str):
+        raise ParameterSchemaError("Only OpenAPI 3.0 and 3.1 schemas are supported")
+    parts = version.split(".")
+    if (
+        len(parts) != 3
+        or parts[:2] not in (["3", "0"], ["3", "1"])
+        or not parts[2].isascii()
+        or not parts[2].isdecimal()
+    ):
+        raise ParameterSchemaError("Only OpenAPI 3.0 and 3.1 schemas are supported")
+    if parts[1] == "0":
+        return "3.0"
+    if (
+        "jsonSchemaDialect" in index.schema_document
+        and index.schema_document["jsonSchemaDialect"] != _OAS_31_DIALECT
+    ):
+        raise ParameterSchemaError("Unsupported OpenAPI 3.1 schema dialect")
+    return "3.1"
+
+
 def validate_parameter_value(
     value: object, *, parameter: ParameterMetadata, index: OperationIndex
 ) -> EsiError | None:
     """Validate a submitted value using a parameter from the same pinned index.
 
     Invalid values return a structured error without echoing the submitted value.
-    Unsupported or malformed OpenAPI schemas raise ParameterSchemaError.
+    Subsets of OpenAPI 3.0 and the OpenAPI 3.1 base dialect are supported.
+    Unsupported or malformed schemas raise ParameterSchemaError.
     """
-    version = index.schema_document.get("openapi")
-    if not isinstance(version, str):
-        raise ParameterSchemaError("Only OpenAPI 3.0 parameter schemas are supported")
-    parts = version.split(".")
-    if (
-        len(parts) != 3
-        or parts[:2] != ["3", "0"]
-        or not parts[2].isascii()
-        or not parts[2].isdecimal()
-    ):
-        raise ParameterSchemaError("Only OpenAPI 3.0 parameter schemas are supported")
+    dialect = _dialect(index)
     if not any(
         candidate is parameter
         for operation in index.operations.values()
@@ -265,7 +311,9 @@ def validate_parameter_value(
     ):
         raise ParameterSchemaError("Parameter does not belong to the supplied schema")
     try:
-        compiled = _compile(parameter.schema, index=index, references=frozenset())
+        compiled = _compile(
+            parameter.schema, index=index, references=frozenset(), dialect=dialect
+        )
     except RecursionError as exc:
         raise ParameterSchemaError("Parameter schema is too deeply nested") from exc
     try:

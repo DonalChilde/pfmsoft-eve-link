@@ -15,7 +15,9 @@ class SchemaReferenceError(ValueError):
     """A local schema reference is invalid or cannot be resolved."""
 
 
-def _pointer_target(root: object, reference: str) -> object:
+def _pointer_target(
+    root: object, reference: str, *, reject_schema_scopes: bool
+) -> object:
     if not reference.startswith("#") or _BAD_PERCENT_ESCAPE.search(reference):
         raise SchemaReferenceError("Only valid local schema references are supported")
     try:
@@ -34,6 +36,8 @@ def _pointer_target(root: object, reference: str) -> object:
         token = escaped_token.replace("~1", "/").replace("~0", "~")
         if isinstance(current, Mapping):
             mapping = cast(Mapping[object, object], current)
+            if reject_schema_scopes and ("$id" in mapping or "$schema" in mapping):
+                raise SchemaReferenceError("Unsupported schema reference scope")
             if token not in mapping:
                 raise SchemaReferenceError("Schema reference target does not exist")
             current = mapping[token]
@@ -55,12 +59,16 @@ def _pointer_target(root: object, reference: str) -> object:
     return current
 
 
-def resolve_reference_object(root: object, *, value: object) -> dict[str, object]:
+def resolve_reference_object(
+    root: object, *, value: object, reject_schema_scopes: bool = False
+) -> dict[str, object]:
     """Resolve a chain of local reference objects to a JSON object.
 
     Only the requested reference chain is followed; nested references remain
     untouched. External references, cyclic chains, and reference objects with
-    sibling fields are rejected rather than silently discarded.
+    sibling fields are rejected rather than silently discarded. When
+    ``reject_schema_scopes`` is set, pointers traversing an ``$id`` or
+    ``$schema`` boundary are also rejected.
     """
     seen: set[str] = set()
     current = value
@@ -79,4 +87,6 @@ def resolve_reference_object(root: object, *, value: object) -> dict[str, object
         if reference in seen:
             raise SchemaReferenceError("Cyclic schema reference chain")
         seen.add(reference)
-        current = _pointer_target(root, reference)
+        current = _pointer_target(
+            root, reference, reject_schema_scopes=reject_schema_scopes
+        )

@@ -105,14 +105,19 @@ class OperationIndex:
             self, "schema_document", _freeze_schema(self.schema_document)
         )
 
-    def resolve_schema_reference(self, *, reference: str) -> Mapping[str, FrozenJson]:
+    def resolve_schema_reference(
+        self, *, reference: str, reject_schema_scopes: bool = False
+    ) -> Mapping[str, FrozenJson]:
         """Resolve a local schema reference against this index's pinned document.
 
         Nested references remain intact. Invalid, external, cyclic, or ambiguous
-        reference chains raise SchemaReferenceError.
+        reference chains raise SchemaReferenceError. Set ``reject_schema_scopes``
+        when schema-resource or dialect boundaries are unsupported.
         """
         resolved = resolve_reference_object(
-            self.schema_document, value={"$ref": reference}
+            self.schema_document,
+            value={"$ref": reference},
+            reject_schema_scopes=reject_schema_scopes,
         )
         return _freeze_schema(resolved)
 
