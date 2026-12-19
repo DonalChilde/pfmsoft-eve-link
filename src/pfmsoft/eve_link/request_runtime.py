@@ -75,6 +75,12 @@ def build_runtime_http_request(
         if isinstance(request.query_parameters, msgspec.UnsetType)
         else request.query_parameters,
     )
+    header_parameters = cast(
+        dict[str, object],
+        {}
+        if isinstance(request.header_parameters, msgspec.UnsetType)
+        else request.header_parameters,
+    )
 
     url = operation.path
     for name, value in path_parameters.items():
@@ -96,6 +102,43 @@ def build_runtime_http_request(
                 parameter.schema["default"], parameter=parameter
             )
 
+    effective_headers: dict[str, str] = {}
+    for parameter in operation.parameters:
+        if parameter.location != "header":
+            continue
+        supplied_name = next(
+            (
+                name
+                for name in header_parameters
+                if name.casefold() == parameter.name.casefold()
+            ),
+            None,
+        )
+        if supplied_name is not None:
+            effective_headers[parameter.name] = _parameter_value(
+                header_parameters[supplied_name],
+                parameter=parameter,
+            )
+        elif "default" in parameter.schema:
+            effective_headers[parameter.name] = _parameter_value(
+                parameter.schema["default"],
+                parameter=parameter,
+            )
+
+    for name in header_parameters:
+        if name.casefold() in {
+            "authorization",
+            "x-compatibility-date",
+            "accept-language",
+            "x-tenant",
+        }:
+            continue
+        effective_headers[name] = str(header_parameters[name])
+
+    body: object = None
+    if not isinstance(request.request_body, msgspec.UnsetType):
+        body = request.request_body
+
     resolved_url = f"https://esi.evetech.net/latest{url}"
     encoded_query = "&".join(
         f"{name}={quote(str(value), safe='')}"
@@ -109,6 +152,8 @@ def build_runtime_http_request(
             method=operation.method,
             url=resolved_url,
             query=effective_query,
+            headers=effective_headers,
+            body=body,
         ),
         cache_key=cache_key,
     )

@@ -73,3 +73,63 @@ def test_runtime_cache_key_is_deterministic_and_page_excludes_page() -> None:
         runtime.cache_key
         == build_runtime_http_request(request, index=_index()).cache_key
     )
+
+
+def test_runtime_request_includes_header_parameters_and_json_body() -> None:
+    """Schema header parameters and request bodies become transport fields."""
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/names": {
+                    "post": {
+                        "operationId": "PostNames",
+                        "parameters": [
+                            {
+                                "name": "Accept-Language",
+                                "in": "header",
+                                "schema": {"type": "string", "default": "en"},
+                            }
+                        ],
+                        "requestBody": {
+                            "required": True,
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "array",
+                                        "items": {"type": "integer"},
+                                    }
+                                }
+                            },
+                        },
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+    request = EsiRequest(
+        operation_id="PostNames",
+        header_parameters={"accept-language": "fr"},
+        request_body=[10000002, 34],
+    )
+
+    runtime = build_runtime_http_request(request, index=index)
+
+    assert runtime.method == "POST"
+    assert runtime.http.headers["Accept-Language"] == "fr"
+    assert runtime.http.body == [10000002, 34]
+
+
+def test_runtime_request_rejects_runtime_managed_header() -> None:
+    """Authorization and compatibility headers are not caller-owned parameters."""
+    request = EsiRequest(
+        operation_id="GetOrders",
+        path_parameters={"region_id": 10000002},
+        header_parameters={"Authorization": "Bearer caller-secret"},
+    )
+
+    runtime = build_runtime_http_request(request, index=_index())
+
+    assert "Authorization" not in runtime.http.headers

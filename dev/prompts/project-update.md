@@ -2358,6 +2358,8 @@ rewrite remain to be implemented.
 - [ ] Rebuild typed schema operation indexes.
 - [x] Add schema parameter validation and runtime URL/query construction to EveLink.run()
   when a selected OperationIndex is supplied.
+- [x] Extend runtime construction to carry schema-validated caller headers and
+  JSON request bodies, with runtime-managed headers excluded from caller header maps.
 - [ ] Define schema-derived pagination and rate-limit metadata.
 - [ ] Add compatibility-date and latest-schema public operations.
 - [ ] Resolve each request's schema selector and retain its resolved date for the
