@@ -522,9 +522,18 @@ class RevalidatingHttpCache:
             )
 
         if response.status == 304:
-            raise HttpBackendError(
-                "Received 304 without enough cache metadata to revalidate safely"
+            unconditional = HttpRequest(
+                method=request.method,
+                url=request.url,
+                headers={},
+                query=request.query,
+                body=request.body,
             )
+            response = await self._transport.send(unconditional)
+            if response.status == 304:
+                raise HttpBackendError(
+                    "Received unusable 304 twice; unconditional retry did not resolve it"
+                )
 
         normalized = _headers(response.headers)
         cacheable, expires_at, _ = _cache_policy(

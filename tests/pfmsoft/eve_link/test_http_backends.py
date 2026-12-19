@@ -38,6 +38,38 @@ def test_disk_cache_round_trips_typed_cached_response(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_unusable_304_retries_once_without_conditions() -> None:
+    """A 304 with no cache entry triggers one unconditional retry."""
+
+    async def scenario() -> None:
+        cache = _MemoryCache()
+        transport = _RevalidationTransport(
+            [
+                HttpResponse(status=304, data=None, headers={}),
+                HttpResponse(status=200, data={"fresh": True}, headers={}),
+            ]
+        )
+        revalidating = RevalidatingHttpCache(
+            transport=transport,  # type: ignore[arg-type]
+            cache=cache,  # type: ignore[arg-type]
+        )
+
+        response = await revalidating.send(
+            HttpRequest(
+                method="GET",
+                url="https://esi.evetech.net/status",
+                headers={"If-None-Match": '"old"'},
+            )
+        )
+
+        assert response.status == 200
+        assert response.data == {"fresh": True}
+        assert len(transport.requests) == 2
+        assert transport.requests[1].headers == {}
+
+    asyncio.run(scenario())
+
+
 def test_retry_after_seconds_and_http_date_parse_to_utc() -> None:
     """Retry-After supports seconds and HTTP-date forms."""
     from pfmsoft.eve_link.http import parse_retry_after
@@ -448,22 +480,26 @@ def test_stale_entry_sends_conditional_headers_and_accepts_304() -> None:
 
 
 def test_unusable_304_falls_back_to_full_response() -> None:
-    """A 304 with no cache entry is an explicit cache-metadata failure."""
+    """A 304 with no cache entry retries once and can return a full 200."""
 
     async def scenario() -> None:
         cache = _MemoryCache()
         transport = _RevalidationTransport(
-            [HttpResponse(status=304, data=None, headers={})]
+            [
+                HttpResponse(status=304, data=None, headers={}),
+                HttpResponse(status=200, data={"fresh": True}, headers={}),
+            ]
         )
         revalidating = RevalidatingHttpCache(
             transport=transport,  # type: ignore[arg-type]
             cache=cache,  # type: ignore[arg-type]
         )
 
-        with pytest.raises(HttpBackendError, match="304"):
-            await revalidating.send(
-                HttpRequest(method="GET", url="https://esi.evetech.net/status")
-            )
+        response = await revalidating.send(
+            HttpRequest(method="GET", url="https://esi.evetech.net/status")
+        )
+        assert response.status == 200
+        assert response.data == {"fresh": True}
 
     asyncio.run(scenario())
 
