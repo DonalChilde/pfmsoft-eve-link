@@ -121,3 +121,19 @@ def test_reset_rejects_empty_directory_without_fallback(
     assert "directory" in result.stderr
     assert not (tmp_path / "fallback").exists()
     assert not (tmp_path / "config.toml").exists()
+
+
+def test_init_creates_eve_link_and_nested_eve_auth_config(tmp_path: Path) -> None:
+    """Config init initializes both owned configuration locations."""
+    app_dir = tmp_path / "app"
+
+    result = runner.invoke(
+        app, ["--application-directory", str(app_dir), "config", "init"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert (app_dir / "config.toml").is_file()
+    eve_auth_dir = app_dir / "eve_auth_manager"
+    assert (eve_auth_dir / "config.toml").is_file()
+    assert str(app_dir / "config.toml") in result.stdout
+    assert str(eve_auth_dir / "config.toml") in result.stdout

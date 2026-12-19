@@ -474,6 +474,23 @@ def test_reset_missing_config_refuses_competing_creation(
     assert path.read_text(encoding="utf-8") == "competing config"
 
 
+def test_initialize_nested_configuration_uses_eve_auth_own_api(
+    tmp_path: Path,
+) -> None:
+    """Nested eve-auth config and logging directories are initialized by eve-auth."""
+    app_dir = tmp_path / "app"
+
+    eve_link_settings, eve_auth_settings = (
+        configuration.initialize_nested_configuration(app_dir)
+    )
+
+    assert eve_link_settings.application_directory == app_dir
+    assert (app_dir / "config.toml").is_file()
+    assert eve_auth_settings.application_directory == app_dir / "eve_auth_manager"
+    assert (eve_auth_settings.application_directory / "config.toml").is_file()
+    assert eve_auth_settings.logging_directory.is_dir()
+
+
 def _reset_in_process(directory: Path, started: Event) -> None:
     started.set()
     configuration.reset_configuration(directory)

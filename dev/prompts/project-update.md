@@ -2218,7 +2218,7 @@ tests are established.
 
 Implementation started with the new dependencies, side-effect-free settings
 resolution, explicit atomic configuration initialization, and coordinated,
-backed-up configuration reset in
+backed-up configuration reset plus nested eve-auth 0.5.0 initialization in
 `eve_link/configuration.py`, request/result models in
 `eve_link/models.py`, individual-record and incremental JSONL decoding in
 `eve_link/request_decoding.py`, and incremental JSON document framing in

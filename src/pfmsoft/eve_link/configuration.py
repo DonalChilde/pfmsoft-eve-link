@@ -11,6 +11,15 @@ from pathlib import Path
 import msgspec
 import msgspec.toml
 from dotenv import dotenv_values
+from pfmsoft.eve_auth_manager.settings import (
+    EveAuthManagerSettings,
+)
+from pfmsoft.eve_auth_manager.settings import (
+    get_settings as get_eve_auth_settings,
+)
+from pfmsoft.eve_auth_manager.settings import (
+    initialize_app as initialize_eve_auth_app,
+)
 from typer import get_app_dir
 
 from pfmsoft.eve_link import __app_name__
@@ -303,3 +312,28 @@ def reset_configuration(application_directory: str | Path | None = None) -> Path
             if temporary_path is not None:
                 temporary_path.unlink(missing_ok=True)
         return backup
+
+
+def initialize_nested_configuration(
+    application_directory: str | Path | None = None,
+) -> tuple[EveLinkSettings, EveAuthManagerSettings]:
+    """Initialize eve-link and nested eve-auth configuration and storage paths.
+
+    Eve-link owns the nested directory selection, while eve-auth 0.5.0 owns
+    reading and creating its own configuration and logging resources.
+
+    Args:
+        application_directory: Explicit eve-link directory, overriding env and dotenv.
+
+    Returns:
+        The initialized eve-link and eve-auth settings.
+
+    Raises:
+        ValueError: If eve-link or eve-auth settings are invalid.
+        OSError: If configuration or storage initialization fails.
+    """
+    eve_link_settings = initialize_configuration(application_directory)
+    eve_auth_directory = eve_link_settings.application_directory / "eve_auth_manager"
+    eve_auth_settings = get_eve_auth_settings(eve_auth_directory)
+    eve_auth_settings = initialize_eve_auth_app(eve_auth_settings)
+    return eve_link_settings, eve_auth_settings
