@@ -216,6 +216,25 @@ combines schema documentation workflows. A separate UUID generator is not needed
 Retain sample request generation. Defer generated Python request builders and a
 separate schema-cache clearing command from the initial CLI.
 
+The `eve-link samples` command must generate a useful range of rewrite request
+examples rather than a few isolated payloads:
+
+- a public single request;
+- an authenticated single request showing credential and character authorization;
+- a paginated X-Pages request, such as market prices or market history;
+- a batch collection containing three market-history requests in one region;
+- a JSON request object suitable for `eve-link run`;
+- a JSON array suitable for batch `eve-link run`;
+- JSONL containing one request object per line for pipeable/streamed `eve-link run`
+  and `eve-link validate`;
+- examples for omitted, `null`, and `"latest"` compatibility-date selectors;
+- examples for path, query, header, and request-body parameters where an operation
+  demonstrates each kind.
+
+Do not require UUIDs or legacy request-group envelope wrappers for generated
+examples. The request collection shape is a JSON array or JSONL stream; correlation
+is by input index rather than a UUID-keyed request map.
+
 Schema export uses the cached schemas, initializing the schema cache on first use:
 
 ```text
