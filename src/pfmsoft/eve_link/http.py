@@ -1,6 +1,7 @@
 """Production HTTP and disk-cache backend adapters."""
 
 import asyncio
+import hashlib
 import re
 import uuid
 from collections.abc import Callable
@@ -328,6 +329,17 @@ def _headers(headers: dict[str, str]) -> dict[str, str]:
     return {key.lower(): value for key, value in headers.items()}
 
 
+def _response_cache_key(request: HttpRequest) -> str:
+    headers = sorted(
+        (name.casefold(), value)
+        for name, value in request.headers.items()
+        if name.casefold() not in {"if-none-match", "if-modified-since"}
+    )
+    variant = msgspec.json.encode([sorted(request.query.items()), headers])
+    digest = hashlib.sha256(variant).hexdigest()
+    return f"http:{request.method}:{digest}:{request.url}"
+
+
 def _parse_http_date(value: str | None) -> datetime | None:
     if value is None:
         return None
@@ -412,7 +424,9 @@ class RevalidatingHttpCache:
 
     async def send(self, request: HttpRequest) -> HttpResponse:
         """Return a fresh cache entry or revalidate a stale entry."""
-        key = f"http:{request.method}:{request.url}"
+        if request.method != "GET" or "authorization" in _headers(request.headers):
+            return await self._transport.send(request)
+        key = _response_cache_key(request)
         entry_value = await self._cache.get(key)
         entry: CachedHttpResponse | None
         if isinstance(entry_value, CachedHttpResponse):
@@ -525,7 +539,11 @@ class RevalidatingHttpCache:
             unconditional = HttpRequest(
                 method=request.method,
                 url=request.url,
-                headers={},
+                headers={
+                    name: value
+                    for name, value in request.headers.items()
+                    if name.casefold() not in {"if-none-match", "if-modified-since"}
+                },
                 query=request.query,
                 body=request.body,
             )
@@ -541,7 +559,7 @@ class RevalidatingHttpCache:
             received_at=received_at,
             now=received_at,
         )
-        if response.status in range(200, 300) and cacheable:
+        if response.status in range(200, 300) and response.status != 204 and cacheable:
             refreshed = CachedHttpResponse(
                 status=response.status,
                 headers=dict(response.headers),

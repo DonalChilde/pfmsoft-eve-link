@@ -16,6 +16,7 @@ from pfmsoft.eve_link.http import (
     HttpBackendError,
     HttpTransportAdapter,
     RevalidatingHttpCache,
+    _response_cache_key,
 )
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 
@@ -58,14 +59,17 @@ def test_unusable_304_retries_once_without_conditions() -> None:
             HttpRequest(
                 method="GET",
                 url="https://esi.evetech.net/status",
-                headers={"If-None-Match": '"old"'},
+                headers={
+                    "If-None-Match": '"old"',
+                    "X-Compatibility-Date": "2026-11-19",
+                },
             )
         )
 
         assert response.status == 200
         assert response.data == {"fresh": True}
         assert len(transport.requests) == 2
-        assert transport.requests[1].headers == {}
+        assert transport.requests[1].headers == {"X-Compatibility-Date": "2026-11-19"}
 
     asyncio.run(scenario())
 
@@ -99,6 +103,9 @@ def test_invalidate_target_removes_only_exact_uri(tmp_path: Path) -> None:
         cache = DiskCacheBackend(directory=tmp_path / "invalidate")
         target = "https://esi.evetech.net/status"
         other = "https://esi.evetech.net/markets"
+        variant_key = _response_cache_key(
+            HttpRequest(method="GET", url=target, query={"page": 2})
+        )
         await cache.set(
             f"http:GET:{target}",
             CachedHttpResponse(
@@ -117,10 +124,20 @@ def test_invalidate_target_removes_only_exact_uri(tmp_path: Path) -> None:
                 received_at=datetime.now(UTC),
             ),
         )
+        await cache.set(
+            variant_key,
+            CachedHttpResponse(
+                status=200,
+                headers={},
+                data={"variant": True},
+                received_at=datetime.now(UTC),
+            ),
+        )
 
         await cache.invalidate_target(target)
 
         assert await cache.get(f"http:GET:{target}") is None
+        assert await cache.get(variant_key) is None
         assert await cache.get(f"http:GET:{other}") is not None
         await cache.close()
 
@@ -445,6 +462,117 @@ class _RevalidationTransport:
         return None
 
 
+def test_revalidation_cache_separates_query_and_header_variants() -> None:
+    """Cached responses cannot cross query, language, or compatibility dates."""
+
+    async def scenario() -> None:
+        class VariantTransport:
+            def __init__(self) -> None:
+                self.requests: list[HttpRequest] = []
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=200,
+                    data=len(self.requests),
+                    headers={"cache-control": "max-age=3600"},
+                )
+
+        transport = VariantTransport()
+        cache = _MemoryCache()
+        adapter = RevalidatingHttpCache(
+            transport=transport,  # type: ignore[arg-type]
+            cache=cache,  # type: ignore[arg-type]
+        )
+        base = {
+            "method": "GET",
+            "url": "https://esi.evetech.net/status",
+        }
+        requests = [
+            HttpRequest(**base, query={"page": 1}),
+            HttpRequest(**base, query={"page": 2}),
+            HttpRequest(**base, headers={"Accept-Language": "fr"}),
+            HttpRequest(**base, headers={"X-Compatibility-Date": "2026-11-19"}),
+        ]
+        results = [await adapter.send(request) for request in requests]
+        repeated = await adapter.send(requests[0])
+
+        assert [response.data for response in results] == [1, 2, 3, 4]
+        assert repeated.data == 1
+        assert repeated.cache_status == "hit"
+        assert len(transport.requests) == 4
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("method", "headers"),
+    [
+        ("POST", {}),
+        ("GET", {"authorization": "Bearer token"}),
+    ],
+)
+def test_revalidation_cache_skips_unsafe_requests(
+    method: str, headers: dict[str, str]
+) -> None:
+    """Mutations and unpartitioned authorized requests are never reused."""
+
+    async def scenario() -> None:
+        cache = _MemoryCache()
+        transport = _RevalidationTransport(
+            [
+                HttpResponse(
+                    status=200, data=1, headers={"cache-control": "max-age=3600"}
+                ),
+                HttpResponse(
+                    status=200, data=2, headers={"cache-control": "max-age=3600"}
+                ),
+            ]
+        )
+        adapter = RevalidatingHttpCache(
+            transport=transport,  # type: ignore[arg-type]
+            cache=cache,  # type: ignore[arg-type]
+        )
+        request = HttpRequest(
+            method=method, url="https://esi.evetech.net/status", headers=headers
+        )
+
+        assert (await adapter.send(request)).data == 1
+        assert (await adapter.send(request)).data == 2
+        assert cache.values == {}
+
+    asyncio.run(scenario())
+
+
+def test_revalidation_cache_does_not_store_204() -> None:
+    """Bodyless responses remain non-cacheable even with freshness headers."""
+
+    async def scenario() -> None:
+        cache = _MemoryCache()
+        transport = _RevalidationTransport(
+            [
+                HttpResponse(
+                    status=204, data=None, headers={"cache-control": "max-age=3600"}
+                ),
+                HttpResponse(
+                    status=204, data=None, headers={"cache-control": "max-age=3600"}
+                ),
+            ]
+        )
+        adapter = RevalidatingHttpCache(
+            transport=transport,  # type: ignore[arg-type]
+            cache=cache,  # type: ignore[arg-type]
+        )
+        request = HttpRequest(method="GET", url="https://esi.evetech.net/status")
+
+        assert (await adapter.send(request)).cache_status == "not-cacheable"
+        assert (await adapter.send(request)).status == 204
+        assert cache.values == {}
+        assert len(transport.requests) == 2
+
+    asyncio.run(scenario())
+
+
 def test_stale_entry_sends_conditional_headers_and_accepts_304() -> None:
     """A 304 retains the cached body and refreshes retained metadata."""
 
@@ -456,7 +584,9 @@ def test_stale_entry_sends_conditional_headers_and_accepts_304() -> None:
             data={"status": "ok"},
             received_at=datetime.now(UTC),
         )
-        key = "http:GET:https://esi.evetech.net/status"
+        key = _response_cache_key(
+            HttpRequest(method="GET", url="https://esi.evetech.net/status")
+        )
         cache.values[key] = entry
         transport = _RevalidationTransport(
             [HttpResponse(status=304, data=None, headers={"etag": '"tag-2"'})]
@@ -509,7 +639,9 @@ def test_no_store_refresh_removes_existing_entry() -> None:
 
     async def scenario() -> None:
         cache = _MemoryCache()
-        key = "http:GET:https://esi.evetech.net/status"
+        key = _response_cache_key(
+            HttpRequest(method="GET", url="https://esi.evetech.net/status")
+        )
         cache.values[key] = CachedHttpResponse(
             status=200,
             headers={"etag": '"old"', "cache-control": "max-age=3600"},
