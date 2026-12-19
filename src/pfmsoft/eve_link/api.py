@@ -1032,7 +1032,11 @@ class EveLink:
             if job is not None:
                 if response.status == 429 and not job._warning_429_seen:
                     job._warning_429_seen = True
-                    group = response.headers.get("X-Ratelimit-Group")
+                    group = (
+                        response.headers.get("X-Ratelimit-Group")
+                        if isinstance(request.authorization, msgspec.UnsetType)
+                        else None
+                    )
                     detail = f" bucket={group}" if group else ""
                     warnings = [
                         EsiWarning(
@@ -1056,10 +1060,33 @@ class EveLink:
                         code="rate_limit_error",
                         message=message,
                         http_status=response.status,
-                        server_error=redact_server_error(response.data),
+                        server_error=redact_server_error(response.data)
+                        if isinstance(request.authorization, msgspec.UnsetType)
+                        else msgspec.UNSET,
                     )
                 ),
                 warnings=warnings,
+            )
+
+        if not 200 <= response.status < 300:
+            server_error = (
+                redact_server_error(response.data)
+                if isinstance(request.authorization, msgspec.UnsetType)
+                else None
+            )
+            return EsiResult(
+                input_index=input_index,
+                request=msgspec.to_builtins(request),
+                result=EsiFailure(
+                    error=EsiError(
+                        code="http_error",
+                        message=f"ESI returned HTTP {response.status}",
+                        http_status=response.status,
+                        server_error=server_error
+                        if server_error is not None
+                        else msgspec.UNSET,
+                    )
+                ),
             )
 
         http_elapsed = timedelta(
@@ -1067,7 +1094,11 @@ class EveLink:
         )
         from pfmsoft.eve_link.http import CachedHttpResponse
 
-        if cache is not None and response.cache_status != "hit":
+        if (
+            cache is not None
+            and response.cache_status != "hit"
+            and response.status != 204
+        ):
             try:
                 cache_entry = CachedHttpResponse(
                     status=response.status,
@@ -1099,7 +1130,8 @@ class EveLink:
                 received_at=None,
                 expires_at=None,
                 cache_status=response.cache_status
-                if response.cache_status in ("hit", "revalidated", "refreshed")
+                if response.status != 204
+                and response.cache_status in ("hit", "revalidated", "refreshed")
                 else "not-cacheable",
                 details=EsiDetails(
                     elapsed=http_elapsed,

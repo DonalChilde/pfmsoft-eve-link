@@ -1373,6 +1373,123 @@ def test_state_changing_requests_do_not_use_response_cache(tmp_path: Path) -> No
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("status", [304, 400, 404])
+def test_unsuccessful_http_responses_are_not_cached_as_success(
+    tmp_path: Path, status: int
+) -> None:
+    """Non-2xx responses are failures with their status and never cached."""
+
+    async def scenario() -> None:
+        class ErrorTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=status,
+                    data={"error": "failed", "authorization": "secret"},
+                )
+
+        transport = ErrorTransport()
+        cache = _MemoryCache()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            cache=cache,
+        )
+        request = EsiRequest(operation_id="GetStatus")
+        results = [
+            result async for result in eve_link.run([request, request]).results()
+        ]
+
+        assert len(transport.requests) == 2
+        assert cache.values == {}
+        for result in results:
+            assert isinstance(result.result, EsiFailure)
+            assert result.result.error.http_status == status
+            assert result.result.error.server_error == {
+                "error": "failed",
+                "authorization": "[REDACTED]",
+            }
+
+    asyncio.run(scenario())
+
+
+def test_bodyless_204_response_is_not_cached(tmp_path: Path) -> None:
+    """A 204 succeeds with null data without creating a cache entry."""
+
+    async def scenario() -> None:
+        class NoContentTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(status=204, data=None)
+
+        transport = NoContentTransport()
+        cache = _MemoryCache()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            cache=cache,
+        )
+        request = EsiRequest(operation_id="GetStatus")
+        results = [
+            result async for result in eve_link.run([request, request]).results()
+        ]
+
+        assert len(transport.requests) == 2
+        assert cache.values == {}
+        for result in results:
+            assert isinstance(result.result, EsiSuccess)
+            assert result.result.http_status == 204
+            assert result.result.data is None
+            assert result.result.cache_status == "not-cacheable"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("status", [400, 429])
+def test_authorized_http_failure_does_not_expose_token_in_server_body(
+    tmp_path: Path, status: int
+) -> None:
+    """Untrusted error bodies must not echo runtime access tokens."""
+
+    async def scenario() -> None:
+        class ErrorTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                return HttpResponse(
+                    status=status,
+                    data={"message": "secret-token"},
+                    headers={"X-Ratelimit-Group": "secret-token"},
+                )
+
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=ErrorTransport(),
+            auth=_FakeAuth("secret-token"),
+        )
+        request = EsiRequest(
+            operation_id="GetStatus",
+            authorization=EsiAuthorization(credential_name="app", character_id=1),
+        )
+        results = [result async for result in eve_link.run(request).results()]
+
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.http_status == status
+        assert "secret-token" not in repr(msgspec.to_builtins(results[0]))
+
+    asyncio.run(scenario())
+
+
 def test_cancelled_job_has_cancelled_progress_and_failure(tmp_path: Path) -> None:
     """Cancellation reports accepted work and sets the cancelled snapshot."""
 

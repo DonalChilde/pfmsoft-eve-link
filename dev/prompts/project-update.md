@@ -2208,6 +2208,8 @@ Remaining implementation priorities:
   unknown outcomes for sent state-changing requests still need verification;
 - implement credential-ID-partitioned caching; authenticated requests currently
   skip the response cache to prevent cross-identity reuse;
+- complete known-token redaction so authenticated HTTP error details can be
+  included safely; they are currently omitted rather than exposing tokens;
 - complete multi-batch CLI output and Ctrl-C broken-pipe integration tests;
 - full request-body schema validation and complete response redaction;
 - cross-process schema/HTTP/rate-limit atomic publication benchmarks.
