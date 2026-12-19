@@ -92,6 +92,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     callback bypasses legacy initialization for these commands.
 - `src/pfmsoft/eve_link/cli/request/` contains single/group execution, validation,
   sample generation, and request UUID commands.
+  The `run`, `run-group`, and `validate` commands use rewrite result envelopes;
+  remaining utilities are legacy and await migration.
 - `src/pfmsoft/eve_link/cli/schema/` contains schema cache management, fetching,
   documentation generation, and request-builder utilities.
 - `examples/` contains runnable API and script examples.

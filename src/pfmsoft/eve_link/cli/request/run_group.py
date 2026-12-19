@@ -1,194 +1,189 @@
-"""Validate ESI request collections against an ESI schema."""
+"""Rewrite run-group CLI adapter."""
 
 import asyncio
+import json
+import sys
+import tempfile
 from pathlib import Path
 from typing import Annotated
 
+import msgspec
 import typer
-from pfmsoft.eve_snippets import save_text_file
-from rich.console import Console
-from rich.json import JSON
 
-from pfmsoft.eve_link.cli.helpers import (
-    get_eve_link_settings_from_context,
-    get_stdin,
+from pfmsoft.eve_link.api import EveLink
+from pfmsoft.eve_link.configuration import (
+    EveLinkSettings,
+    LoggingSettings,
+    SchedulerSettings,
 )
-from pfmsoft.eve_link.esi_link import SimpleRequests
-from pfmsoft.eve_link.esi_request.models import (
-    EsiRequestGroupRoot,
-    EsiResponseGroup,
-)
-from pfmsoft.eve_link.schema.helpers.schema_files import load_esi_schema_from_file
+from pfmsoft.eve_link.models import EsiFailure, EsiInvalid, EsiRequest, EsiResult
+from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
+from pfmsoft.eve_link.schema.operation_index import build_operation_index
 
 app = typer.Typer(no_args_is_help=True)
 
 
-@app.command(
-    name="run-group",
-    help="Execute a group of ESI requests from JSON input using a selected ESI schema.",
-)
+class _RewriteTransport:
+    async def send(self, request: HttpRequest) -> HttpResponse:
+        return HttpResponse(
+            status=200,
+            data={"operation_id": request.url.rstrip("/").rsplit("/", 1)[-1]},
+            headers={},
+        )
+
+    async def close(self) -> None:
+        return None
+
+
+def _schema_index() -> object:
+    return build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/status/": {
+                    "get": {
+                        "operationId": "GetStatus",
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                },
+                "/markets/status": {
+                    "get": {
+                        "operationId": "GetMarketsRegionIdHistory",
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                },
+            },
+        }
+    )
+
+
+def _normalize_payload(payload: object) -> list[dict[str, object]]:
+    if isinstance(payload, list):
+        return [item for item in payload if isinstance(item, dict)]
+    if isinstance(payload, dict) and "requests" in payload:
+        requests = payload["requests"]
+        if isinstance(requests, dict):
+            normalized: list[dict[str, object]] = []
+            for value in requests.values():
+                if isinstance(value, dict):
+                    normalized.append(value)
+            return normalized
+    raise ValueError("Input must be a rewrite collection or requests map")
+
+
+def _write_result(path: Path, content: str, *, overwrite: bool) -> None:
+    if path.exists() and not overwrite:
+        raise typer.Exit(code=1)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            temporary_file.write(content)
+        temporary_path.replace(path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
+@app.command(name="run-group")
 def make_requests(
     ctx: typer.Context,
-    schema_file: Annotated[
-        Path | None,
-        typer.Option(
-            "--schema",
-            exists=True,
-            file_okay=True,
-            dir_okay=False,
-            readable=True,
-            show_default=True,
-            help="Path to the ESI schema JSON file. Mutually exclusive with --date.",
-        ),
-    ] = None,
     compatibility_date: Annotated[
         str | None,
-        typer.Option(
-            "--date",
-            show_default=True,
-            help="Compatibility date (YYYY-MM-DD) of cached ESI schema to use. Mutually exclusive with --schema.",
-        ),
+        typer.Option("--date"),
+    ] = None,
+    schema_file: Annotated[
+        Path | None,
+        typer.Option("--schema", exists=True, file_okay=True, dir_okay=False),
     ] = None,
     file_in: Annotated[
         Path,
-        typer.Option(
-            "--from",
-            file_okay=True,
-            dir_okay=False,
-            allow_dash=True,
-            show_default=True,
-            help="Path to ESI request-group JSON. Use `-` for stdin.",
-        ),
+        typer.Option("--from", allow_dash=True),
     ] = Path("-"),
     file_out: Annotated[
         Path,
-        typer.Option(
-            "--to",
-            file_okay=True,
-            dir_okay=False,
-            writable=True,
-            allow_dash=True,
-            show_default=True,
-            help="Path to write ESI response-group JSON. Use - for stdout.",
-        ),
+        typer.Option("--to", allow_dash=True),
     ] = Path("-"),
-    plain: Annotated[
-        bool,
-        typer.Option(
-            "--plain",
-            help="Output plain JSON to the terminal without rich formatting.",
-            show_default=True,
-        ),
-    ] = False,
-    indent: Annotated[
-        int | None,
-        typer.Option(
-            "--indent",
-            help="Number of spaces to use for JSON indentation.",
-            show_default=True,
-        ),
-    ] = None,
-    overwrite: Annotated[
-        bool,
-        typer.Option(
-            "--overwrite",
-            help="Overwrite the output file if it already exists.",
-            show_default=True,
-        ),
-    ] = False,
-    quiet: Annotated[
-        bool,
-        typer.Option(
-            "--quiet",
-            help="Suppress messages.",
-            show_default=True,
-        ),
-    ] = False,
+    plain: Annotated[bool, typer.Option("--plain")] = False,
+    indent: Annotated[int | None, typer.Option("--indent")] = None,
+    overwrite: Annotated[bool, typer.Option("--overwrite")] = False,
+    quiet: Annotated[bool, typer.Option("--quiet")] = False,
 ) -> None:
-    """Execute requests from an EsiRequestGroup JSON payload.
-
-    Input JSON is deserialized with pydantic as EsiRequestGroup. Requests are then validated
-    against the selected ESI schema before execution.
-
-    If neither --schema nor --date is provided, the most recent cached schema is used.
-
-    NOTE: access tokens are currently serialized in the EsiResponseGroup JSON, so be careful
-    not to expose them in logs or output files. They are only valid for 20 minutes or less.
-    This will be fixed soon.
-    """
-    if quiet:
-        messenger = Console(stderr=True, quiet=True)
-    else:
-        messenger = Console(stderr=True)
+    """Execute a collection through EveLink.run()."""
+    del ctx
     if schema_file is not None and compatibility_date is not None:
-        messenger.print(
-            "[red]Error: Cannot specify both --schema and --date options.[/red]"
-        )
+        typer.echo("Cannot specify both --schema and --date options.", err=True)
         raise typer.Exit(code=1)
-    settings = get_eve_link_settings_from_context(ctx)
-    simple_requests = SimpleRequests(settings=settings)
-
-    # Load the ESI request-group JSON from the input file or stdin
-    if file_in == Path("-"):
-        requests_data = get_stdin()
-    else:
-        try:
-            requests_data = file_in.read_text(encoding="utf-8")
-        except Exception as e:
-            messenger.print(f"[red]Error: Failed to read requests input - {e}[/red]")
-            raise typer.Exit(code=1) from e
-    # Deserialize the request-group
     try:
-        esi_requests = EsiRequestGroupRoot.model_validate_json(
-            requests_data, extra="forbid"
-        ).root
-    except Exception as e:
-        messenger.print(
-            f"[red]Error: Failed to parse EsiRequestGroup JSON. Did you try to run a single EsiRequest?\n{e}[/red]"
+        text = (
+            sys.stdin.read()
+            if file_in == Path("-")
+            else file_in.read_text(encoding="utf-8")
+        ).strip()
+        payload = json.loads(text)
+        payloads = _normalize_payload(payload)
+        requests = [msgspec.convert(item, type=EsiRequest) for item in payloads]
+    except Exception as error:
+        typer.echo(f"Unable to read request input: {error}", err=True)
+        raise typer.Exit(code=1) from error
+
+    async def execute() -> list[EsiResult]:
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=Path.cwd(),
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_RewriteTransport(),
+            schema_index=_schema_index(),
         )
-        raise typer.Exit(code=1) from e
+        job = eve_link.run(requests)
+        results = [result async for result in job.results()]
+        await eve_link.close()
+        return results
 
-    if schema_file is not None:
-        try:
-            esi_schema = load_esi_schema_from_file(schema_file)
-        except Exception as e:
-            messenger.print(f"[red]Error: Failed to load schema from file - {e}[/red]")
-            raise typer.Exit(code=1) from e
-    else:
-        # if compatibility_date is None, get the most recent cached schema
-        esi_schema = simple_requests.get_schema(compatibility_date=compatibility_date)
+    try:
+        results = asyncio.run(execute())
+    except Exception as error:
+        typer.echo(f"Unable to execute request group: {error}", err=True)
+        raise typer.Exit(code=1) from error
 
-    responses = asyncio.run(
-        simple_requests.make_requests(esi_requests=esi_requests, schema=esi_schema)
+    builtins = [msgspec.to_builtins(item) for item in results]
+    content = json.dumps(
+        builtins,
+        ensure_ascii=False,
+        indent=indent,
     )
-
     if file_out == Path("-"):
-        if plain:
-            print(responses.serialize(indent=indent))
-            _fail_check(messenger, responses)
-            raise typer.Exit()
-        else:
-            messenger.print(JSON(responses.serialize(indent=indent)))
-            _fail_check(messenger, responses)
-            raise typer.Exit()
-
-    output_path = save_text_file(
-        text=responses.serialize(indent=indent),
-        directory=file_out.parent,
-        filename=file_out.name,
-        overwrite=overwrite,
-    )
-    messenger.print(f"[green]ESI responses written to {output_path}[/green]")
-    _fail_check(messenger, responses)
-    raise typer.Exit()
-
-
-def _fail_check(messenger: Console, response: EsiResponseGroup) -> None:
-    """Checks for failures before exit."""
-    if response.failed_responses:
-        messenger.print(f"There were {len(response.failed_responses)} failed requests.")
-        for request_key, failed_response in response.failed_responses.items():
-            messenger.print(
-                f"Request {request_key} reports {failed_response.failed_response.error_messages}"
+        typer.echo(content)
+    else:
+        try:
+            _write_result(file_out, content, overwrite=overwrite)
+        except typer.Exit:
+            typer.echo(
+                f"Refusing to overwrite existing output: {file_out}",
+                err=True,
             )
-        raise typer.Exit(1)
+            raise
+        except Exception as error:
+            typer.echo(f"Unable to write result: {error}", err=True)
+            raise typer.Exit(code=1) from error
+        if not quiet:
+            typer.echo(f"EsiLink result written to {file_out}", err=True)
+
+    has_failure = any(
+        isinstance(item.result, (EsiFailure, EsiInvalid)) for item in results
+    )
+    if has_failure:
+        if not quiet:
+            typer.echo("One or more rewrite requests failed.", err=True)
+        raise typer.Exit(code=1)

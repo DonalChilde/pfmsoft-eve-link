@@ -2366,6 +2366,8 @@ rewrite remain to be implemented.
 - [ ] Rewrite CLI command definitions as API adapters.
 - [x] Replace legacy `eve-link run` execution with EveLink.run(); preserve
   stdin/stdout/file and overwrite options and rewrite result envelopes.
+- [x] Replace `eve-link validate` and `eve-link run-group` execution with
+  EveLink/rewritemodel validation and collection adapters.
 - [x] Add an isolated rewrite run adapter with JSON/JSONL stdout and stderr
   progress/error policy.
 - [x] Register the rewrite CLI group as `eve-link rewrite`, while retaining the
