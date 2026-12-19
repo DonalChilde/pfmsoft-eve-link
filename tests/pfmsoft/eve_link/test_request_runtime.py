@@ -122,6 +122,77 @@ def test_runtime_request_includes_header_parameters_and_json_body() -> None:
     assert runtime.http.body == [10000002, 34]
 
 
+def test_runtime_pins_compatibility_date_in_header_and_cache_key() -> None:
+    """Different schema dates cannot share a cached representation."""
+    request = EsiRequest(
+        operation_id="GetOrders", path_parameters={"region_id": 10000002}
+    )
+    index = _index()
+    schema = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-10-01"},
+        "paths": {
+            "/markets/{region_id}/orders": {
+                "get": {
+                    "operationId": "GetOrders",
+                    "responses": {"200": {"description": "Orders"}},
+                }
+            }
+        },
+    }
+
+    latest = build_runtime_http_request(request, index=index)
+    older = build_runtime_http_request(request, index=build_operation_index(schema))
+
+    assert latest.http.headers["X-Compatibility-Date"] == "2026-11-19"
+    assert older.http.headers["X-Compatibility-Date"] == "2026-10-01"
+    assert latest.cache_key != older.cache_key
+
+
+def test_runtime_cache_key_distinguishes_effective_representation_headers() -> None:
+    """Language and tenant headers select distinct cached representations."""
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/status": {
+                    "get": {
+                        "operationId": "GetStatus",
+                        "parameters": [
+                            {
+                                "name": name,
+                                "in": "header",
+                                "schema": {"type": "string", "default": default},
+                            }
+                            for name, default in (
+                                ("Accept-Language", "en"),
+                                ("X-Tenant", "tranquility"),
+                            )
+                        ],
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+    default = build_runtime_http_request(
+        EsiRequest(operation_id="GetStatus"), index=index
+    )
+    french = build_runtime_http_request(
+        EsiRequest(
+            operation_id="GetStatus", header_parameters={"accept-language": "fr"}
+        ),
+        index=index,
+    )
+    test_server = build_runtime_http_request(
+        EsiRequest(operation_id="GetStatus", header_parameters={"x-tenant": "test"}),
+        index=index,
+    )
+
+    assert len({default.cache_key, french.cache_key, test_server.cache_key}) == 3
+
+
 def test_runtime_request_rejects_runtime_managed_header() -> None:
     """Authorization and compatibility headers are not caller-owned parameters."""
     request = EsiRequest(

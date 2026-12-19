@@ -9,6 +9,7 @@ import msgspec
 
 from pfmsoft.eve_link.models import EsiRequest
 from pfmsoft.eve_link.protocols import HttpRequest
+from pfmsoft.eve_link.request_decoding import is_runtime_managed_header
 from pfmsoft.eve_link.schema.operation_index import (
     OperationIndex,
     ParameterMetadata,
@@ -104,7 +105,7 @@ def build_runtime_http_request(
 
     effective_headers: dict[str, str] = {}
     for parameter in operation.parameters:
-        if parameter.location != "header":
+        if parameter.location != "header" or is_runtime_managed_header(parameter.name):
             continue
         supplied_name = next(
             (
@@ -126,26 +127,30 @@ def build_runtime_http_request(
             )
 
     for name in header_parameters:
-        if name.casefold() in {
-            "authorization",
-            "x-compatibility-date",
+        if is_runtime_managed_header(name) or name.casefold() in {
             "accept-language",
             "x-tenant",
         }:
             continue
         effective_headers[name] = str(header_parameters[name])
+    effective_headers["X-Compatibility-Date"] = index.compatibility_date
 
     body: object = None
     if not isinstance(request.request_body, msgspec.UnsetType):
         body = request.request_body
 
     resolved_url = f"https://esi.evetech.net/latest{url}"
-    encoded_query = "&".join(
-        f"{name}={quote(str(value), safe='')}"
-        for name, value in sorted(effective_query.items())
+    logical_key = msgspec.json.encode(
+        [
+            operation.method,
+            url,
+            sorted(effective_query.items()),
+            sorted(
+                (name.casefold(), value) for name, value in effective_headers.items()
+            ),
+        ]
     )
-    logical_key = f"{operation.method}:{url}|{encoded_query}"
-    cache_key = "eve-link:" + hashlib.sha256(logical_key.encode()).hexdigest()
+    cache_key = "eve-link:" + hashlib.sha256(logical_key).hexdigest()
 
     return RuntimeHttpRequest(
         http=HttpRequest(
