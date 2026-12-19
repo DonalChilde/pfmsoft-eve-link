@@ -24,6 +24,8 @@ class HttpResponse(msgspec.Struct, kw_only=True, frozen=True):
     received_at: object | None = None
     cache_status: str = "miss"
     page_count: int | None = None
+    retry_after: object | None = None
+    error_limit_reset: object | None = None
 
 
 @runtime_checkable

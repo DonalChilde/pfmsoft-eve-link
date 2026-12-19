@@ -1662,6 +1662,8 @@ apply the retained history and server feedback as described below.
 3. On 420 or 429, fail the affected logical request and atomically record any
    applicable known cooldown for subsequent work. An older response must not shorten
    an existing cooldown.
+   [x] Transport metadata parsing and EveLink.run() now persist available
+   Retry-After/X-ErrorLimit-Reset cooldowns and report 420/429 failures.
 4. If a request is interrupted after it may have been sent, conservatively retain its
    uncertain reservation until it expires. Do not assume ESI never received it.
 5. Serve fresh HTTP cache hits without reserving tokens because they do not contact

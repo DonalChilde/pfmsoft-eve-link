@@ -229,6 +229,41 @@ class DiskCacheBackend:
             ) from error
 
 
+def parse_retry_after(value: str | None) -> datetime | None:
+    """Parse Retry-After seconds or HTTP-date into a UTC deadline."""
+    if value is None:
+        return None
+    value = value.strip()
+    if not value:
+        return None
+    try:
+        seconds = int(value)
+    except ValueError:
+        try:
+            parsed = parsedate_to_datetime(value)
+        except TypeError, ValueError, OverflowError:
+            return None
+        if parsed.tzinfo is None:
+            return None
+        return parsed.astimezone(UTC)
+    if seconds < 0:
+        return None
+    return datetime.now(UTC) + timedelta(seconds=seconds)
+
+
+def parse_error_limit_reset(value: str | None) -> datetime | None:
+    """Parse ESI X-ErrorLimit-Reset seconds into a UTC deadline."""
+    if value is None:
+        return None
+    try:
+        seconds = int(value.strip())
+    except TypeError, ValueError:
+        return None
+    if seconds < 0:
+        return None
+    return datetime.now(UTC) + timedelta(seconds=seconds)
+
+
 class HttpTransportAdapter:
     """httpx2 transport implementing the rewrite HTTP protocol."""
 
@@ -278,6 +313,10 @@ class HttpTransportAdapter:
             status=response.status_code,
             data=data,
             headers=dict(response.headers),
+            retry_after=parse_retry_after(response.headers.get("Retry-After")),
+            error_limit_reset=parse_error_limit_reset(
+                response.headers.get("X-ErrorLimit-Reset")
+            ),
         )
 
     async def close(self) -> None:

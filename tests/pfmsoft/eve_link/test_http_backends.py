@@ -38,6 +38,28 @@ def test_disk_cache_round_trips_typed_cached_response(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_retry_after_seconds_and_http_date_parse_to_utc() -> None:
+    """Retry-After supports seconds and HTTP-date forms."""
+    from pfmsoft.eve_link.http import parse_retry_after
+
+    seconds = parse_retry_after("30")
+    http_date = parse_retry_after("Wed, 21 Oct 2015 07:28:00 GMT")
+
+    assert seconds is not None
+    assert seconds.tzinfo is not None
+    assert http_date is not None
+    assert http_date.tzinfo is not None
+
+
+def test_error_limit_reset_rejects_negative_values() -> None:
+    """Invalid error-limit reset values do not create cooldown deadlines."""
+    from pfmsoft.eve_link.http import parse_error_limit_reset
+
+    assert parse_error_limit_reset("30") is not None
+    assert parse_error_limit_reset("-1") is None
+    assert parse_error_limit_reset("invalid") is None
+
+
 def test_invalidate_target_removes_only_exact_uri(tmp_path: Path) -> None:
     """Target invalidation leaves unrelated cache keys untouched."""
 

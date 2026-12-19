@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -144,6 +145,80 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
         assert transport.requests[0].url.endswith("/GetStatus")
         assert job.progress.accepted == 1
         assert job.progress.completed == 1
+
+    asyncio.run(scenario())
+
+
+def test_run_429_sets_retry_cooldown(tmp_path: Path) -> None:
+    """A 429 response persists Retry-After as a bucket cooldown."""
+
+    async def scenario() -> None:
+        class RateLimitedTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                deadline = datetime.now(UTC) + timedelta(seconds=30)
+                return HttpResponse(
+                    status=429,
+                    data=None,
+                    headers={},
+                    retry_after=deadline,
+                )
+
+        transport = RateLimitedTransport()
+        rate_limit = _FakeRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=rate_limit,
+        )
+
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ]
+
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.http_status == 429
+        assert len(rate_limit.cooldowns) == 1
+
+    asyncio.run(scenario())
+
+
+def test_run_420_requires_error_limit_reset(tmp_path: Path) -> None:
+    """A 420 response without reset is an explicit failure."""
+
+    async def scenario() -> None:
+        class LimitedTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(status=420, data=None, headers={})
+
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=LimitedTransport(),
+            rate_limit=_FakeRateLimit(),
+        )
+
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ]
+
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.http_status == 420
+        assert "valid error-limit reset" in results[0].result.error.message
 
     asyncio.run(scenario())
 
