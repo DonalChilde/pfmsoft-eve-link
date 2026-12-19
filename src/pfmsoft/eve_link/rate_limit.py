@@ -25,6 +25,25 @@ class RateLimitReservation:
     deadline: datetime
 
 
+def _validated_ledger(value: object, *, bucket: str) -> dict[str, str]:
+    if not isinstance(value, dict):
+        raise RateLimitStateError(f"Invalid reservation ledger for '{bucket}'")
+    reservations: dict[str, str] = {}
+    for key, deadline in value.items():
+        if not isinstance(key, str) or not isinstance(deadline, str):
+            raise RateLimitStateError(f"Invalid reservation ledger for '{bucket}'")
+        try:
+            parsed = datetime.fromisoformat(deadline)
+        except ValueError as error:
+            raise RateLimitStateError(
+                f"Invalid reservation ledger for '{bucket}'"
+            ) from error
+        if parsed.utcoffset() is None:
+            raise RateLimitStateError(f"Invalid reservation ledger for '{bucket}'")
+        reservations[key] = deadline
+    return reservations
+
+
 class PersistentRateLimitState:
     """A separate diskcache-oxide ledger for shared rate-limit state."""
 
@@ -65,28 +84,25 @@ class PersistentRateLimitState:
             raise RateLimitStateError("Rate-limit reservation cost must be positive")
 
         def reserve_sync() -> RateLimitReservation:
-            now = datetime.now(UTC)
             reservation_id = str(uuid.uuid4())
-            deadline = now + timedelta(seconds=self._attempt_timeout_seconds)
             ledger_key = f"eve-link:rate-limit:ledger:{bucket}"
-            ledger = self._cache.get(ledger_key, {})
-            reservations = ledger if isinstance(ledger, dict) else {}
-            reservations = {
-                key: value
-                for key, value in reservations.items()
-                if isinstance(value, str) and datetime.fromisoformat(value) > now
-            }
-            reservations[reservation_id] = deadline.isoformat()
-            try:
+            with self._cache.transact():
+                now = datetime.now(UTC)
+                deadline = now + timedelta(seconds=self._attempt_timeout_seconds)
+                reservations = _validated_ledger(
+                    self._cache.get(ledger_key, {}), bucket=bucket
+                )
+                reservations = {
+                    key: value
+                    for key, value in reservations.items()
+                    if datetime.fromisoformat(value) > now
+                }
+                reservations[reservation_id] = deadline.isoformat()
                 self._cache.set(
                     ledger_key,
                     reservations,
                     expire=int(self._attempt_timeout_seconds),
                 )
-            except Exception as error:
-                raise RateLimitStateError(
-                    f"Unable to reserve rate-limit bucket '{bucket}': {error}"
-                ) from error
             return RateLimitReservation(
                 reservation_id=reservation_id,
                 bucket=bucket,
@@ -111,18 +127,19 @@ class PersistentRateLimitState:
 
         def release_sync() -> bool:
             ledger_key = f"eve-link:rate-limit:ledger:{reservation.bucket}"
-            ledger = self._cache.get(ledger_key, {})
-            if not isinstance(ledger, dict):
-                return False
-            if reservation.reservation_id not in ledger:
-                return False
-            del ledger[reservation.reservation_id]
-            self._cache.set(
-                ledger_key,
-                ledger,
-                expire=int(self._attempt_timeout_seconds),
-            )
-            return True
+            with self._cache.transact():
+                ledger = _validated_ledger(
+                    self._cache.get(ledger_key, {}), bucket=reservation.bucket
+                )
+                if reservation.reservation_id not in ledger:
+                    return False
+                del ledger[reservation.reservation_id]
+                self._cache.set(
+                    ledger_key,
+                    ledger,
+                    expire=int(self._attempt_timeout_seconds),
+                )
+                return True
 
         try:
             return await asyncio.to_thread(release_sync)
@@ -138,19 +155,39 @@ class PersistentRateLimitState:
         deadline: datetime,
     ) -> None:
         """Persist a UTC cooldown deadline."""
-        if deadline.tzinfo is None:
+        if deadline.utcoffset() is None:
             raise RateLimitStateError("Cooldown deadline must be timezone-aware")
         key = f"eve-link:rate-limit:cooldown:{bucket}"
-        seconds = max(
-            0, int((deadline.astimezone(UTC) - datetime.now(UTC)).total_seconds())
-        )
+        deadline = deadline.astimezone(UTC)
+
+        def persist_cooldown() -> None:
+            with self._cache.transact():
+                current = self._cache.get(key, None)
+                if current is not None:
+                    if not isinstance(current, str):
+                        raise RateLimitStateError(
+                            f"Invalid cooldown deadline for '{bucket}'"
+                        )
+                    try:
+                        existing = datetime.fromisoformat(current)
+                    except ValueError as error:
+                        raise RateLimitStateError(
+                            f"Invalid cooldown deadline for '{bucket}'"
+                        ) from error
+                    if existing.utcoffset() is None:
+                        raise RateLimitStateError(
+                            f"Invalid cooldown deadline for '{bucket}'"
+                        )
+                    if existing >= deadline:
+                        return
+                seconds = (deadline - datetime.now(UTC)).total_seconds()
+                if seconds > 0:
+                    self._cache.set(key, deadline.isoformat(), expire=seconds)
+
         try:
-            await asyncio.to_thread(
-                self._cache.set,
-                key,
-                deadline.astimezone(UTC).isoformat(),
-                expire=seconds,
-            )
+            await asyncio.to_thread(persist_cooldown)
+        except RateLimitStateError:
+            raise
         except Exception as error:
             raise RateLimitStateError(
                 f"Unable to persist cooldown for '{bucket}': {error}"

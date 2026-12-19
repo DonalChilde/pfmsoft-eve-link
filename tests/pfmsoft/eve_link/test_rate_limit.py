@@ -2,10 +2,18 @@
 
 import asyncio
 import multiprocessing
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
-from pfmsoft.eve_link.rate_limit import PersistentRateLimitState, RateLimitReservation
+import pytest
+
+from pfmsoft.eve_link.rate_limit import (
+    PersistentRateLimitState,
+    RateLimitReservation,
+    RateLimitStateError,
+)
 
 
 def _reserve_process(directory: str, output: multiprocessing.Queue) -> None:
@@ -61,3 +69,98 @@ def test_cross_process_reservations_are_serialized(tmp_path: Path) -> None:
     assert process.exitcode == 0
     reservation_id = output.get(timeout=10)
     assert isinstance(reservation_id, str)
+
+
+@pytest.mark.parametrize("operation", ["reserve", "release"])
+def test_ledger_updates_are_atomic_across_handles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    """Concurrent ledger updates preserve every unfinished reservation."""
+
+    async def scenario() -> None:
+        first = PersistentRateLimitState(directory=tmp_path / "ledger", lock_timeout=2)
+        second = PersistentRateLimitState(directory=tmp_path / "ledger", lock_timeout=2)
+        existing = await first.reserve(bucket="esi-test", cost=1)
+        started = threading.Event()
+        release = threading.Event()
+        original_cache = first._cache
+
+        class PausedCache:
+            def __getattr__(self, name: str) -> Any:
+                return getattr(original_cache, name)
+
+            def get(self, key: str, default: object = None) -> object:
+                result = original_cache.get(key, default)
+                started.set()
+                if not release.wait(timeout=5):
+                    raise TimeoutError("test did not release first ledger update")
+                return result
+
+        monkeypatch.setattr(first, "_cache", PausedCache())
+        if operation == "reserve":
+            first_task = asyncio.create_task(first.reserve(bucket="esi-test", cost=1))
+        else:
+            first_task = asyncio.create_task(first.release(existing))
+        assert await asyncio.to_thread(started.wait, 1)
+        second_task = asyncio.create_task(second.reserve(bucket="esi-test", cost=1))
+        await asyncio.sleep(0.1)
+        second_was_blocked = not second_task.done()
+        release.set()
+        first_result, second_result = await asyncio.gather(first_task, second_task)
+        monkeypatch.setattr(first, "_cache", original_cache)
+
+        assert second_was_blocked
+        assert await second.release(second_result)
+        if isinstance(first_result, RateLimitReservation):
+            assert await first.release(first_result)
+            assert await first.release(existing)
+        else:
+            assert first_result is True
+        await first.close()
+        await second.close()
+
+    asyncio.run(scenario())
+
+
+def test_cooldown_never_shortens_and_keeps_fractional_seconds(tmp_path: Path) -> None:
+    """An older response cannot replace a longer cooldown or expire it early."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "cooldowns")
+        now = datetime.now(UTC)
+        await state.set_cooldown(
+            bucket="esi-test", deadline=now + timedelta(seconds=30)
+        )
+        await state.set_cooldown(bucket="esi-test", deadline=now + timedelta(seconds=1))
+        remaining = await state.remaining_cooldown(bucket="esi-test")
+        assert remaining is not None
+        assert remaining > timedelta(seconds=25)
+
+        await state.set_cooldown(
+            bucket="short", deadline=datetime.now(UTC) + timedelta(milliseconds=500)
+        )
+        assert await state.remaining_cooldown(bucket="short") is not None
+        await state.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("operation", ["reserve", "release"])
+@pytest.mark.parametrize("corrupt", ["corrupt", {"a": 123}, {"a": "2026-01-01"}])
+def test_corrupt_ledger_fails_instead_of_discarding_reservations(
+    tmp_path: Path, operation: str, corrupt: object
+) -> None:
+    """Malformed persisted state cannot be treated as an empty ledger."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "corrupt")
+        reservation = await state.reserve(bucket="esi-test", cost=1)
+        state._cache.set("eve-link:rate-limit:ledger:esi-test", corrupt)
+        with pytest.raises(RateLimitStateError, match="ledger"):
+            if operation == "reserve":
+                await state.reserve(bucket="esi-test", cost=1)
+            else:
+                await state.release(reservation)
+        await state.close()
+
+    asyncio.run(scenario())

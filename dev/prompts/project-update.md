@@ -2210,6 +2210,8 @@ Remaining implementation priorities:
   skip the response cache to prevent cross-identity reuse;
 - complete known-token redaction so authenticated HTTP error details can be
   included safely; they are currently omitted rather than exposing tokens;
+- implement rate-limit admission and usage accounting against the persistent
+  ledger; atomic reservation storage alone does not enforce a capacity;
 - complete multi-batch CLI output and Ctrl-C broken-pipe integration tests;
 - full request-body schema validation and complete response redaction;
 - cross-process schema/HTTP/rate-limit atomic publication benchmarks.
