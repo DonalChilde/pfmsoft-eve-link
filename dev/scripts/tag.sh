@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 #
-# Create and push a release tag from a required branch.
+# Create and push a release tag from the merged release branch.
 
-set -e
+set -euo pipefail
 
-cd "$(dirname "$0")"
+ROOT_DIR="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+cd "$ROOT_DIR"
 
 FORCE=false
 RELEASABLE_BRANCH="${RELEASABLE_BRANCH:-main}"
 
 usage() {
+    status="${1:-1}"
     echo "Usage: $0 [options] [VERSION]"
     echo
     echo "VERSION (optional):"
@@ -22,7 +24,7 @@ usage() {
     echo
     echo "Environment variables:"
     echo "  RELEASABLE_BRANCH: required git branch for tagging (default: main)"
-    exit 1
+    exit "$status"
 }
 
 # parse args
@@ -33,7 +35,7 @@ while [ "$#" -gt 0 ]; do
         shift
         ;;
     -h | --help)
-        usage
+        usage 0
         ;;
     *)
         break
@@ -56,22 +58,33 @@ if [ "$current_branch" != "$RELEASABLE_BRANCH" ]; then
     exit 1
 fi
 
-if ! git diff-index --quiet HEAD -- && [ "$FORCE" = false ]; then
-    echo "Error: git is not clean. Please commit all changes first."
+if [ -n "$(git status --porcelain)" ]; then
+    echo "Error: git is not clean. Commit or stash changes first."
     exit 1
 fi
 
-if [ "$#" -eq 1 ]; then
-    version="$1"
-else
-    if ! command -v uv > /dev/null 2>&1; then
-        echo "Error: uv is not installed. Please install uv from https://docs.astral.sh/uv/"
-        exit 1
-    fi
-    version="$(uv version --short)"
+if ! command -v uv > /dev/null 2>&1; then
+    echo "Error: uv is not installed. Please install uv from https://docs.astral.sh/uv/"
+    exit 1
 fi
 
+project_version="$(uv version --short)"
+version="${1:-$project_version}"
 version="${version#v}"
+if [ "$version" != "$project_version" ]; then
+    echo "Error: requested version '$version' does not match project version '$project_version'."
+    exit 1
+fi
+
+git fetch origin "$RELEASABLE_BRANCH"
+local_commit="$(git rev-parse HEAD)"
+remote_commit="$(git rev-parse FETCH_HEAD)"
+if [ "$local_commit" != "$remote_commit" ]; then
+    echo "Error: local '$RELEASABLE_BRANCH' does not match 'origin/$RELEASABLE_BRANCH'."
+    echo "Run 'git pull --ff-only origin $RELEASABLE_BRANCH' and retry."
+    exit 1
+fi
+
 tag="v$version"
 
 if git rev-parse "$tag" > /dev/null 2>&1; then
@@ -84,8 +97,8 @@ if git ls-remote --tags origin "refs/tags/$tag" | grep -q .; then
     exit 1
 fi
 
-echo "Would create tag '$tag' on branch '$RELEASABLE_BRANCH' at commit:"
-git rev-parse --short HEAD
+echo "Would create tag '$tag' on '$RELEASABLE_BRANCH' at commit:"
+git rev-parse --short "$local_commit"
 
 if [ "$FORCE" = false ]; then
     read -p "Do you want to create and push this tag? [yY] " -n 1 -r
@@ -97,10 +110,13 @@ echo
 
 if [[ $REPLY =~ ^[Yy]$ ]]; then
     git tag -a "$tag" -m "$tag"
-    git push origin "$RELEASABLE_BRANCH"
-    git push origin "$tag"
+    if ! git push origin "$tag"; then
+        git tag -d "$tag"
+        echo "Error: failed to push '$tag'; removed the local tag."
+        exit 1
+    fi
 
-    echo "Pushed branch '$RELEASABLE_BRANCH' and tag '$tag'."
+    echo "Pushed tag '$tag'. Create the GitHub Release for this tag."
 else
     echo "Aborted."
     exit 1

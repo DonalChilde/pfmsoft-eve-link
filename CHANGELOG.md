@@ -8,28 +8,6 @@
     - Update the _PREVIOUS_TAG_ value for the new Unreleased entry.
 -->
 
-<!--
-release template - do not update
-
-## [Unreleased](https://github.com/DonalChilde/_PROJECT_NAME_/compare/_PREVIOUS_TAG_...dev) _RELEASE_DATE_ISO_
-
-### Whats Changed in UNRELEASED
-
-_Overview of the changes_
-
-### Added
-
-### Changed
-
-### Deprecated
-
-### Removed
-
-### Fixed
-
-### Security
--->
-
 <!-- changelog-begin -->
 
 ## [Unreleased](https://github.com/DonalChilde/_PROJECT_NAME_/compare/0.0.0...dev) _RELEASE_DATE_ISO_

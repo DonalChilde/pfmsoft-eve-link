@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 #
-# Bump project version and push the bump commit.
+# Bump the project version in the current working tree.
 
-set -e
+set -euo pipefail
 
-cd "$(dirname "$0")"
+ROOT_DIR="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+cd "$ROOT_DIR"
 
 FORCE=false
-RELEASABLE_BRANCH="${RELEASABLE_BRANCH:-dev}"
 
 usage() {
+    status="${1:-1}"
     echo "Usage: $0 [options] VERSION"
     echo
     echo "VERSION:"
@@ -20,10 +21,7 @@ usage() {
     echo "Options:"
     echo "  -f, --force:  skip confirmation prompt"
     echo "  -h, --help:   show this help message"
-    echo
-    echo "Environment variables:"
-    echo "  RELEASABLE_BRANCH: required git branch for running bump (default: dev)"
-    exit 1
+    exit "$status"
 }
 
 # parse args
@@ -34,7 +32,7 @@ while [ "$#" -gt 0 ]; do
         shift
         ;;
     -h | --help)
-        usage
+        usage 0
         ;;
     *)
         break
@@ -52,17 +50,18 @@ fi
 
 current_branch="$(git rev-parse --abbrev-ref HEAD)"
 if [ "$current_branch" = "HEAD" ]; then
-    echo "Error: detached HEAD is not allowed for bump. Check out '$RELEASABLE_BRANCH'."
+    echo "Error: detached HEAD is not allowed for bump. Check out a release branch."
     exit 1
 fi
 
-if [ "$current_branch" != "$RELEASABLE_BRANCH" ]; then
-    echo "Error: bump must be run on branch '$RELEASABLE_BRANCH' (current: '$current_branch')."
+if [ "$current_branch" = "dev" ] || [ "$current_branch" = "main" ]; then
+    echo "Error: do not prepare a version bump directly on protected branch '$current_branch'."
+    echo "Create a release branch from dev and run this command there."
     exit 1
 fi
 
-if ! git diff-index --quiet HEAD -- && [ "$FORCE" = false ]; then
-    echo "Error: git is not clean. Please commit all changes first."
+if [ -n "$(git status --porcelain)" ]; then
+    echo "Error: git is not clean. Commit or stash changes first."
     exit 1
 fi
 
@@ -71,11 +70,11 @@ if ! command -v uv > /dev/null 2>&1; then
     exit 1
 fi
 
-echo "Would bump version:"
+echo "Would bump version on branch '$current_branch':"
 uv version --bump "$1" --dry-run
 
 if [ "$FORCE" = false ]; then
-    read -p "Do you want to bump and commit? [yY] " -n 1 -r
+    read -p "Do you want to update pyproject.toml and uv.lock? [y/N] " -n 1 -r
     echo
 else
     REPLY="y"
@@ -86,11 +85,8 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
     uv version --bump "$1"
     new_version="$(uv version --short)"
 
-    git add pyproject.toml uv.lock
-    git commit -m "bump version to $new_version"
-    git push origin "$RELEASABLE_BRANCH"
-
-    echo "Bumped to $new_version and pushed branch '$RELEASABLE_BRANCH'."
+    echo "Bumped to $new_version on branch '$current_branch'."
+    echo "Review the changes, update the changelog, and commit through a release PR."
 else
     echo "Aborted."
     exit 1
