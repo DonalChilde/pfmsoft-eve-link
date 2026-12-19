@@ -91,7 +91,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     eve-auth configuration and `reset` for eve-link configuration only. The root
     callback bypasses legacy initialization for these commands.
 - `src/pfmsoft/eve_link/cli/request/` contains single/group execution, validation,
-  sample generation, and request UUID commands.
+  sample generation, and request UUID commands. UUID and samples use stdlib-only
+  rewrite implementations; schema utilities remain legacy migration targets.
   The `run`, `run-group`, and `validate` commands use rewrite result envelopes;
   remaining utilities are legacy and await migration.
 - `src/pfmsoft/eve_link/cli/schema/` contains schema cache management, fetching,

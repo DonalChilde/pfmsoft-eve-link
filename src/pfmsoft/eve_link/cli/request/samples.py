@@ -4,9 +4,6 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-from rich.console import Console
-
-from pfmsoft.eve_link.esi_request.samples import export_examples
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -33,6 +30,32 @@ def export(
     This command writes one or more example request payloads that can be edited and
     used with request validate and request run commands.
     """
-    messenger = Console(stderr=True)
-    export_examples(output_directory, indent=indent, overwrite=overwrite)
-    messenger.print(f"Exported example EsiRequestGroup objects to {output_directory}")
+    import json
+
+    samples = {
+        "get-status.request.json": {
+            "operation_id": "GetStatus",
+        },
+        "market-history.request.json": {
+            "operation_id": "GetMarketsRegionIdHistory",
+            "path_parameters": {"region_id": 10000002},
+            "query_parameters": {"type_id": 34},
+        },
+    }
+    output_directory.mkdir(parents=True, exist_ok=True)
+    for name, payload in samples.items():
+        destination = output_directory / name
+        if destination.exists() and not overwrite:
+            typer.echo(
+                f"Refusing to overwrite existing output: {destination}",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        destination.write_text(
+            json.dumps(payload, indent=indent),
+            encoding="utf-8",
+        )
+    typer.echo(
+        f"Exported rewrite example requests to {output_directory}",
+        err=True,
+    )

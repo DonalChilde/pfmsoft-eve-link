@@ -2382,6 +2382,7 @@ rewrite remain to be implemented.
 - [ ] Centralize CLI output policy and render Rich progress only on terminal stderr.
 - [ ] Rebuild schema cache commands on public cache API.
 - [ ] Rebuild validation, samples, and schema documentation utilities.
+- [x] Replace UUID and samples utilities with stdlib-only rewrite implementations.
 - [ ] Add CLI tests for exit codes and output destinations.
 
 ### Phase 5: Documentation and release

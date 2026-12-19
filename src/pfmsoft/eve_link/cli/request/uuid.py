@@ -1,10 +1,10 @@
+"""Rewrite UUID generation command."""
+
 from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
 
 import typer
-from pfmsoft.eve_snippets import json_io, save_text_file
-from rich.console import Console
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -69,21 +69,37 @@ def generate_uuids(
     ] = False,
 ) -> None:
     """Generate UUIDs."""
-    if quiet:
-        messenger = Console(stderr=True, quiet=True)
-    else:
-        messenger = Console(stderr=True)
+    if quantity < 1:
+        typer.echo("Quantity must be a positive integer.", err=True)
+        raise typer.Exit(code=1)
     uuids = [str(uuid4()) for _ in range(quantity)]
     if file_out == Path("-"):
-        if plain:
-            print(json_io.json_dumps(uuids, indent=indent))
-        else:
-            messenger.print(uuids)
+        import json
+
+        typer.echo(json.dumps(uuids, indent=indent))
         raise typer.Exit()
-    output_path = save_text_file(
-        text=json_io.json_dumps(uuids, indent=indent),
-        directory=file_out.parent,
-        filename=file_out.name,
-        overwrite=overwrite,
-    )
-    messenger.print(f"UUIDs written to {output_path}")
+    if file_out.exists() and not overwrite:
+        typer.echo(f"Refusing to overwrite existing output: {file_out}", err=True)
+        raise typer.Exit(code=1)
+    import json
+    import tempfile
+
+    file_out.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=file_out.parent,
+            prefix=f".{file_out.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            temporary_file.write(json.dumps(uuids, indent=indent))
+        temporary_path.replace(file_out)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+    if not quiet:
+        typer.echo(f"UUIDs written to {file_out}", err=True)
