@@ -22,6 +22,24 @@ def test_samples_export_rewrite_payloads(tmp_path: Path) -> None:
         json.loads(get_status.read_text(encoding="utf-8"))["operation_id"]
         == "GetStatus"
     )
+    authenticated = json.loads(
+        (tmp_path / "market-history-authenticated.request.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert authenticated["authorization"]["character_id"] == 10000001
+    paginated = json.loads(
+        (tmp_path / "market-prices-x-pages.request.json").read_text(encoding="utf-8")
+    )
+    assert paginated["operation_id"] == "GetMarketsRegionIdOrders"
+    batch = json.loads(
+        (tmp_path / "market-history-three.request.json").read_text(encoding="utf-8")
+    )
+    assert len(batch) == 3
+    jsonl = (tmp_path / "market-history-three.requests.jsonl").read_text(
+        encoding="utf-8"
+    )
+    assert len([line for line in jsonl.splitlines() if line]) == 3
 
     second = runner.invoke(
         samples_app,

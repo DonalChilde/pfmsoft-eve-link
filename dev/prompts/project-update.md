@@ -2475,6 +2475,9 @@ rewrite remain to be implemented.
   utility eve-snippets dependencies with stdlib/protocol implementations where
   applicable.
 - [x] Replace UUID and samples utilities with stdlib-only rewrite implementations.
+- [x] Expand `eve-link samples` with public/authenticated singles, X-Pages market
+  examples, three-request market-history batch JSON, JSONL, and omitted/null/latest
+  compatibility-date examples.
 - [ ] Add CLI tests for exit codes and output destinations.
 
 ### Phase 5: Documentation and release

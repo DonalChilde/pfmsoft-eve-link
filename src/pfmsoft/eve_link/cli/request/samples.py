@@ -41,7 +41,53 @@ def export(
             "path_parameters": {"region_id": 10000002},
             "query_parameters": {"type_id": 34},
         },
+        "market-history-authenticated.request.json": {
+            "operation_id": "GetMarketsRegionIdHistory",
+            "compatibility_date": "latest",
+            "authorization": {
+                "credential_name": "eve-link",
+                "character_id": 10000001,
+            },
+            "path_parameters": {"region_id": 10000002},
+            "query_parameters": {"type_id": 34},
+        },
+        "market-prices-x-pages.request.json": {
+            "operation_id": "GetMarketsRegionIdOrders",
+            "compatibility_date": None,
+            "path_parameters": {"region_id": 10000002},
+            "query_parameters": {"type_id": 34},
+        },
+        "compatibility-date-omitted.request.json": {
+            "operation_id": "GetStatus",
+        },
+        "compatibility-date-null.request.json": {
+            "operation_id": "GetStatus",
+            "compatibility_date": None,
+        },
+        "compatibility-date-latest.request.json": {
+            "operation_id": "GetStatus",
+            "compatibility_date": "latest",
+        },
     }
+    market_history_batch = [
+        {
+            "operation_id": "GetMarketsRegionIdHistory",
+            "path_parameters": {"region_id": 10000002},
+            "query_parameters": {"type_id": 34},
+        },
+        {
+            "operation_id": "GetMarketsRegionIdHistory",
+            "path_parameters": {"region_id": 10000002},
+            "query_parameters": {"type_id": 35},
+        },
+        {
+            "operation_id": "GetMarketsRegionIdHistory",
+            "path_parameters": {"region_id": 10000002},
+            "query_parameters": {"type_id": 36},
+        },
+    ]
+    batch_destination = output_directory / "market-history-three.request.json"
+    jsonl_destination = output_directory / "market-history-three.requests.jsonl"
     output_directory.mkdir(parents=True, exist_ok=True)
     for name, payload in samples.items():
         destination = output_directory / name
@@ -55,6 +101,26 @@ def export(
             json.dumps(payload, indent=indent),
             encoding="utf-8",
         )
+    for destination, content in (
+        (
+            batch_destination,
+            json.dumps(market_history_batch, indent=indent),
+        ),
+        (
+            jsonl_destination,
+            "\n".join(
+                json.dumps(payload, ensure_ascii=False)
+                for payload in market_history_batch
+            ),
+        ),
+    ):
+        if destination.exists() and not overwrite:
+            typer.echo(
+                f"Refusing to overwrite existing output: {destination}",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        destination.write_text(content, encoding="utf-8")
     typer.echo(
         f"Exported rewrite example requests to {output_directory}",
         err=True,
