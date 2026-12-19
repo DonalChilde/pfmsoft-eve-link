@@ -1,4 +1,4 @@
-"""Export example EsiRequestGroup objects to JSON files in a specified directory."""
+"""Export example rewrite request objects to JSON files in a specified directory."""
 
 from pathlib import Path
 from typing import Annotated
@@ -25,7 +25,7 @@ def export(
         typer.Option("--overwrite", help="Overwrite existing files if they exist."),
     ] = False,
 ):
-    """Export bundled example EsiRequestGroup payloads to JSON files.
+    """Export bundled example rewrite request payloads to JSON files.
 
     This command writes one or more example request payloads that can be edited and
     used with request validate and request run commands.

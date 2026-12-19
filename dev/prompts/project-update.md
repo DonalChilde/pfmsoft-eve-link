@@ -239,7 +239,7 @@ Require `--overwrite` to replace existing output files.
 The current single-request JSON is an `EsiRequest`. `operation_id` is required;
 `request_id` is generated when omitted. Other fields include `name`, `description`,
 path/query/header parameters, `request_body`, `auth_character_id`, and
-`auth_credential_id`. For example:
+`credential_name`. For example:
 
 ```json
 {
@@ -249,9 +249,9 @@ path/query/header parameters, `request_body`, `auth_character_id`, and
 }
 ```
 
-`run-group` instead accepts an `EsiRequestGroup` with optional `name` and
-`description`, and a `requests` object keyed by UUID. The key must match the request's
-`request_id` for response correlation:
+`run-group` accepts a JSON array of rewrite requests or a legacy-compatible
+`requests` map. EveLink.run correlates and returns every submitted request by
+`input_index`:
 
 ```json
 {

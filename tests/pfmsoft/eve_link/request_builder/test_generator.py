@@ -317,6 +317,6 @@ def test_generate_request_builders_requires_auth_arguments_for_authenticated_ops
     market_source = generated.files["market.py"]
 
     assert "auth_character_id: int," in market_source
-    assert "auth_credential_id: UUID," in market_source
-    assert "auth_character_id=auth_character_id" in market_source
-    assert "auth_credential_id=auth_credential_id" in market_source
+    assert "credential_name: str," in market_source
+    assert "credential_name=credential_name" in market_source
+    assert "character_id=auth_character_id" in market_source
