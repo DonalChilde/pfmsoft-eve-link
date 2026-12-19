@@ -131,25 +131,18 @@ class DiskCacheBackend:
         """Set a cache entry only if its current version matches."""
 
         def compare_and_set() -> bool:
-            try:
+            with self._cache.transact():
                 current = self._cache.get(key, None)
-            except Exception as error:
-                raise CacheBackendError(
-                    f"Unable to compare cache key '{key}': {error}"
-                ) from error
-            current_version = None
-            if isinstance(current, bytes):
-                try:
+                current_version = None
+                if isinstance(current, bytes):
                     decoded = self._decode(current)
                     if isinstance(decoded, CachedHttpResponse):
                         current_version = decoded.version
-                except CacheBackendError:
-                    raise
-            if current_version != expected_version:
-                return False
-            encoded = self._encode(value)
-            self._cache.set(key, encoded, expire=self._expire_seconds)
-            return True
+                if current_version != expected_version:
+                    return False
+                encoded = self._encode(value)
+                self._cache.set(key, encoded, expire=self._expire_seconds)
+                return True
 
         try:
             return await asyncio.to_thread(compare_and_set)
@@ -169,16 +162,17 @@ class DiskCacheBackend:
         """Delete a cache entry only if its version matches."""
 
         def compare_and_delete() -> bool:
-            current = self._cache.get(key, None)
-            current_version = None
-            if isinstance(current, bytes):
-                decoded = self._decode(current)
-                if isinstance(decoded, CachedHttpResponse):
-                    current_version = decoded.version
-            if current_version != expected_version:
-                return False
-            self._cache.delete(key)
-            return True
+            with self._cache.transact():
+                current = self._cache.get(key, None)
+                current_version = None
+                if isinstance(current, bytes):
+                    decoded = self._decode(current)
+                    if isinstance(decoded, CachedHttpResponse):
+                        current_version = decoded.version
+                if current_version != expected_version:
+                    return False
+                self._cache.delete(key)
+                return True
 
         try:
             return await asyncio.to_thread(compare_and_delete)

@@ -2,7 +2,10 @@
 
 import asyncio
 import multiprocessing
+import threading
 from datetime import UTC, datetime, timedelta
+from multiprocessing.queues import Queue
+from multiprocessing.synchronize import Event
 from pathlib import Path
 
 import msgspec
@@ -160,6 +163,38 @@ def _replace_cache_entry(directory: str, key: str) -> None:
     )
 
 
+def _hold_versioned_write(
+    directory: str, started: Event, release: Event, result_queue: Queue[bool]
+) -> None:
+    class PausedCache(DiskCacheBackend):
+        def _decode(self, value: object) -> object:
+            decoded = super()._decode(value)
+            started.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("test did not release first writer")
+            return decoded
+
+    async def write() -> None:
+        cache = PausedCache(directory=directory, lock_timeout=2)
+        try:
+            published = await cache.set_if_version(
+                "esi:race",
+                CachedHttpResponse(
+                    status=200,
+                    headers={},
+                    data={"worker": "first"},
+                    received_at=datetime.now(UTC),
+                    version="first",
+                ),
+                expected_version="old",
+            )
+            result_queue.put(published)
+        finally:
+            await cache.close()
+
+    asyncio.run(write())
+
+
 def test_cross_process_stale_publication_is_rejected(tmp_path: Path) -> None:
     """A worker cannot publish over an entry replaced by another process."""
 
@@ -200,6 +235,65 @@ def test_cross_process_stale_publication_is_rejected(tmp_path: Path) -> None:
     assert asyncio.run(scenario()) is False
 
 
+def test_cross_process_versioned_publication_is_atomic(tmp_path: Path) -> None:
+    """A competing process cannot publish between the version check and write."""
+
+    async def scenario() -> None:
+        directory = tmp_path / "process-race"
+        cache = DiskCacheBackend(directory=directory, lock_timeout=2)
+        await cache.set(
+            "esi:race",
+            CachedHttpResponse(
+                status=200,
+                headers={},
+                data={"worker": "old"},
+                received_at=datetime.now(UTC),
+                version="old",
+            ),
+        )
+        context = multiprocessing.get_context("spawn")
+        started = context.Event()
+        release = context.Event()
+        result_queue = context.Queue()
+        worker = context.Process(
+            target=_hold_versioned_write,
+            args=(str(directory), started, release, result_queue),
+        )
+        worker.start()
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            competing = asyncio.create_task(
+                cache.set_if_version(
+                    "esi:race",
+                    CachedHttpResponse(
+                        status=200,
+                        headers={},
+                        data={"worker": "second"},
+                        received_at=datetime.now(UTC),
+                        version="second",
+                    ),
+                    expected_version="old",
+                )
+            )
+            await asyncio.sleep(0.1)
+            competing_was_blocked = not competing.done()
+            release.set()
+            competing_result = await competing
+            await asyncio.to_thread(worker.join, 5)
+            assert worker.exitcode == 0
+            assert result_queue.get(timeout=1) is True
+            assert competing_was_blocked
+            assert competing_result is False
+        finally:
+            release.set()
+            if worker.is_alive():
+                await asyncio.to_thread(worker.join, 5)
+            await cache.close()
+            result_queue.close()
+
+    asyncio.run(scenario())
+
+
 def test_disk_cache_set_if_version_rejects_replacement(tmp_path: Path) -> None:
     """A changed entry version prevents stale in-flight publication."""
 
@@ -237,6 +331,65 @@ def test_disk_cache_set_if_version_rejects_replacement(tmp_path: Path) -> None:
         assert published is False
         assert (await cache.get("esi:status")).version == "new-version"
         await cache.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("operation", ["set", "delete"])
+def test_version_comparison_and_update_are_atomic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    """Concurrent handles cannot both update the same version."""
+
+    async def scenario() -> None:
+        first = DiskCacheBackend(directory=tmp_path / "atomic", lock_timeout=2)
+        second = DiskCacheBackend(directory=tmp_path / "atomic", lock_timeout=2)
+        key = "esi:atomic"
+
+        def entry(version: str) -> CachedHttpResponse:
+            return CachedHttpResponse(
+                status=200,
+                headers={},
+                data={"version": version},
+                received_at=datetime.now(UTC),
+                version=version,
+            )
+
+        await first.set(key, entry("old"))
+        read_started = threading.Event()
+        continue_first = threading.Event()
+        decode = first._decode
+
+        def pause_after_read(value: object) -> object:
+            decoded = decode(value)
+            read_started.set()
+            if not continue_first.wait(timeout=5):
+                raise TimeoutError("test did not release first update")
+            return decoded
+
+        monkeypatch.setattr(first, "_decode", pause_after_read)
+        if operation == "set":
+            first_task = asyncio.create_task(
+                first.set_if_version(key, entry("first"), expected_version="old")
+            )
+        else:
+            first_task = asyncio.create_task(
+                first.delete_if_version(key, expected_version="old")
+            )
+        assert await asyncio.to_thread(read_started.wait, 1)
+        second_task = asyncio.create_task(
+            second.set_if_version(key, entry("second"), expected_version="old")
+        )
+        await asyncio.sleep(0.1)
+        second_was_blocked = not second_task.done()
+        continue_first.set()
+        first_result, second_result = await asyncio.gather(first_task, second_task)
+        await first.close()
+        await second.close()
+
+        assert second_was_blocked
+        assert first_result is True
+        assert second_result is False
 
     asyncio.run(scenario())
 
