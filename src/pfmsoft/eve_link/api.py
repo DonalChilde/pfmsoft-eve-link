@@ -22,6 +22,7 @@ from pfmsoft.eve_link.models import (
     EsiResult,
     EsiSuccess,
     EsiValid,
+    EsiWarning,
 )
 from pfmsoft.eve_link.pagination import PaginationError
 from pfmsoft.eve_link.progress import ProgressSnapshot
@@ -213,6 +214,8 @@ class EveLinkJob:
         self._closed = False
         self._progress = ProgressSnapshot()
         self.error: EsiError | None = None
+        self._warning_420_seen = False
+        self._warning_429_seen = False
 
     @property
     def progress(self) -> ProgressSnapshot:
@@ -535,7 +538,7 @@ class EveLink:
                     accepted += 1
                     in_flight_request = submitted
                     in_flight_index = input_index
-                    result = await self._execute_one(submitted, input_index)
+                    result = await self._execute_one(submitted, input_index, job=job)
                     in_flight_request = None
                     in_flight_index = None
                     if isinstance(result.result, EsiFailure):
@@ -559,7 +562,7 @@ class EveLink:
                     accepted += 1
                     in_flight_request = submitted
                     in_flight_index = input_index
-                    result = await self._execute_one(submitted, input_index)
+                    result = await self._execute_one(submitted, input_index, job=job)
                     in_flight_request = None
                     in_flight_index = None
                     if isinstance(result.result, EsiFailure):
@@ -611,7 +614,13 @@ class EveLink:
         finally:
             await queue.put(_END)
 
-    async def _execute_one(self, submitted: object, input_index: int) -> EsiResult:
+    async def _execute_one(
+        self,
+        submitted: object,
+        input_index: int,
+        *,
+        job: EveLinkJob | None = None,
+    ) -> EsiResult:
         try:
             if isinstance(submitted, EsiRequest):
                 request = submitted
@@ -854,6 +863,26 @@ class EveLink:
                 message = "429 rate limit response"
             else:
                 message = "420 error limit response"
+            warnings: list[EsiWarning] | msgspec.UnsetType = msgspec.UNSET
+            if job is not None:
+                if response.status == 429 and not job._warning_429_seen:
+                    job._warning_429_seen = True
+                    group = response.headers.get("X-Ratelimit-Group")
+                    detail = f" bucket={group}" if group else ""
+                    warnings = [
+                        EsiWarning(
+                            code="rate_limit_429",
+                            message=f"HTTP 429 response{detail}",
+                        )
+                    ]
+                elif response.status == 420 and not job._warning_420_seen:
+                    job._warning_420_seen = True
+                    warnings = [
+                        EsiWarning(
+                            code="rate_limit_420",
+                            message="HTTP 420 error limit response",
+                        )
+                    ]
             return EsiResult(
                 input_index=input_index,
                 request=msgspec.to_builtins(request),
@@ -864,6 +893,7 @@ class EveLink:
                         http_status=response.status,
                     )
                 ),
+                warnings=warnings,
             )
 
         http_elapsed = timedelta(

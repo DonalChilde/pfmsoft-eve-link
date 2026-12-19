@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from pfmsoft.eve_link.api import EveLink
@@ -145,6 +146,56 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
         assert transport.requests[0].url.endswith("/GetStatus")
         assert job.progress.accepted == 1
         assert job.progress.completed == 1
+
+    asyncio.run(scenario())
+
+
+def test_first_429_result_has_warning_and_repeated_counts_aggregate(
+    tmp_path: Path,
+) -> None:
+    """Only the first 429 in a job carries a detailed warning."""
+
+    async def scenario() -> None:
+        class RateLimitedTransport(_FakeTransport):
+            def __init__(self) -> None:
+                super().__init__()
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=429,
+                    data=None,
+                    headers={
+                        "Retry-After": "30",
+                        "X-Ratelimit-Group": "market",
+                        "X-Ratelimit-Remaining": "0",
+                    },
+                    retry_after=datetime.now(UTC) + timedelta(seconds=30),
+                )
+
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=RateLimitedTransport(),
+            rate_limit=_FakeRateLimit(),
+        )
+        job = eve_link.run(
+            [
+                EsiRequest(operation_id="GetStatus"),
+                EsiRequest(operation_id="GetStatus"),
+            ]
+        )
+        results = [result async for result in job.results()]
+
+        assert job.progress.rate_limit_429_count == 2
+        assert results[0].warnings is not msgspec.UNSET
+        first_warnings = msgspec.to_builtins(results[0].warnings)
+        assert first_warnings[0]["code"] == "rate_limit_429"
+        assert "market" in first_warnings[0]["message"]
+        assert results[1].warnings is msgspec.UNSET
 
     asyncio.run(scenario())
 

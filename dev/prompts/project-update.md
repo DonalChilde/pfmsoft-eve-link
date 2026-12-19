@@ -2407,6 +2407,8 @@ rewrite remain to be implemented.
   with release after completed send attempts and normalized rate-limit failures.
 - [x] Aggregate 420/429 counts in EveLinkJob progress snapshots and expose
   cooldown wait totals for per-job diagnostics.
+- [x] Attach the first 420/429 warning to the affected EsiResult and keep later
+  occurrences in job progress counts only.
 - [ ] Implement and test persistent, atomic local rate-limit state shared across
   CLI and API invocations using the same compatible cache, including cooldowns and
   explicit storage errors.
