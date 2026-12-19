@@ -70,3 +70,20 @@ class PaginationBackend(Protocol):
 
     async def collect(self, request: HttpRequest) -> HttpResponse:
         """Return one complete logical paginated response."""
+
+
+@runtime_checkable
+class RateLimitBackend(Protocol):
+    """Persistent rate-limit reservation and cooldown boundary."""
+
+    async def reserve(self, *, bucket: str, cost: int) -> object:
+        """Reserve capacity for a bucket."""
+
+    async def release(self, reservation: object) -> bool:
+        """Release an existing reservation."""
+
+    async def set_cooldown(self, *, bucket: str, deadline: object) -> None:
+        """Persist a cooldown deadline."""
+
+    async def remaining_cooldown(self, *, bucket: str) -> object | None:
+        """Return remaining cooldown state."""

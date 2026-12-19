@@ -2399,6 +2399,8 @@ rewrite remain to be implemented.
 - [ ] Test `Last-Modified` agreement, mismatches, missing or invalid values, and
   mismatches during full collection refresh.
 - [ ] Integrate schema-derived rate-limit policy.
+- [x] Add a persistent diskcache-oxide rate-limit ledger with typed reservations,
+  UTC deadlines, cooldown storage, cross-process writes, and explicit failures.
 - [ ] Implement and test persistent, atomic local rate-limit state shared across
   CLI and API invocations using the same compatible cache, including cooldowns and
   explicit storage errors.

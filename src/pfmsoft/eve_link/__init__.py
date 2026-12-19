@@ -47,6 +47,12 @@ from pfmsoft.eve_link.protocols import (
     HttpResponse,
     HttpTransport,
     PaginationBackend,
+    RateLimitBackend,
+)
+from pfmsoft.eve_link.rate_limit import (
+    PersistentRateLimitState,
+    RateLimitReservation,
+    RateLimitStateError,
 )
 from pfmsoft.eve_link.request_runtime import (
     RuntimeHttpRequest,
@@ -86,10 +92,14 @@ __all__ = [
     "CacheBackend",
     "AuthBackend",
     "PaginationBackend",
+    "RateLimitBackend",
     "AuthBackendError",
     "EveAuthManagerAdapter",
     "RuntimeHttpRequest",
     "build_runtime_http_request",
+    "PersistentRateLimitState",
+    "RateLimitReservation",
+    "RateLimitStateError",
     "SchemaSelection",
     "SchemaSelectionError",
     "select_schema_index",
