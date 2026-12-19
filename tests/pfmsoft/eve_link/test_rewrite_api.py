@@ -849,6 +849,50 @@ def test_cancel_preserves_inflight_cancellation_result(
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("method", ["run", "validate"])
+def test_cancelled_result_redacts_submitted_authorization(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """Cancellation retains correlation data but not submitted authorization headers."""
+
+    async def scenario() -> None:
+        started = asyncio.Event()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+        )
+
+        async def execute(
+            submitted: object, input_index: int, **kwargs: object
+        ) -> EsiResult:
+            started.set()
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+        monkeypatch.setattr(eve_link, "_execute_one", execute)
+        monkeypatch.setattr(eve_link, "_validate_one", execute)
+        job = getattr(eve_link, method)(
+            {
+                "operation_id": "one",
+                "header_parameters": {"aUtHoRiZaTiOn": "secret", "Accept": "json"},
+            }
+        )
+        await started.wait()
+        await job.cancel()
+        results = [result async for result in job.results()]
+
+        assert results[0].request == {
+            "operation_id": "one",
+            "header_parameters": {"aUtHoRiZaTiOn": "[REDACTED]", "Accept": "json"},
+        }
+
+    asyncio.run(scenario())
+
+
 def test_close_wakes_waiting_result_consumer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -93,7 +93,8 @@ def _invalid(
     )
 
 
-def _safe_submitted(submitted: dict[str, object]) -> dict[str, object]:
+def sanitize_submitted(submitted: dict[str, object]) -> dict[str, object]:
+    """Redact authorization headers from a representable submitted object."""
     headers = submitted.get("header_parameters")
     if not _is_json_object(headers):
         return submitted
@@ -144,7 +145,7 @@ def decode_request_record(raw: str | bytes) -> DecodedRequest | InvalidRequestRe
     if not _is_json_object(submitted):
         return _invalid("invalid_request", "Request must be a JSON object")
 
-    safe_submitted = _safe_submitted(submitted)
+    safe_submitted = sanitize_submitted(submitted)
     headers = submitted.get("header_parameters")
     if _is_json_object(headers) and has_invalid_request_headers(headers):
         return _invalid(

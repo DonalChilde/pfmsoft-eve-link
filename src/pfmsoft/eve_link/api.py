@@ -37,6 +37,7 @@ from pfmsoft.eve_link.protocols import (
     RateLimitBackend,
 )
 from pfmsoft.eve_link.redaction import redact_server_error
+from pfmsoft.eve_link.request_decoding import sanitize_submitted
 from pfmsoft.eve_link.request_runtime import build_runtime_http_request
 from pfmsoft.eve_link.schema.operation_index import OperationIndex
 from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
@@ -44,6 +45,24 @@ from pfmsoft.eve_link.schema_provider import SchemaProvider
 from pfmsoft.eve_link.schema_selection import SchemaSelection, SchemaSelectionError
 
 _END = object()
+
+
+def _cancelled_request(submitted: object) -> dict[str, object] | None:
+    if isinstance(submitted, EsiRequest):
+        value = msgspec.to_builtins(submitted)
+    elif isinstance(submitted, Mapping) and all(
+        isinstance(key, str) for key in submitted
+    ):
+        value = dict(submitted)
+    else:
+        return None
+    headers = value.get("header_parameters")
+    if headers is not None and (
+        not isinstance(headers, dict)
+        or not all(isinstance(key, str) for key in headers)
+    ):
+        return None
+    return sanitize_submitted(value)
 
 
 class EveLinkOwnerProtocol(Protocol):
@@ -429,6 +448,7 @@ class EveLink:
         rate_limit_420_count = 0
         rate_limit_429_count = 0
         cumulative_wait = 0.0
+        in_flight_request: object | None = None
         in_flight_index: int | None = None
         pending_result: EsiResult | None = None
         try:
@@ -444,10 +464,12 @@ class EveLink:
                 async for submitted in iterator:
                     input_index = accepted
                     accepted += 1
+                    in_flight_request = submitted
                     in_flight_index = input_index
                     pending_result = await self._validate_one(submitted, input_index)
                     await job._publish(pending_result)
                     pending_result = None
+                    in_flight_request = None
                     in_flight_index = None
                     completed += 1
                     job._progress = ProgressSnapshot(
@@ -461,10 +483,12 @@ class EveLink:
                 for submitted in source:
                     input_index = accepted
                     accepted += 1
+                    in_flight_request = submitted
                     in_flight_index = input_index
                     pending_result = await self._validate_one(submitted, input_index)
                     await job._publish(pending_result)
                     pending_result = None
+                    in_flight_request = None
                     in_flight_index = None
                     completed += 1
                     job._progress = ProgressSnapshot(
@@ -482,7 +506,7 @@ class EveLink:
                 queue.put_nowait(
                     EsiResult(
                         input_index=in_flight_index,
-                        request=None,
+                        request=_cancelled_request(in_flight_request),
                         result=EsiFailure(
                             error=EsiError(code="cancelled", message="cancelled")
                         ),
@@ -643,15 +667,10 @@ class EveLink:
                 queue.put_nowait(pending_result)
                 completed += 1
             elif in_flight_index is not None:
-                request_value: dict[str, object] | None = None
-                if isinstance(in_flight_request, Mapping):
-                    request_value = dict(in_flight_request)
-                elif isinstance(in_flight_request, EsiRequest):
-                    request_value = msgspec.to_builtins(in_flight_request)
                 queue.put_nowait(
                     EsiResult(
                         input_index=in_flight_index,
-                        request=request_value,
+                        request=_cancelled_request(in_flight_request),
                         result=EsiFailure(
                             error=EsiError(code="cancelled", message="cancelled")
                         ),
