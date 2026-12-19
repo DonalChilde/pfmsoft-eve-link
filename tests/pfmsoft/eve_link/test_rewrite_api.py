@@ -16,6 +16,7 @@ from pfmsoft.eve_link.models import EsiFailure, EsiInvalid, EsiRequest, EsiSucce
 from pfmsoft.eve_link.pagination import PaginationError
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 from pfmsoft.eve_link.schema.operation_index import build_operation_index
+from pfmsoft.eve_link.schema_provider import SchemaProvider
 from pfmsoft.eve_link.schema_selection import SchemaSelection
 
 
@@ -136,6 +137,44 @@ def test_mixed_schema_selectors_pin_each_request(tmp_path: Path) -> None:
         assert isinstance(exact_results[0].result, EsiInvalid)
         assert isinstance(latest_results[0].result, EsiInvalid)
         assert unavailable_results[0].result.error.code == "schema_error"
+
+    asyncio.run(scenario())
+
+
+def test_facade_initializes_schemas_from_provider(tmp_path: Path) -> None:
+    """First-use schema initialization uses cache/provider without settings mutation."""
+
+    async def scenario() -> None:
+        provider = SchemaProvider(cache_directory=tmp_path / "schemas")
+        provider.save_raw_schema(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "servers": [{"url": "https://esi.evetech.net"}],
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            schema_provider=provider,
+        )
+
+        selection = await eve_link.initialize_schemas()
+
+        assert selection.available_dates == ("2026-11-19",)
+        assert selection.select("latest").compatibility_date == "2026-11-19"
 
     asyncio.run(scenario())
 

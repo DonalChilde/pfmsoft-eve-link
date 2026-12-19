@@ -34,6 +34,7 @@ from pfmsoft.eve_link.protocols import (
 from pfmsoft.eve_link.request_runtime import build_runtime_http_request
 from pfmsoft.eve_link.schema.operation_index import OperationIndex
 from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
+from pfmsoft.eve_link.schema_provider import SchemaProvider
 from pfmsoft.eve_link.schema_selection import SchemaSelection, SchemaSelectionError
 
 _END = object()
@@ -122,6 +123,7 @@ class EveLink:
         paginator: PaginationBackend | None = None,
         schema_index: OperationIndex | None = None,
         schema_selection: SchemaSelection | None = None,
+        schema_provider: SchemaProvider | None = None,
         transport_owned: bool = False,
         cache_owned: bool = False,
     ) -> None:
@@ -133,6 +135,7 @@ class EveLink:
         self._paginator = paginator
         self._schema_index = schema_index
         self._schema_selection = schema_selection
+        self._schema_provider = schema_provider
         self._transport_owned = transport_owned
         self._cache_owned = cache_owned
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -148,6 +151,34 @@ class EveLink:
         elif self._loop is not loop:
             raise RuntimeError("EveLink facade is bound to another event loop")
         return loop
+
+    async def initialize_schemas(self) -> SchemaSelection:
+        """Initialize pinned schema selection from cache or refresh first use."""
+        if self._closed:
+            raise RuntimeError("EveLink facade is closed")
+        self._bind_loop()
+        if self._schema_selection is not None:
+            return self._schema_selection
+        if self._schema_provider is None:
+            raise RuntimeError("No schema provider is configured")
+        try:
+            selection = await self._schema_provider.initialize()
+        except Exception:
+            await self._schema_provider.refresh(self._transport)
+            selection = await self._schema_provider.initialize()
+        self._schema_selection = selection
+        return selection
+
+    async def refresh_schemas(self) -> tuple[str, ...]:
+        """Refresh advertised compatibility dates and missing schemas."""
+        if self._closed:
+            raise RuntimeError("EveLink facade is closed")
+        self._bind_loop()
+        if self._schema_provider is None:
+            raise RuntimeError("No schema provider is configured")
+        dates = await self._schema_provider.refresh(self._transport)
+        self._schema_selection = await self._schema_provider.initialize()
+        return dates
 
     def run(
         self,

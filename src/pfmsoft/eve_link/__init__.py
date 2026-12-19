@@ -45,12 +45,6 @@ from pfmsoft.eve_link.models import (
 from pfmsoft.eve_link.models import EsiRequest as RewriteEsiRequest
 from pfmsoft.eve_link.pagination import PaginationError, XPagesCollector
 from pfmsoft.eve_link.progress import ProgressSnapshot
-from pfmsoft.eve_link.request_runtime import RuntimeHttpRequest, build_runtime_http_request
-from pfmsoft.eve_link.schema_selection import (
-    SchemaSelection,
-    SchemaSelectionError,
-    select_schema_index,
-)
 from pfmsoft.eve_link.protocols import (
     AuthBackend,
     CacheBackend,
@@ -59,8 +53,18 @@ from pfmsoft.eve_link.protocols import (
     HttpTransport,
     PaginationBackend,
 )
+from pfmsoft.eve_link.request_runtime import (
+    RuntimeHttpRequest,
+    build_runtime_http_request,
+)
 from pfmsoft.eve_link.schema.cache import SchemaCacheManager
 from pfmsoft.eve_link.schema.models import EsiSchema
+from pfmsoft.eve_link.schema_provider import SchemaProvider, SchemaProviderError
+from pfmsoft.eve_link.schema_selection import (
+    SchemaSelection,
+    SchemaSelectionError,
+    select_schema_index,
+)
 from pfmsoft.eve_link.settings import EsiLinkSettings, get_settings
 
 __all__ = [
@@ -96,6 +100,8 @@ __all__ = [
     "SchemaSelection",
     "SchemaSelectionError",
     "select_schema_index",
+    "SchemaProvider",
+    "SchemaProviderError",
     "CachedHttpResponse",
     "DiskCacheBackend",
     "HttpTransportAdapter",

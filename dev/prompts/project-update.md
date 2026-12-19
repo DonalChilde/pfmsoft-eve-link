@@ -2297,6 +2297,8 @@ rewrite remain to be implemented.
   operation-index reuse.
 - [ ] Cache every valid schema and refresh the entire valid set when advertised dates
   change, respecting ESI caching and reporting incomplete refreshes.
+- [x] Add initial protocol-based schema provider for cached initialization, live
+  compatibility-date refresh, and missing-date schema downloads.
 - [ ] Expose manual date checks and schema refreshes, and report stale or missing
   successful date checks in the CLI.
 - [ ] Test valid and invalid request JSON, unknown fields, and missing operation metadata.
