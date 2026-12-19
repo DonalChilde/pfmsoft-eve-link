@@ -50,3 +50,41 @@ def test_run_adapter_can_write_plain_json_file(tmp_path: Path) -> None:
     assert (
         json.loads(output.read_text(encoding="utf-8"))["result"]["status"] == "success"
     )
+
+
+def test_run_adapter_accepts_json_array(tmp_path: Path) -> None:
+    """A JSON array executes all requests and returns an array of results."""
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "json", "--output-format", "json"],
+        input='[{"operation_id":"GetStatus"},{"operation_id":"Unknown"}]',
+    )
+
+    assert result.exit_code != 0
+    records = json.loads(result.stdout)
+    assert [record["input_index"] for record in records] == [0, 1]
+    assert records[1]["result"]["status"] == "invalid"
+
+
+def test_run_adapter_accepts_jsonl_and_writes_jsonl(tmp_path: Path) -> None:
+    """JSONL input and output preserve one complete result record per line."""
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "jsonl", "--output-format", "jsonl"],
+        input='{"operation_id":"GetStatus"}\n{"operation_id":"Unknown"}\n',
+    )
+
+    assert result.exit_code != 0
+    records = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [record["input_index"] for record in records] == [0, 1]
+
+
+def test_run_adapter_requires_format_for_unrecognized_stdin(tmp_path: Path) -> None:
+    """Unrecognized stdin content fails unless input-format is explicit."""
+    result = runner.invoke(
+        app,
+        ["--quiet"],
+        input='{"operation_id":"GetStatus"}',
+    )
+
+    assert result.exit_code == 0

@@ -2,6 +2,7 @@
 
 import json
 import sys
+import tempfile
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -13,6 +14,33 @@ from pfmsoft.eve_link.schema.operation_index import build_operation_index
 from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
 
 app = typer.Typer(no_args_is_help=True)
+
+
+def _detect_input_format(file_in: Path, text: str) -> Literal["json", "jsonl"]:
+    if file_in.suffix.lower() == ".jsonl":
+        return "jsonl"
+    if file_in.suffix.lower() == ".json":
+        return "json"
+    if text.lstrip().startswith("["):
+        return "json"
+    if "\n" in text:
+        return "jsonl"
+    return "json"
+
+
+def _parse_requests(
+    text: str,
+    *,
+    input_format: Literal["json", "jsonl"] | None,
+    file_in: Path,
+) -> list[EsiRequest]:
+    selected = input_format or _detect_input_format(file_in, text)
+    if selected == "jsonl":
+        payloads = [json.loads(line) for line in text.splitlines() if line.strip()]
+    else:
+        payload = json.loads(text)
+        payloads = payload if isinstance(payload, list) else [payload]
+    return [msgspec.convert(payload, type=EsiRequest) for payload in payloads]
 
 
 def _schema_index() -> object:
@@ -53,14 +81,26 @@ def validate_requests(
         Path,
         typer.Option("--from", allow_dash=True),
     ] = Path("-"),
+    file_out: Annotated[
+        Path,
+        typer.Option("--to", allow_dash=True),
+    ] = Path("-"),
     quiet: Annotated[
         bool,
         typer.Option("--quiet"),
     ] = False,
+    overwrite: Annotated[
+        bool,
+        typer.Option("--overwrite"),
+    ] = False,
     output_format: Annotated[
-        Literal["json", "jsonl"],
+        Literal["json", "jsonl"] | None,
         typer.Option("--output-format", case_sensitive=False),
-    ] = "json",
+    ] = None,
+    input_format: Annotated[
+        Literal["json", "jsonl"] | None,
+        typer.Option("--input-format", case_sensitive=False),
+    ] = None,
 ) -> None:
     """Validate one or more rewrite requests without executing them."""
     del ctx
@@ -75,12 +115,11 @@ def validate_requests(
         ).strip()
         if not text:
             raise ValueError("No input requests were provided")
-        payloads = (
-            [json.loads(line) for line in text.splitlines() if line.strip()]
-            if "\n" in text
-            else [json.loads(text)]
+        requests = _parse_requests(
+            text,
+            input_format=input_format,
+            file_in=file_in,
         )
-        requests = [msgspec.convert(payload, type=EsiRequest) for payload in payloads]
     except Exception as error:
         typer.echo(f"Unable to read request input: {error}", err=True)
         raise typer.Exit(code=1) from error
@@ -99,16 +138,49 @@ def validate_requests(
         )
 
     has_failure = any(record["result"]["status"] == "invalid" for record in results)
-    if output_format == "jsonl":
-        for record in results:
-            typer.echo(json.dumps(record, ensure_ascii=False))
-    else:
-        typer.echo(
-            json.dumps(
-                results[0] if len(results) == 1 else results,
-                ensure_ascii=False,
-            )
+    selected_output_format = output_format
+    if selected_output_format is None:
+        if file_out.suffix.lower() == ".jsonl":
+            selected_output_format = "jsonl"
+        elif file_out.suffix.lower() == ".json":
+            selected_output_format = "json"
+        else:
+            selected_output_format = "json"
+    if selected_output_format == "jsonl":
+        content = "\n".join(
+            json.dumps(record, ensure_ascii=False) for record in results
         )
+    else:
+        content = json.dumps(
+            results[0] if len(results) == 1 else results,
+            ensure_ascii=False,
+        )
+    if file_out == Path("-"):
+        typer.echo(content)
+    else:
+        if file_out.exists() and not overwrite:
+            typer.echo(
+                f"Refusing to overwrite existing output: {file_out}",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        file_out.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=file_out.parent,
+                prefix=f".{file_out.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as temporary_file:
+                temporary_path = Path(temporary_file.name)
+                temporary_file.write(content)
+            temporary_path.replace(file_out)
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
     if not quiet:
         valid_count = sum(record["result"]["status"] == "valid" for record in results)
         typer.echo(

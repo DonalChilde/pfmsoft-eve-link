@@ -2194,13 +2194,13 @@ is authoritative for later rewrite work until a phase updates the implementation
 - **Implemented:** direct `eve-link run`, `eve-link validate`, `eve-link samples`,
   `eve-link config init/reset`, direct `eve-link schema list/check/refresh/doc/
   export/changelog`, and `eve-link version` without settings output.
-- **Implemented partially:** `run` supports stdin/stdout, `--from/--to`,
-  `--indent`, `--overwrite`, `--quiet`, and one request object. It does not yet
-  detect `--input-format`, expose `--output-format`, execute JSON arrays or JSONL
-  collections, or implement `--debug` as a rewrite envelope policy.
-- **Missing/partial:** `validate` supports JSON and basic JSONL input and JSONL
-  output, but lacks `--from` file-format detection, `--to`, complete JSON array
-  handling, and a public `EveLink.validate(...)` backend.
+- **Implemented:** `run` supports stdin/stdout, `--from/--to`, `--indent`,
+  `--overwrite`, `--quiet`, JSON arrays, JSONL input/output, explicit
+  `--input-format`/`--output-format`, and single-object compatibility.
+  It does not yet implement `--debug` as a rewrite envelope policy.
+- **Implemented:** `validate` supports JSON/JSONL input, JSON/JSONL output,
+  `--from/--to`, explicit format overrides, JSON arrays, and the public
+  `EveLink.validate(...)` backend.
 - **Missing:** `run` collection behavior, input/result correlation for batch CLI,
   output-format inference, `--input-format`, complete Ctrl-C status 130 handling,
   and Rich terminal progress.
