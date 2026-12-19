@@ -3,7 +3,6 @@
 from typing import Annotated
 
 import typer
-from rich.console import Console
 
 from pfmsoft.eve_link.cli.helpers import get_eve_link_settings_from_context
 from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
@@ -48,13 +47,11 @@ def clear_cache(
             eve-link schema cache clear --all
     """
     # ctx is an invisible typer context parameter — not documented in help.
-    messenger = Console(stderr=True, quiet=quiet)
-
     if date is None and not all_dates:
-        messenger.print("[red]Error: provide --date DATE or --all.[/red]")
+        typer.echo("Error: provide --date DATE or --all.", err=True)
         raise typer.Exit(code=1)
     if date is not None and all_dates:
-        messenger.print("[red]Error: --date and --all are mutually exclusive.[/red]")
+        typer.echo("Error: --date and --all are mutually exclusive.", err=True)
         raise typer.Exit(code=1)
 
     settings = get_eve_link_settings_from_context(ctx)
@@ -62,12 +59,15 @@ def clear_cache(
 
     if all_dates:
         deleted = manager.clear_all()
-        messenger.print(f"[green]Cleared {deleted} cached schema(s).[/green]")
+        if not quiet:
+            typer.echo(f"Cleared {deleted} cached schema(s).", err=True)
     else:
         deleted = manager.clear_date(compatibility_date=date)  # type: ignore[arg-type]
         if deleted == 0:
-            messenger.print(f"[yellow]No cached schema found for {date}.[/yellow]")
-        else:
-            messenger.print(
-                f"[green]Cleared {deleted} cached schema(s) for {date}.[/green]"
+            if not quiet:
+                typer.echo(f"No cached schema found for {date}.", err=True)
+        elif not quiet:
+            typer.echo(
+                f"Cleared {deleted} cached schema(s) for {date}.",
+                err=True,
             )

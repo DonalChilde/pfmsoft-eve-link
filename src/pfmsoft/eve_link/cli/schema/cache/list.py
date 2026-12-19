@@ -3,9 +3,6 @@
 from typing import Annotated
 
 import typer
-from pfmsoft.eve_snippets.markdown.markdown_table import MarkdownTable
-from rich.console import Console
-from rich.markdown import Markdown
 
 from pfmsoft.eve_link.cli.helpers import get_eve_link_settings_from_context
 from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
@@ -32,18 +29,16 @@ def list_cache(
     """
     # ctx is an invisible typer context parameter — not documented in help.
     settings = get_eve_link_settings_from_context(ctx)
-    console = Console()
     manager = SchemaCacheManager(cache_directory=settings.schema_cache_directory)
     entries = manager.list_entries()
-
-    table = MarkdownTable(headers=["Compatibility Date", "Fetched At"])
+    lines = [
+        "# Cached ESI schema entries",
+        "",
+        "| Compatibility Date | Fetched At |",
+        "|---|---|",
+    ]
     for entry in entries:
         fetched_at = entry.timestamp if entry.timestamp is not None else ""
-        table.add_row([entry.compatibility_date, fetched_at])
-
-    rendered = table.render()
-    report = f"# Cached ESI schema entries\n\n{rendered}"
-    if plain:
-        print(report)
-    else:
-        console.print(Markdown(report))
+        lines.append(f"| {entry.compatibility_date} | {fetched_at} |")
+    report = "\n".join(lines)
+    typer.echo(report)

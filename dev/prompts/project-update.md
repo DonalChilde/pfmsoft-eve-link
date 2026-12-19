@@ -2381,6 +2381,8 @@ rewrite remain to be implemented.
   limit startup settings logs to explicitly selected non-secret values.
 - [ ] Centralize CLI output policy and render Rich progress only on terminal stderr.
 - [ ] Rebuild schema cache commands on public cache API.
+- [x] Replace schema cache list, clear, update, and doc CLI dependencies on
+  eve-snippets with stdlib/SchemaProvider/SchemaCacheManager implementations.
 - [ ] Rebuild validation, samples, and schema documentation utilities.
 - [x] Replace UUID and samples utilities with stdlib-only rewrite implementations.
 - [ ] Add CLI tests for exit codes and output destinations.

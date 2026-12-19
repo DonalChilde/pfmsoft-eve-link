@@ -97,6 +97,7 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   remaining utilities are legacy and await migration.
 - `src/pfmsoft/eve_link/cli/schema/` contains schema cache management, fetching,
   documentation generation, and request-builder utilities.
+  Cache list/clear/update/doc commands use rewrite-owned stdlib/provider adapters.
 - `examples/` contains runnable API and script examples.
 - `scripts/` contains focused market data example utilities.
 - `docs/` contains maintained user and API documentation.
