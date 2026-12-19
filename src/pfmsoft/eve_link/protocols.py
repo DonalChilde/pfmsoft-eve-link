@@ -1,0 +1,58 @@
+"""Protocols and transport-neutral types for eve-link backends."""
+
+from typing import Protocol, runtime_checkable
+
+import msgspec
+
+
+class HttpRequest(msgspec.Struct, kw_only=True, frozen=True):
+    """One normalized HTTP request submitted to a transport."""
+
+    method: str
+    url: str
+    headers: dict[str, str] = msgspec.field(default_factory=dict)
+    query: dict[str, object] = msgspec.field(default_factory=dict)
+    body: object = None
+
+
+class HttpResponse(msgspec.Struct, kw_only=True, frozen=True):
+    """One normalized HTTP response returned by a transport."""
+
+    status: int
+    data: object
+    headers: dict[str, str] = msgspec.field(default_factory=dict)
+
+
+@runtime_checkable
+class HttpTransport(Protocol):
+    """Asynchronous HTTP transport boundary."""
+
+    async def send(self, request: HttpRequest) -> HttpResponse:
+        """Send one HTTP request and return a normalized response."""
+
+    async def close(self) -> None:
+        """Release transport resources owned by this transport."""
+
+
+@runtime_checkable
+class CacheBackend(Protocol):
+    """Replaceable cache storage boundary."""
+
+    async def get(self, key: str) -> object | None:
+        """Return a cached value or None on an ordinary miss."""
+
+    async def set(self, key: str, value: object) -> None:
+        """Store a value under a key."""
+
+
+@runtime_checkable
+class AuthBackend(Protocol):
+    """Replaceable authentication lookup boundary."""
+
+    async def lookup_token(
+        self,
+        *,
+        credential_name: str,
+        character_id: int,
+    ) -> str | None:
+        """Return an access token or None when no credential is available."""

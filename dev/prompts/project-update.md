@@ -2265,6 +2265,8 @@ rewrite remain to be implemented.
 ### Phase 1: Core models and schema
 
 - [ ] Add msgspec request, response, error, progress, and cache-entry models.
+- [x] Add initial EveLink facade, job, progress, error, and HTTP/cache/auth protocol
+  boundaries with a fake-transport single-request slice.
 - [ ] Replace eve-link's Pydantic models and direct pydantic-settings usage.
 - [ ] Add python-dotenv application-directory resolution and typed msgspec TOML
   settings, with explicit validation and documented precedence.

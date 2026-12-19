@@ -18,6 +18,9 @@ __url__ = "https://github.com/DonalChilde/pfmsoft-eve-link"
 __license__ = "MIT"
 
 
+from pfmsoft.eve_link.api import EveLink
+from pfmsoft.eve_link.configuration import EveLinkSettings
+from pfmsoft.eve_link.errors import EveLinkError, EveLinkJobError
 from pfmsoft.eve_link.esi_link import EsiLink, SimpleRequests
 from pfmsoft.eve_link.esi_request.models import (
     EsiRequest,
@@ -25,6 +28,21 @@ from pfmsoft.eve_link.esi_request.models import (
     EsiResponse,
     EsiResponseGroup,
     FailedEsiResponse,
+)
+from pfmsoft.eve_link.models import (
+    EsiError,
+    EsiFailure,
+    EsiResult,
+    EsiSuccess,
+)
+from pfmsoft.eve_link.models import EsiRequest as RewriteEsiRequest
+from pfmsoft.eve_link.progress import ProgressSnapshot
+from pfmsoft.eve_link.protocols import (
+    AuthBackend,
+    CacheBackend,
+    HttpRequest,
+    HttpResponse,
+    HttpTransport,
 )
 from pfmsoft.eve_link.schema.cache import SchemaCacheManager
 from pfmsoft.eve_link.schema.models import EsiSchema
@@ -42,4 +60,19 @@ __all__ = [
     "EsiLinkSettings",
     "get_settings",
     "SchemaCacheManager",
+    "EveLink",
+    "EveLinkSettings",
+    "RewriteEsiRequest",
+    "EsiError",
+    "EsiFailure",
+    "EsiResult",
+    "EsiSuccess",
+    "EveLinkError",
+    "EveLinkJobError",
+    "ProgressSnapshot",
+    "HttpRequest",
+    "HttpResponse",
+    "HttpTransport",
+    "CacheBackend",
+    "AuthBackend",
 ]

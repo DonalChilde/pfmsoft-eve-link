@@ -29,6 +29,9 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     in-progress rewrite. Reset retains `.config.toml.lock` for process
     coordination and cannot exclude an external editor between its final check and
     replacement. The current CLI and API still use `settings.py`.
+  - `api.py`, `protocols.py`, `progress.py`, and `errors.py` provide the initial
+    rewrite facade boundary, replaceable HTTP/cache/auth protocols, progress
+    snapshots, and typed job errors. The legacy `EsiLink` API remains separate.
   - `snippets/` contains externally maintained code snippets. Do not edit files in
     this package without explicit permission.
   - `models.py` contains in-progress rewrite request and result models.
