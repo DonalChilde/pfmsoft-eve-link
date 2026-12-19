@@ -18,7 +18,7 @@ __url__ = "https://github.com/DonalChilde/pfmsoft-eve-link"
 __license__ = "MIT"
 
 
-from pfmsoft.eve_link.api import EveLink
+from pfmsoft.eve_link.api import EveLink, EveLinkSchema
 from pfmsoft.eve_link.auth import AuthBackendError, EveAuthManagerAdapter
 from pfmsoft.eve_link.configuration import SETTINGS_KEY, EveLinkSettings, get_settings
 from pfmsoft.eve_link.errors import EveLinkError, EveLinkJobError
@@ -69,6 +69,7 @@ __all__ = [
     "SETTINGS_KEY",
     "SchemaCacheManager",
     "EveLink",
+    "EveLinkSchema",
     "EveLinkSettings",
     "EsiError",
     "EsiFailure",

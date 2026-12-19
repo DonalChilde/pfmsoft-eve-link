@@ -2175,10 +2175,12 @@ is authoritative for later rewrite work until a phase updates the implementation
 - **Implemented:** `EveLink.validate(...)` accepts single, collection, and async-stream
   inputs and returns `EsiValid`/`EsiInvalid` validation results without transport,
   cache, or authentication execution.
-- **Missing:** `EveLink.schema.list(...)`,
-  `EveLink.schema.check(...)`, `EveLink.schema.refresh(...)`,
-  `EveLink.schema.export(...)`, `EveLink.schema.doc(...)`, and
-  `EveLink.schema.changelog(...)`.
+- **Implemented:** `EveLink.schema.list(...)`, `EveLink.schema.check(...)`,
+  `EveLink.schema.refresh(...)`, and `EveLink.schema.export(...)` with
+  raw/dereferenced/both shape selection and unavailable-date errors.
+- **Implemented partially:** `EveLink.schema.doc(...)` and
+  `EveLink.schema.changelog(...)` exist, but Markdown export and changelog
+  serialization/cache behavior remain to be hardened.
 - **Mismatch to remove or supersede:** `EsiSchema` is still exported for legacy
   schema cache/reporting code. It is not the rewrite public request/result model
   and should not be documented as `EveLink.schema` functionality.

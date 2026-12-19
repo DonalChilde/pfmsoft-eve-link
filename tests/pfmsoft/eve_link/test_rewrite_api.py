@@ -45,6 +45,18 @@ class _FakeTransport:
         self.closed = True
 
 
+class _SchemaTransport(_FakeTransport):
+    async def send(self, request: HttpRequest) -> HttpResponse:
+        self.requests.append(request)
+        if request.url.endswith("compatibility-dates"):
+            return HttpResponse(
+                status=200,
+                data={"compatibility_dates": ["2026-11-19"]},
+                headers={},
+            )
+        return HttpResponse(status=200, data={}, headers={})
+
+
 class _FakePaginator:
     def __init__(self) -> None:
         self.requests: list[HttpRequest] = []
@@ -110,6 +122,86 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
         assert transport.requests[0].url.endswith("/GetStatus")
         assert job.progress.accepted == 1
         assert job.progress.completed == 1
+
+    asyncio.run(scenario())
+
+
+def test_evelink_schema_list_check_and_refresh(tmp_path: Path) -> None:
+    """EveLink.schema exposes cache discovery and refresh operations."""
+
+    async def scenario() -> None:
+        provider = SchemaProvider(cache_directory=tmp_path / "schemas")
+        provider.save_raw_schema(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "servers": [{"url": "https://esi.evetech.net"}],
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_SchemaTransport(),
+            schema_provider=provider,
+        )
+
+        entries = await eve_link.schema.list()
+        check = await eve_link.schema.check()
+        selection = await eve_link.schema.refresh()
+
+        assert entries == ("2026-11-19",)
+        assert check is True
+        assert selection.available_dates == ("2026-11-19",)
+
+    asyncio.run(scenario())
+
+
+def test_evelink_schema_export_rejects_missing_date(tmp_path: Path) -> None:
+    """Schema export refuses unavailable dates explicitly."""
+
+    async def scenario() -> None:
+        provider = SchemaProvider(cache_directory=tmp_path / "schemas")
+        provider.save_raw_schema(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "servers": [{"url": "https://esi.evetech.net"}],
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_SchemaTransport(),
+            schema_provider=provider,
+        )
+
+        with pytest.raises(ValueError, match="2025-01-01"):
+            await eve_link.schema.export(
+                compatibility_date="2025-01-01",
+                output_format="raw",
+            )
 
     asyncio.run(scenario())
 

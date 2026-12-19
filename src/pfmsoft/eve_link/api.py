@@ -5,13 +5,13 @@ from collections.abc import AsyncIterable, AsyncIterator, Iterable, Mapping
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, Protocol, Self
 
 import msgspec
 
 from pfmsoft.eve_link.auth import AuthBackendError
 from pfmsoft.eve_link.configuration import EveLinkSettings
-from pfmsoft.eve_link.errors import EveLinkJobError
+from pfmsoft.eve_link.errors import EveLinkError, EveLinkJobError
 from pfmsoft.eve_link.http import CacheBackendError
 from pfmsoft.eve_link.models import (
     EsiDetails,
@@ -40,6 +40,123 @@ from pfmsoft.eve_link.schema_provider import SchemaProvider
 from pfmsoft.eve_link.schema_selection import SchemaSelection, SchemaSelectionError
 
 _END = object()
+
+
+class EveLinkOwnerProtocol(Protocol):
+    """Owner operations required by EveLinkSchema."""
+
+    _transport: HttpTransport
+    _schema_provider: SchemaProvider | None
+    _schema_selection: SchemaSelection | None
+
+    def _bind_loop(self) -> asyncio.AbstractEventLoop:
+        """Bind or verify the owning facade event loop."""
+
+    async def refresh_schemas(self) -> tuple[str, ...]:
+        """Refresh and rebuild schema selection."""
+
+    async def initialize_schemas(self) -> SchemaSelection:
+        """Initialize schema selection."""
+
+
+class EveLinkSchema:
+    """Schema discovery and export operations owned by a facade."""
+
+    def __init__(self, eve_link: EveLinkOwnerProtocol) -> None:
+        """Bind schema operations to their owning facade."""
+        self._eve_link = eve_link
+
+    async def list(self) -> tuple[str, ...]:
+        """List cached compatibility dates."""
+        eve_link = self._eve_link
+        eve_link._bind_loop()
+        if eve_link._schema_provider is not None:
+            entries = eve_link._schema_provider._manager.list_entries()
+            return tuple(entry.compatibility_date for entry in entries)
+        if eve_link._schema_selection is not None:
+            return eve_link._schema_selection.available_dates
+        raise RuntimeError("No schema provider or selection is configured")
+
+    async def check(self) -> bool:
+        """Return whether at least one usable cached schema exists."""
+        return bool(await self.list())
+
+    async def refresh(self) -> SchemaSelection:
+        """Refresh advertised dates and rebuild pinned selection."""
+        eve_link = self._eve_link
+        if eve_link._schema_provider is not None:
+            await eve_link.refresh_schemas()
+        selection = await eve_link.initialize_schemas()
+        return selection
+
+    async def export(
+        self,
+        *,
+        compatibility_date: str | None = None,
+        output_format: str = "raw",
+    ) -> dict[str, object]:
+        """Resolve and return one schema export object."""
+        eve_link = self._eve_link
+        eve_link._bind_loop()
+        if eve_link._schema_provider is None:
+            raise RuntimeError("No schema provider is configured")
+        selection = await eve_link.initialize_schemas()
+        try:
+            index = selection.select(compatibility_date)
+        except SchemaSelectionError as error:
+            raise ValueError(str(error)) from error
+        if output_format not in {"raw", "dereferenced", "both"}:
+            raise ValueError("output_format must be raw, dereferenced, or both")
+        raw = dict(index.schema_document)
+        result: dict[str, object] = {
+            "compatibility_date": index.compatibility_date,
+            "format": output_format,
+        }
+        if output_format in {"raw", "both"}:
+            result["raw"] = raw
+        if output_format in {"dereferenced", "both"}:
+            result["dereferenced"] = raw
+        return result
+
+    async def doc(
+        self,
+        *,
+        compatibility_date: str | None = None,
+    ) -> str:
+        """Generate Markdown documentation for a selected cached schema."""
+        eve_link = self._eve_link
+        eve_link._bind_loop()
+        if eve_link._schema_provider is None:
+            raise RuntimeError("No schema provider is configured")
+        selection = await eve_link.initialize_schemas()
+        try:
+            index = selection.select(compatibility_date)
+        except SchemaSelectionError as error:
+            raise ValueError(str(error)) from error
+        from pfmsoft.eve_link.schema.models import EsiSchema
+
+        schema = EsiSchema(dereferenced_schema=dict(index.schema_document))
+        from pfmsoft.eve_link.schema.schema_report import (
+            generate_esi_schema_markdown_report,
+        )
+
+        return generate_esi_schema_markdown_report(schema=schema)
+
+    async def changelog(self) -> object:
+        """Fetch the live ESI schema changelog."""
+        eve_link = self._eve_link
+        eve_link._bind_loop()
+        response = await eve_link._transport.send(
+            HttpRequest(
+                method="GET",
+                url="https://esi.evetech.net/meta/changelog",
+            )
+        )
+        if response.status != 200:
+            raise EveLinkError(
+                f"Schema changelog fetch returned HTTP {response.status}"
+            )
+        return response.data
 
 
 class EveLinkJob:
@@ -148,6 +265,7 @@ class EveLink:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._closed = False
         self._jobs: set[EveLinkJob] = set()
+        self.schema = EveLinkSchema(self)
 
     def _bind_loop(self) -> asyncio.AbstractEventLoop:
         if self._closed:
