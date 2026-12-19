@@ -21,6 +21,7 @@ from pfmsoft.eve_link.models import (
     EsiRequest,
     EsiResult,
     EsiSuccess,
+    EsiValid,
 )
 from pfmsoft.eve_link.pagination import PaginationError
 from pfmsoft.eve_link.progress import ProgressSnapshot
@@ -203,6 +204,139 @@ class EveLink:
         job._task = task
         self._jobs.add(job)
         return job
+
+    def validate(
+        self,
+        input_value: (
+            EsiRequest
+            | Mapping[str, Any]
+            | Iterable[EsiRequest | Mapping[str, Any]]
+            | AsyncIterable[EsiRequest | Mapping[str, Any]]
+        ),
+    ) -> EveLinkJob:
+        """Start one validation-only job without executing HTTP or cache work."""
+        loop = self._bind_loop()
+        queue: asyncio.Queue[object] = asyncio.Queue()
+        job = EveLinkJob(loop=loop, task=None, queue=queue)
+        task = loop.create_task(self._validate_job(input_value, queue, job))
+        job._task = task
+        self._jobs.add(job)
+        return job
+
+    async def _validate_job(
+        self,
+        input_value: object,
+        queue: asyncio.Queue[object],
+        job: EveLinkJob,
+    ) -> None:
+        accepted = 0
+        completed = 0
+        try:
+            if isinstance(input_value, (EsiRequest, Mapping)):
+                source = (input_value,)
+            elif isinstance(input_value, AsyncIterable):
+                source = input_value
+            else:
+                source = iter(input_value)
+
+            if isinstance(source, AsyncIterable):
+                iterator: AsyncIterator[object] = source.__aiter__()
+                async for submitted in iterator:
+                    input_index = accepted
+                    accepted += 1
+                    result = await self._validate_one(submitted, input_index)
+                    await queue.put(result)
+                    completed += 1
+                    job._progress = ProgressSnapshot(
+                        accepted=accepted,
+                        completed=completed,
+                    )
+            else:
+                for submitted in source:
+                    input_index = accepted
+                    accepted += 1
+                    result = await self._validate_one(submitted, input_index)
+                    await queue.put(result)
+                    completed += 1
+                    job._progress = ProgressSnapshot(
+                        accepted=accepted,
+                        completed=completed,
+                    )
+        except asyncio.CancelledError:
+            job._progress = ProgressSnapshot(
+                accepted=accepted,
+                completed=completed,
+                cancelled=accepted - completed,
+            )
+            return
+        except Exception as error:
+            job_error = EsiError(
+                code="job_error",
+                message=str(error) or error.__class__.__name__,
+            )
+            await queue.put(job_error)
+        finally:
+            await queue.put(_END)
+
+    async def _validate_one(self, submitted: object, input_index: int) -> EsiResult:
+        try:
+            if isinstance(submitted, EsiRequest):
+                request = submitted
+            elif isinstance(submitted, Mapping):
+                request = msgspec.convert(submitted, type=EsiRequest)
+            else:
+                raise msgspec.ValidationError(
+                    "submitted request must be a request or mapping"
+                )
+        except msgspec.ValidationError as error:
+            return EsiResult(
+                input_index=input_index,
+                request=None,
+                result=EsiInvalid(
+                    errors=[EsiError(code="invalid_request", message=str(error))]
+                ),
+            )
+
+        selected_index = self._schema_index
+        try:
+            if self._schema_selection is not None:
+                compatibility_date = request.compatibility_date
+                if (
+                    isinstance(compatibility_date, msgspec.UnsetType)
+                    or compatibility_date is None
+                ):
+                    selected_index = self._schema_selection.select(None)
+                else:
+                    selected_index = self._schema_selection.select(compatibility_date)
+        except SchemaSelectionError as error:
+            return EsiResult(
+                input_index=input_index,
+                request=msgspec.to_builtins(request),
+                result=EsiInvalid(
+                    errors=[EsiError(code="schema_error", message=str(error))]
+                ),
+            )
+
+        if selected_index is None:
+            return EsiResult(
+                input_index=input_index,
+                request=msgspec.to_builtins(request),
+                result=EsiInvalid(
+                    errors=[
+                        EsiError(
+                            code="schema_error",
+                            message="No schema index is configured",
+                        )
+                    ]
+                ),
+            )
+
+        errors = validate_request_parameters(request, index=selected_index)
+        return EsiResult(
+            input_index=input_index,
+            request=msgspec.to_builtins(request),
+            result=EsiInvalid(errors=errors) if errors else EsiValid(),
+        )
 
     async def _run_job(
         self,

@@ -2172,7 +2172,10 @@ is authoritative for later rewrite work until a phase updates the implementation
   cancellation path only guarantees a cancelled record for the in-flight request
   rather than every accepted unfinished request. Invocation-level error state,
   bounded backpressure, and reservation cleanup remain incomplete.
-- **Missing:** `EveLink.validate(...)`, `EveLink.schema.list(...)`,
+- **Implemented:** `EveLink.validate(...)` accepts single, collection, and async-stream
+  inputs and returns `EsiValid`/`EsiInvalid` validation results without transport,
+  cache, or authentication execution.
+- **Missing:** `EveLink.schema.list(...)`,
   `EveLink.schema.check(...)`, `EveLink.schema.refresh(...)`,
   `EveLink.schema.export(...)`, `EveLink.schema.doc(...)`, and
   `EveLink.schema.changelog(...)`.

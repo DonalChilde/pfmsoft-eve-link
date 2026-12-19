@@ -18,6 +18,7 @@ from pfmsoft.eve_link.models import (
     EsiInvalid,
     EsiRequest,
     EsiSuccess,
+    EsiValid,
 )
 from pfmsoft.eve_link.pagination import PaginationError
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
@@ -109,6 +110,103 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
         assert transport.requests[0].url.endswith("/GetStatus")
         assert job.progress.accepted == 1
         assert job.progress.completed == 1
+
+    asyncio.run(scenario())
+
+
+def test_validate_streams_valid_and_invalid_results_without_transport(
+    tmp_path: Path,
+) -> None:
+    """validate(...) validates single and collection inputs without sending HTTP."""
+
+    async def scenario() -> None:
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            schema_index=index,
+        )
+
+        single = eve_link.validate(EsiRequest(operation_id="GetStatus"))
+        single_results = [result async for result in single.results()]
+        batch = eve_link.validate(
+            [
+                {"operation_id": "GetStatus"},
+                {"operation_id": "Unknown"},
+            ]
+        )
+        batch_results = [result async for result in batch.results()]
+
+        assert isinstance(single_results[0].result, EsiValid)
+        assert isinstance(batch_results[0].result, EsiValid)
+        assert isinstance(batch_results[1].result, EsiInvalid)
+        assert [result.input_index for result in batch_results] == [0, 1]
+        assert transport.requests == []
+
+    asyncio.run(scenario())
+
+
+def test_validate_accepts_async_stream_and_mixed_dates(tmp_path: Path) -> None:
+    """validate(...) handles async inputs and independent compatibility selectors."""
+
+    async def scenario() -> None:
+        def schema(date: str) -> dict[str, object]:
+            return {
+                "openapi": "3.1.0",
+                "info": {"version": date},
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+
+        selection = SchemaSelection(
+            available_dates=("2026-11-19", "2026-12-10"),
+            loader=schema,
+        )
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            schema_selection=selection,
+        )
+
+        async def inputs() -> AsyncIterator[dict[str, object]]:
+            yield {"operation_id": "GetStatus", "compatibility_date": "2026-11-19"}
+            yield {"operation_id": "GetStatus", "compatibility_date": "latest"}
+
+        job = eve_link.validate(inputs())
+        results = [result async for result in job.results()]
+
+        assert [result.input_index for result in results] == [0, 1]
+        assert all(isinstance(result.result, EsiValid) for result in results)
+        assert transport.requests == []
 
     asyncio.run(scenario())
 
