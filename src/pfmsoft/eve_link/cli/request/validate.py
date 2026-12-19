@@ -156,7 +156,10 @@ def validate_requests(
             ensure_ascii=False,
         )
     if file_out == Path("-"):
-        typer.echo(content)
+        try:
+            typer.echo(content)
+        except BrokenPipeError:
+            raise typer.Exit(code=1) from None
     else:
         if file_out.exists() and not overwrite:
             typer.echo(

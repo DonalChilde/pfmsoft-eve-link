@@ -190,7 +190,7 @@ class EveLinkJob:
             await asyncio.gather(self._task, return_exceptions=True)
 
     async def close(self) -> None:
-        """Cancel and close the job, discarding any remaining queued results."""
+        """Cancel and close the job; closing explicitly discards queued results."""
         await self.cancel()
         while not self._queue.empty():
             try:

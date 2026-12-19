@@ -117,3 +117,22 @@ def test_run_adapter_progress_is_not_structured_stdout(tmp_path: Path) -> None:
     assert result.exit_code == 0
     assert json.loads(result.stdout)["result"]["status"] == "success"
     assert "1/1" in result.stderr
+
+
+def test_run_adapter_reports_broken_pipe_without_traceback(
+    monkeypatch,
+) -> None:
+    """A broken stdout pipe exits cleanly instead of exposing a traceback."""
+    import pfmsoft.eve_link.cli.request.run as run_command
+
+    def broken_echo(*args: object, **kwargs: object) -> None:
+        raise BrokenPipeError
+
+    monkeypatch.setattr(run_command.typer, "echo", broken_echo)
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "json", "--output-format", "json"],
+        input='{"operation_id":"GetStatus"}',
+    )
+
+    assert result.exit_code == 1

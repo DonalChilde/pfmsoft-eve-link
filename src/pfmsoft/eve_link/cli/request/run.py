@@ -231,7 +231,10 @@ def make_requests(
             indent=indent,
         )
     if file_out == Path("-"):
-        typer.echo(content)
+        try:
+            typer.echo(content)
+        except BrokenPipeError:
+            raise typer.Exit(code=1) from None
     else:
         try:
             _write_result(file_out, content, overwrite=overwrite)

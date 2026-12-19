@@ -126,6 +126,64 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
     asyncio.run(scenario())
 
 
+def test_close_preserves_undelivered_results_until_explicit_close(
+    tmp_path: Path,
+) -> None:
+    """Breaking iteration does not close a job or discard queued results."""
+
+    async def scenario() -> None:
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+        )
+        job = eve_link.run(
+            [
+                EsiRequest(operation_id="GetStatus"),
+                EsiRequest(operation_id="GetStatus"),
+            ]
+        )
+        stream = job.results()
+        first = await stream.__anext__()
+        await stream.aclose()
+
+        resumed = [result async for result in job.results()]
+        assert first.input_index == 0
+        assert [result.input_index for result in resumed] == [1]
+
+    asyncio.run(scenario())
+
+
+def test_cancel_progress_counts_unfinished_accepted_requests(tmp_path: Path) -> None:
+    """Cancellation updates cancelled progress for in-flight accepted work."""
+
+    async def scenario() -> None:
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+        )
+        job = eve_link.run(
+            [
+                EsiRequest(operation_id="GetStatus"),
+                EsiRequest(operation_id="GetStatus"),
+            ]
+        )
+        await asyncio.sleep(0)
+        await job.cancel()
+
+        assert job.progress.accepted >= 1
+        assert job.progress.cancelled >= 1
+
+    asyncio.run(scenario())
+
+
 def test_job_result_queue_is_bounded_and_resumes_after_drain(tmp_path: Path) -> None:
     """Backpressure pauses result publication until the consumer drains the queue."""
 

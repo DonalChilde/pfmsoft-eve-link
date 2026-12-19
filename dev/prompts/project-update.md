@@ -2204,10 +2204,11 @@ is authoritative for later rewrite work until a phase updates the implementation
 - **Implemented partially:** result queues are bounded and configurable per facade,
   and `run` normalizes `KeyboardInterrupt` to exit status 130. Full accepted-result
   cancellation and Ctrl-C integration testing remain incomplete.
-- **Implemented partially:** collection behavior, input/result correlation,
-  output-format inference, `--input-format`, and KeyboardInterrupt status 130
-  exist. Rich terminal progress and `--debug` envelope output are implemented
-  for `run`; complete Ctrl-C integration and broken-pipe recovery remain.
+- **Implemented:** collection behavior, input/result correlation,
+  output-format inference, `--input-format`, KeyboardInterrupt status 130,
+  Rich terminal progress, `--debug` envelope output, and bounded/broken-pipe
+  stdout handling are implemented for `run`/`validate`. Complete OS-signal
+  integration remains a platform test boundary.
 - **Implemented directly:** `schema` commands replace the removed nested
   `eve-link schema cache` and `eve-link schema util` groups. `schema export`
   is date-specific and does not yet implement `--all`, both raw/dereferenced
