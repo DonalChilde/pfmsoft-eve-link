@@ -13,11 +13,11 @@ from typing import Self
 from uuid import UUID
 
 import pfmsoft.api_request as api_request
+from httpx2 import Client
 from pfmsoft.api_request.cache import SqliteCacheFactory
 from pfmsoft.api_request.rate_limit import AiolimiterRateLimiterFactory
 from pfmsoft.api_request.request.models import Responses
 from pfmsoft.eve_auth_manager.sqlite.manager import SqliteAuthManager
-from pfmsoft.eve_snippets.httpx2.http_session_factory import client_manager
 
 from pfmsoft.eve_link.esi_request.models import (
     EsiRequest,
@@ -381,7 +381,11 @@ class SimpleRequests:
             ValueError: If no cached schema entries exist.
         """
         schema_manager = self.schema_cache_manager_factory()
-        with client_manager(USER_AGENT) as session:
+        with Client(
+            headers={"User-Agent": USER_AGENT},
+            follow_redirects=False,
+            timeout=60.0,
+        ) as session:
             schema_manager.fetch_updates(session=session)
         if compatibility_date is not None:
             esi_schema = schema_manager.load(compatibility_date=compatibility_date)

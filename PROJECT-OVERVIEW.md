@@ -114,7 +114,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   rate limiting.
 - `pfmsoft-eve-auth-manager` 0.5.0 or newer provides SQLite-backed EVE character credentials and
   access-token refresh; it is registered as the `eve-link auth-manager` command group.
-- `pfmsoft-eve-snippets` supplies shared HTTP session and EVE utility support.
+- `pfmsoft-eve-snippets` is no longer a direct project dependency; rewrite-owned
+  HTTP, JSON, downtime, and file helpers replace its direct use.
 - `httpx2` supplies the HTTP client used by schema and request operations.
 - `pydantic` and `pydantic-settings` support serialized models and environment-backed
   settings.

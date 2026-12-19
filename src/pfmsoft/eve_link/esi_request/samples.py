@@ -1,11 +1,11 @@
 """Generate sample EsiRequestGroup objects for testing and demonstration purposes."""
 
+import json
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
-
-from pfmsoft.eve_snippets import json_io, save_text_file
 
 from pfmsoft.eve_link.esi_request.models import (
     EsiRequest,
@@ -174,21 +174,36 @@ def export_examples(
             )
         else:
             raise ValueError("Unknown object")
-        save_text_file(
-            text=output_text,
-            directory=output_directory,
-            filename=filename,
-            overwrite=overwrite,
-        )
-    save_text_file(
-        text=json_io.json_dumps(TEMPLATE_GROUP_JSON, indent=indent),
-        directory=output_directory,
-        filename="template.request-group.json",
+        _write_sample(output_directory / filename, output_text, overwrite=overwrite)
+    _write_sample(
+        output_directory / "template.request-group.json",
+        json.dumps(TEMPLATE_GROUP_JSON, indent=indent),
         overwrite=overwrite,
     )
-    save_text_file(
-        text=json_io.json_dumps(TEMPLATE_REQUEST_JSON, indent=indent),
-        directory=output_directory,
-        filename="template.request.json",
+    _write_sample(
+        output_directory / "template.request.json",
+        json.dumps(TEMPLATE_REQUEST_JSON, indent=indent),
         overwrite=overwrite,
     )
+
+
+def _write_sample(path: Path, content: str, *, overwrite: bool) -> None:
+    """Write one sample atomically and respect overwrite policy."""
+    if path.exists() and not overwrite:
+        raise FileExistsError(path)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            temporary_file.write(content)
+        temporary_path.replace(path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)

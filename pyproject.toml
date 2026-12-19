@@ -14,7 +14,6 @@ dependencies = [
     "msgspec>=0.23.0",
     "pfmsoft-api-request>=0.1.9",
     "pfmsoft-eve-auth-manager>=0.5.0",
-    "pfmsoft-eve-snippets>=0.1.8",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
     "python-dotenv>=1.2.4",
@@ -50,7 +49,6 @@ exclude-newer = "1 week"
 
 # Don't wait for internal package updates.
 [tool.uv.exclude-newer-package]
-pfmsoft-eve-snippets = false
 pfmsoft-api-request = false
 pfmsoft-eve-auth-manager = false
 

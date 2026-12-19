@@ -2397,6 +2397,8 @@ rewrite remain to be implemented.
 - [ ] Document authentication setup with the dev auth-manager branch.
 - [ ] Add standalone and embedding examples.
 - [ ] Remove `pfmsoft-api-request` and `pfmsoft-eve-snippets` dependencies.
+- [x] Remove `pfmsoft-eve-snippets` as a direct project dependency and remove
+  eve-link's direct source imports.
 - [ ] Update the changelog and project overview.
 - [ ] Run full tests, lint, format, packaging, and documentation builds.
 

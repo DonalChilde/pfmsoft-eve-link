@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from httpx2 import Client
-from pfmsoft.eve_snippets.eve.eve_dates import previous_downtime
 from whenever import Instant
 
 from pfmsoft.eve_link.schema.helpers.fetch import (
@@ -22,6 +21,7 @@ from pfmsoft.eve_link.schema.helpers.schema_files import (
     default_file_name_for_cached_schema,
 )
 from pfmsoft.eve_link.schema.models import EsiSchema
+from pfmsoft.eve_link.snippets.eve_downtime import previous_downtime
 
 _SCHEMA_FILE_RE = re.compile(
     r"^schema_(?P<compatibility_date>\d{4}-\d{2}-\d{2})_(?P<timestamp>\d+|None)_esi_schema\.json$"

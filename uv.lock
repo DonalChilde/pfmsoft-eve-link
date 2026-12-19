@@ -13,7 +13,6 @@ exclude-newer-span = "P1W"
 [options.exclude-newer-package]
 pfmsoft-api-request = false
 pfmsoft-eve-auth-manager = false
-pfmsoft-eve-snippets = false
 
 [[package]]
 name = "aiolimiter"
@@ -618,7 +617,6 @@ dependencies = [
     { name = "msgspec" },
     { name = "pfmsoft-api-request" },
     { name = "pfmsoft-eve-auth-manager" },
-    { name = "pfmsoft-eve-snippets" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "python-dotenv" },
@@ -647,7 +645,6 @@ requires-dist = [
     { name = "msgspec", specifier = ">=0.23.0" },
     { name = "pfmsoft-api-request", specifier = ">=0.1.9" },
     { name = "pfmsoft-eve-auth-manager", specifier = ">=0.5.0" },
-    { name = "pfmsoft-eve-snippets", specifier = ">=0.1.8" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-settings", specifier = ">=2.16.3" },
     { name = "python-dotenv", specifier = ">=1.2.4" },

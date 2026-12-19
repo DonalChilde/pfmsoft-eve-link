@@ -7,10 +7,10 @@ Accepted top-level shapes:
 - Timestamped schema envelope ({"schema", "timestamp"})
 """
 
+import json
 from pathlib import Path
 from typing import Any
 
-from pfmsoft.eve_snippets import json_io
 from whenever import Instant
 
 from pfmsoft.eve_link.schema.helpers.schema_check import (
@@ -54,10 +54,12 @@ def load_esi_schema(
                 timestamp=timestamp_value,
             )
         else:
-            return EsiSchemaRoot.model_validate({
-                "dereferenced_schema": schema_dict,
-                "timestamp": timestamp_value,
-            }).root
+            return EsiSchemaRoot.model_validate(
+                {
+                    "dereferenced_schema": schema_dict,
+                    "timestamp": timestamp_value,
+                }
+            ).root
     if is_esi_schema_td(schema_dict):
         # EsiSchemaTD is expected to be dereferenced, so we can just pass it through.
         return EsiSchemaRoot.model_validate(schema_dict).root
@@ -87,7 +89,8 @@ def load_esi_schema_from_file(
     Returns:
         An instance of EsiSchema containing the loaded schema and its associated timestamp.
     """
-    loaded_schema = json_io.json_load_path(file_path)
+    with file_path.open("r", encoding="utf-8") as file:
+        loaded_schema = json.load(file)
 
     return load_esi_schema(loaded_schema, timestamp=timestamp)
 
