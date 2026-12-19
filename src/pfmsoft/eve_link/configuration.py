@@ -1,7 +1,9 @@
-"""Side-effect-free settings resolution for the eve-link rewrite."""
+"""Settings resolution and configuration lifecycle for the eve-link rewrite."""
 
 import os
 import tempfile
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
@@ -12,6 +14,7 @@ from dotenv import dotenv_values
 from typer import get_app_dir
 
 from pfmsoft.eve_link import __app_name__
+from pfmsoft.eve_link.snippets import toml_config
 
 _APPLICATION_DIRECTORY_ENV = "PFMSOFT_EVE_LINK_APPLICATION_DIRECTORY"
 _LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
@@ -130,6 +133,32 @@ def _settings_from_config(directory: Path, config: _Config) -> EveLinkSettings:
     )
 
 
+def _default_config_content() -> bytes:
+    content = files("pfmsoft.eve_link").joinpath("default_config.toml").read_bytes()
+    if msgspec.toml.decode(content, type=_Config) != _Config():
+        raise ValueError("default configuration does not match settings defaults")
+    return content
+
+
+def _publish_default_config(directory: Path, content: bytes) -> bool:
+    config_path = directory / "config.toml"
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=directory, prefix=".config.toml.", delete=False
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            temporary_file.write(content)
+        try:
+            os.link(temporary_path, config_path)
+        except FileExistsError:
+            return False
+        return True
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink()
+
+
 def initialize_configuration(
     application_directory: str | Path | None = None,
 ) -> EveLinkSettings:
@@ -158,25 +187,10 @@ def initialize_configuration(
         config = msgspec.toml.decode(config_path.read_bytes(), type=_Config)
         return _settings_from_config(directory, config)
 
-    content = files("pfmsoft.eve_link").joinpath("default_config.toml").read_bytes()
-    if msgspec.toml.decode(content, type=_Config) != _Config():
-        raise ValueError("default configuration does not match settings defaults")
+    content = _default_config_content()
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        temporary_path: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="wb", dir=directory, prefix=".config.toml.", delete=False
-            ) as temporary_file:
-                temporary_path = Path(temporary_file.name)
-                temporary_file.write(content)
-            try:
-                os.link(temporary_path, config_path)
-            except FileExistsError:
-                pass
-        finally:
-            if temporary_path is not None:
-                temporary_path.unlink()
+        _publish_default_config(directory, content)
     except OSError as error:
         raise OSError(
             f"Unable to initialize configuration '{config_path}': {error}"
@@ -184,3 +198,94 @@ def initialize_configuration(
 
     config = msgspec.toml.decode(config_path.read_bytes(), type=_Config)
     return _settings_from_config(directory, config)
+
+
+@contextmanager
+def _configuration_lock(directory: Path) -> Generator[None]:
+    # Keep the lock file: removing it could let a waiter lock a different inode.
+    with (directory / ".config.toml.lock").open("a+b") as lock_file:
+        if os.name == "posix":
+            import fcntl
+
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        elif os.name == "nt":
+            import msvcrt
+
+            lock_file.seek(0)
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            raise OSError("configuration reset locking is unsupported on this platform")
+
+
+def _file_version(path: Path) -> tuple[int, int, int, int, int]:
+    stat = path.stat()
+    return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+
+def reset_configuration(application_directory: str | Path | None = None) -> Path | None:
+    """Back up and reset only this application's configuration.
+
+    Cooperating resets are serialized. A non-cooperating editor can still change
+    the file between the final conflict check and atomic replacement. Callers
+    presenting a user interface are responsible for obtaining confirmation.
+
+    Args:
+        application_directory: Explicit directory, overriding environment and dotenv.
+
+    Returns:
+        The backup path, or None if no configuration existed.
+
+    Raises:
+        ValueError: If the directory or default template is invalid.
+        OSError: If locking, backup, conflict checking, or publication fails.
+    """
+    directory = _resolve_application_directory(application_directory)
+    content = _default_config_content()
+    config_path = directory / "config.toml"
+    directory.mkdir(parents=True, exist_ok=True)
+    with _configuration_lock(directory):
+        try:
+            version = _file_version(config_path)
+        except FileNotFoundError:
+            if config_path.is_symlink() or not _publish_default_config(
+                directory, content
+            ):
+                raise FileExistsError(
+                    f"Configuration appeared or is inaccessible: '{config_path}'"
+                ) from None
+            return None
+
+        backup = toml_config.backup_config(config_path)
+        temporary_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", dir=directory, prefix=".config.toml.", delete=False
+            ) as temporary_file:
+                temporary_path = Path(temporary_file.name)
+                temporary_file.write(content)
+            backup_content = backup.read_bytes()
+            try:
+                changed = (
+                    _file_version(config_path) != version
+                    or config_path.read_bytes() != backup_content
+                )
+            except FileNotFoundError as error:
+                raise OSError(
+                    f"Configuration was removed; backup retained at '{backup}'"
+                ) from error
+            if changed:
+                raise OSError(f"Configuration changed; backup retained at '{backup}'")
+            os.replace(temporary_path, config_path)
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+        return backup

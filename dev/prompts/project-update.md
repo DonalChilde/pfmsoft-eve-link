@@ -2222,7 +2222,8 @@ tests are established.
 ## Incremental Rewrite Plan
 
 Implementation started with the new dependencies, side-effect-free settings
-resolution and explicit atomic configuration initialization in
+resolution, explicit atomic configuration initialization, and coordinated,
+backed-up configuration reset in
 `eve_link/configuration.py`, request/result models in
 `eve_link/models.py`, individual-record and incremental JSONL decoding in
 `eve_link/request_decoding.py`, and incremental JSON document framing in
@@ -2245,9 +2246,9 @@ undetermined; strategy detection, execution, complete request validation, and
 integration remain future work. The sampled `2026-11-19` ESI schema declares OpenAPI
 3.1.0; its 38 X-Pages first-page contracts have been checked, but other constraints
 and formats still require implementation. The existing CLI and library still use the
-legacy settings and models. Automatic configuration initialization, factory reset,
-server-error redaction, the new facade, request execution, and the rest of the rewrite
-remain to be implemented.
+legacy settings and models. Automatic configuration initialization, CLI reset and
+confirmation, server-error redaction, the new facade, request execution, and the
+rest of the rewrite remain to be implemented.
 
 ### Phase 0: Baseline and decisions
 

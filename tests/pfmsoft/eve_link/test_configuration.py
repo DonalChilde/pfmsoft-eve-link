@@ -1,9 +1,13 @@
-"""Tests for side-effect-free rewrite settings resolution."""
+"""Tests for rewrite settings and configuration lifecycle."""
 
+import multiprocessing
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from importlib.resources import files
+from multiprocessing.synchronize import Event
 from pathlib import Path
+from threading import Event as ThreadEvent
 
 import pytest
 
@@ -13,6 +17,7 @@ from pfmsoft.eve_link.configuration import (
     SchedulerSettings,
     get_settings,
 )
+from pfmsoft.eve_link.snippets import toml_config
 
 ENV_NAME = "PFMSOFT_EVE_LINK_APPLICATION_DIRECTORY"
 
@@ -288,3 +293,231 @@ def test_concurrent_initialization_publishes_one_complete_config(
     assert all(result == results[0] for result in results)
     assert results[0] == get_settings(app_dir)
     assert sorted(path.name for path in app_dir.iterdir()) == ["config.toml"]
+
+
+def test_reset_backs_up_invalid_config_without_touching_other_state(
+    tmp_path: Path,
+) -> None:
+    """Malformed configuration can be backed up and reset independently."""
+    config_path = tmp_path / "config.toml"
+    config_path.write_bytes(b"invalid = [")
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    (nested / "config.toml").write_text("keep", encoding="utf-8")
+
+    backup = configuration.reset_configuration(tmp_path)
+
+    assert backup is not None
+    assert re.fullmatch(
+        r"config\.\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{6}\+00-00\.toml\.bak",
+        backup.name,
+    )
+    assert backup.read_bytes() == b"invalid = ["
+    assert get_settings(tmp_path).logging.level == "INFO"
+    assert (nested / "config.toml").read_text(encoding="utf-8") == "keep"
+
+
+def test_reset_missing_configuration_initializes_without_backup(tmp_path: Path) -> None:
+    """An absent configuration is created without a fabricated backup."""
+    app_dir = tmp_path / "app"
+
+    assert configuration.reset_configuration(app_dir) is None
+
+    assert get_settings(app_dir).scheduler.max_in_flight == 10
+    assert not list(app_dir.glob("*.bak"))
+
+
+def test_reset_backup_failure_preserves_original(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed backup never replaces the existing config."""
+    path = tmp_path / "config.toml"
+    path.write_text("original", encoding="utf-8")
+
+    def fail_backup(_path: str | Path) -> Path:
+        raise OSError("backup failed")
+
+    monkeypatch.setattr(toml_config, "backup_config", fail_backup)
+    with pytest.raises(OSError, match="backup failed"):
+        configuration.reset_configuration(tmp_path)
+    assert path.read_text(encoding="utf-8") == "original"
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_reset_detects_external_edit_or_removal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, remove: bool
+) -> None:
+    """A changed source aborts reset and retains the backup."""
+    path = tmp_path / "config.toml"
+    path.write_text("original", encoding="utf-8")
+    original_backup = toml_config.backup_config
+
+    def backup_then_edit(config_path: str | Path) -> Path:
+        backup = original_backup(config_path)
+        if remove:
+            path.unlink()
+        else:
+            path.write_text("external edit", encoding="utf-8")
+        return backup
+
+    monkeypatch.setattr(toml_config, "backup_config", backup_then_edit)
+    with pytest.raises(OSError, match="changed|removed"):
+        configuration.reset_configuration(tmp_path)
+
+    backups = list(tmp_path.glob("*.bak"))
+    assert len(backups) == 1
+    assert backups[0].read_text(encoding="utf-8") == "original"
+    if remove:
+        assert not path.exists()
+    else:
+        assert path.read_text(encoding="utf-8") == "external edit"
+
+
+def test_reset_rejects_replacement_with_identical_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new file is a conflict even when it contains identical bytes."""
+    path = tmp_path / "config.toml"
+    path.write_text("original", encoding="utf-8")
+    original_backup = toml_config.backup_config
+
+    def replace_after_backup(config_path: str | Path) -> Path:
+        backup = original_backup(config_path)
+        replacement = tmp_path / "editor-file"
+        replacement.write_text("original", encoding="utf-8")
+        replacement.replace(path)
+        return backup
+
+    monkeypatch.setattr(toml_config, "backup_config", replace_after_backup)
+    with pytest.raises(OSError, match="changed"):
+        configuration.reset_configuration(tmp_path)
+    assert path.read_text(encoding="utf-8") == "original"
+    assert len(list(tmp_path.glob("*.bak"))) == 1
+
+
+def test_reset_backup_collision_does_not_overwrite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A timestamp collision preserves both the configuration and existing backup."""
+    path = tmp_path / "config.toml"
+    path.write_text("original", encoding="utf-8")
+    backup = tmp_path / "config.fixed.toml.bak"
+    backup.write_text("earlier backup", encoding="utf-8")
+    monkeypatch.setattr(toml_config, "filesystem_safe_iso_timestamp", lambda: "fixed")
+
+    with pytest.raises(FileExistsError):
+        configuration.reset_configuration(tmp_path)
+
+    assert path.read_text(encoding="utf-8") == "original"
+    assert backup.read_text(encoding="utf-8") == "earlier backup"
+
+
+def test_reset_replace_failure_preserves_config_and_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed replacement leaves both original configuration and backup intact."""
+    path = tmp_path / "config.toml"
+    path.write_text("original", encoding="utf-8")
+
+    def fail_replace(_source: str | Path, _target: str | Path) -> None:
+        raise OSError("replacement failed")
+
+    monkeypatch.setattr(configuration.os, "replace", fail_replace)
+    with pytest.raises(OSError, match="replacement failed"):
+        configuration.reset_configuration(tmp_path)
+
+    assert path.read_text(encoding="utf-8") == "original"
+    backups = list(tmp_path.glob("*.bak"))
+    assert len(backups) == 1
+    assert backups[0].read_text(encoding="utf-8") == "original"
+    assert {item.name for item in tmp_path.iterdir()} == {
+        "config.toml",
+        ".config.toml.lock",
+        backups[0].name,
+    }
+
+
+def test_reset_reports_missing_backup_without_replacing_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A backup removed before conflict checking is reported as missing."""
+    path = tmp_path / "config.toml"
+    path.write_text("original", encoding="utf-8")
+    original_backup = toml_config.backup_config
+
+    def remove_backup(config_path: str | Path) -> Path:
+        backup = original_backup(config_path)
+        backup.unlink()
+        return backup
+
+    monkeypatch.setattr(toml_config, "backup_config", remove_backup)
+    with pytest.raises(FileNotFoundError, match=r"\.bak"):
+        configuration.reset_configuration(tmp_path)
+    assert path.read_text(encoding="utf-8") == "original"
+
+
+def test_reset_missing_config_refuses_competing_creation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A config created during a reset is not silently left unreset."""
+    path = tmp_path / "config.toml"
+
+    def publish_after_competitor(_directory: Path, _content: bytes) -> bool:
+        path.write_text("competing config", encoding="utf-8")
+        return False
+
+    monkeypatch.setattr(
+        configuration, "_publish_default_config", publish_after_competitor
+    )
+    with pytest.raises(FileExistsError, match="appeared"):
+        configuration.reset_configuration(tmp_path)
+    assert path.read_text(encoding="utf-8") == "competing config"
+
+
+def _reset_in_process(directory: Path, started: Event) -> None:
+    started.set()
+    configuration.reset_configuration(directory)
+
+
+def test_reset_serializes_across_processes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reset waits while another process owns the configuration lock."""
+    (tmp_path / "config.toml").write_text("original", encoding="utf-8")
+    ctx = multiprocessing.get_context("spawn")
+    started = ctx.Event()
+    process = ctx.Process(target=_reset_in_process, args=(tmp_path, started))
+    backup_started = ThreadEvent()
+    release_backup = ThreadEvent()
+    original_backup = toml_config.backup_config
+
+    def wait_before_backup(config_path: str | Path) -> Path:
+        backup_started.set()
+        if not release_backup.wait(timeout=10):
+            raise TimeoutError("test failed to release backup")
+        return original_backup(config_path)
+
+    monkeypatch.setattr(toml_config, "backup_config", wait_before_backup)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            first_reset = executor.submit(configuration.reset_configuration, tmp_path)
+            try:
+                assert backup_started.wait(timeout=10)
+                process.start()
+                assert started.wait(timeout=10)
+                process.join(timeout=0.3)
+                assert process.is_alive()
+                assert not list(tmp_path.glob("*.bak"))
+            finally:
+                release_backup.set()
+            assert first_reset.result(timeout=10) is not None
+        process.join(timeout=10)
+        assert process.exitcode == 0
+    finally:
+        release_backup.set()
+        if process.is_alive():
+            process.terminate()
+            process.join()
+    backups = list(tmp_path.glob("*.bak"))
+    assert len(backups) == 2
+    assert b"original" in [backup.read_bytes() for backup in backups]
