@@ -2293,6 +2293,8 @@ rewrite remain to be implemented.
 - [ ] Add compatibility-date and latest-schema public operations.
 - [ ] Resolve each request's schema selector and retain its resolved date for the
   logical request, including pages, retries, and cache keys.
+- [x] Add exact/latest compatibility-date resolution and per-facade pinned
+  operation-index reuse.
 - [ ] Cache every valid schema and refresh the entire valid set when advertised dates
   change, respecting ESI caching and reporting incomplete refreshes.
 - [ ] Expose manual date checks and schema refreshes, and report stale or missing

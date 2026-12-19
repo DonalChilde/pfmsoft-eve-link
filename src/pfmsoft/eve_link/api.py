@@ -34,6 +34,7 @@ from pfmsoft.eve_link.protocols import (
 from pfmsoft.eve_link.request_runtime import build_runtime_http_request
 from pfmsoft.eve_link.schema.operation_index import OperationIndex
 from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
+from pfmsoft.eve_link.schema_selection import SchemaSelection, SchemaSelectionError
 
 _END = object()
 
@@ -120,6 +121,7 @@ class EveLink:
         auth: AuthBackend | None = None,
         paginator: PaginationBackend | None = None,
         schema_index: OperationIndex | None = None,
+        schema_selection: SchemaSelection | None = None,
         transport_owned: bool = False,
         cache_owned: bool = False,
     ) -> None:
@@ -130,6 +132,7 @@ class EveLink:
         self._auth = auth
         self._paginator = paginator
         self._schema_index = schema_index
+        self._schema_selection = schema_selection
         self._transport_owned = transport_owned
         self._cache_owned = cache_owned
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -232,8 +235,28 @@ class EveLink:
             )
 
         operation_id = request.operation_id
-        if self._schema_index is not None:
-            errors = validate_request_parameters(request, index=self._schema_index)
+        selected_index = self._schema_index
+        try:
+            if self._schema_selection is not None:
+                compatibility_date = request.compatibility_date
+                if (
+                    isinstance(compatibility_date, msgspec.UnsetType)
+                    or compatibility_date is None
+                ):
+                    selected_index = self._schema_selection.select(None)
+                else:
+                    selected_index = self._schema_selection.select(compatibility_date)
+        except SchemaSelectionError as error:
+            return EsiResult(
+                input_index=input_index,
+                request=msgspec.to_builtins(request),
+                result=EsiFailure(
+                    error=EsiError(code="schema_error", message=str(error))
+                ),
+            )
+
+        if selected_index is not None:
+            errors = validate_request_parameters(request, index=selected_index)
             if errors:
                 return EsiResult(
                     input_index=input_index,
@@ -241,7 +264,7 @@ class EveLink:
                     result=EsiInvalid(errors=errors),
                 )
             try:
-                runtime = build_runtime_http_request(request, index=self._schema_index)
+                runtime = build_runtime_http_request(request, index=selected_index)
             except Exception as error:
                 return EsiResult(
                     input_index=input_index,

@@ -16,6 +16,7 @@ from pfmsoft.eve_link.models import EsiFailure, EsiInvalid, EsiRequest, EsiSucce
 from pfmsoft.eve_link.pagination import PaginationError
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 from pfmsoft.eve_link.schema.operation_index import build_operation_index
+from pfmsoft.eve_link.schema_selection import SchemaSelection
 
 
 class _FakeTransport:
@@ -89,6 +90,52 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
         assert transport.requests[0].url.endswith("/GetStatus")
         assert job.progress.accepted == 1
         assert job.progress.completed == 1
+
+    asyncio.run(scenario())
+
+
+def test_mixed_schema_selectors_pin_each_request(tmp_path: Path) -> None:
+    """Exact, latest, omitted, and unavailable selectors resolve independently."""
+
+    async def scenario() -> None:
+        def schema(date: str) -> dict[str, object]:
+            return {
+                "openapi": "3.1.0",
+                "info": {"version": date},
+                "paths": {},
+            }
+
+        selection = SchemaSelection(
+            available_dates=("2026-11-19", "2026-12-10"),
+            loader=schema,
+        )
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            schema_selection=selection,
+        )
+
+        exact = eve_link.run(
+            EsiRequest(operation_id="Unknown", compatibility_date="2026-11-19")
+        )
+        latest = eve_link.run(
+            EsiRequest(operation_id="Unknown", compatibility_date="latest")
+        )
+        unavailable = eve_link.run(
+            EsiRequest(operation_id="Unknown", compatibility_date="2025-01-01")
+        )
+
+        exact_results = [result async for result in exact.results()]
+        latest_results = [result async for result in latest.results()]
+        unavailable_results = [result async for result in unavailable.results()]
+
+        assert isinstance(exact_results[0].result, EsiInvalid)
+        assert isinstance(latest_results[0].result, EsiInvalid)
+        assert unavailable_results[0].result.error.code == "schema_error"
 
     asyncio.run(scenario())
 

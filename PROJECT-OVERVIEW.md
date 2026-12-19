@@ -37,6 +37,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     transport deadlines.
   - `request_runtime.py` converts validated schema operations into transport URLs,
     effective query values, and deterministic cache keys.
+  - `schema_selection.py` resolves exact or `latest` compatibility dates and pins
+    immutable operation indexes for repeated requests.
   - `snippets/` contains externally maintained code snippets. Do not edit files in
     this package without explicit permission.
   - `models.py` contains in-progress rewrite request and result models.
