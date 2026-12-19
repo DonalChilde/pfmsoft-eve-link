@@ -1291,6 +1291,88 @@ def test_authorized_run_requires_backend(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_authorized_requests_do_not_share_public_or_other_character_cache(
+    tmp_path: Path,
+) -> None:
+    """Protected responses never read or write unpartitioned public cache entries."""
+
+    async def scenario() -> None:
+        transport = _FakeTransport()
+        cache = _MemoryCache()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            auth=_FakeAuth(),
+            cache=cache,
+        )
+        requests = [
+            EsiRequest(operation_id="GetStatus"),
+            EsiRequest(
+                operation_id="GetStatus",
+                authorization=EsiAuthorization(credential_name="app", character_id=1),
+            ),
+            EsiRequest(
+                operation_id="GetStatus",
+                authorization=EsiAuthorization(credential_name="app", character_id=2),
+            ),
+            EsiRequest(operation_id="GetStatus"),
+        ]
+        results = [result async for result in eve_link.run(requests).results()]
+
+        assert len(transport.requests) == 3
+        assert len(cache.values) == 1
+        assert all(isinstance(item.result, EsiSuccess) for item in results)
+        assert results[-1].result.cache_status == "hit"
+
+    asyncio.run(scenario())
+
+
+def test_state_changing_requests_do_not_use_response_cache(tmp_path: Path) -> None:
+    """Repeated POST requests must each reach the transport."""
+
+    async def scenario() -> None:
+        transport = _FakeTransport()
+        cache = _MemoryCache()
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/action": {
+                        "post": {
+                            "operationId": "PostAction",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            cache=cache,
+            schema_index=index,
+        )
+        request = EsiRequest(operation_id="PostAction")
+        results = [
+            result async for result in eve_link.run([request, request]).results()
+        ]
+
+        assert len(results) == 2
+        assert len(transport.requests) == 2
+        assert not cache.values
+
+    asyncio.run(scenario())
+
+
 def test_cancelled_job_has_cancelled_progress_and_failure(tmp_path: Path) -> None:
     """Cancellation reports accepted work and sets the cancelled snapshot."""
 

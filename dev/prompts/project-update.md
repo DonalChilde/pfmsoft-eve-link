@@ -2206,6 +2206,8 @@ Remaining implementation priorities:
 - [ ] complete async-stream/bounded backpressure and job cancellation cleanup;
   bounded queued results now survive cancellation, but cancellation redaction and
   unknown outcomes for sent state-changing requests still need verification;
+- implement credential-ID-partitioned caching; authenticated requests currently
+  skip the response cache to prevent cross-identity reuse;
 - complete multi-batch CLI output and Ctrl-C broken-pipe integration tests;
 - full request-body schema validation and complete response redaction;
 - cross-process schema/HTTP/rate-limit atomic publication benchmarks.

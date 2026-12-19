@@ -880,11 +880,18 @@ class EveLink:
                 query=http_request.query,
                 body=http_request.body,
             )
+        # Protected responses need a resolved credential ID in their cache key.
+        cache = (
+            self._cache
+            if http_request.method == "GET"
+            and isinstance(request.authorization, msgspec.UnsetType)
+            else None
+        )
         received_at = datetime.now(UTC)
         started = asyncio.get_running_loop().time()
         try:
-            if self._cache is not None:
-                cached = await self._cache.get(cache_key)
+            if cache is not None:
+                cached = await cache.get(cache_key)
                 if isinstance(cached, HttpResponse):
                     response = HttpResponse(
                         status=cached.status,
@@ -1060,7 +1067,7 @@ class EveLink:
         )
         from pfmsoft.eve_link.http import CachedHttpResponse
 
-        if self._cache is not None and response.cache_status != "hit":
+        if cache is not None and response.cache_status != "hit":
             try:
                 cache_entry = CachedHttpResponse(
                     status=response.status,
@@ -1070,7 +1077,7 @@ class EveLink:
                     expires_at=None,
                     page_count=response.page_count,
                 )
-                await self._cache.set(cache_key, cache_entry)
+                await cache.set(cache_key, cache_entry)
             except Exception as error:
                 return EsiResult(
                     input_index=input_index,
