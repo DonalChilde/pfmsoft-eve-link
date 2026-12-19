@@ -2241,11 +2241,12 @@ undetermined; strategy detection, execution, complete request validation, and
 integration remain future work. The sampled `2026-11-19` ESI schema declares OpenAPI
 3.1.0; its 38 X-Pages first-page contracts have been checked, but other constraints
 and formats still require implementation. The existing CLI and library still use the
-legacy settings and models. A reusable reset command with confirmation and `--force`
-is implemented in `eve_link/cli/config.py`, but is not registered in the legacy CLI.
-Automatic configuration initialization, user-facing configuration commands and
-nested-app initialization, server-error redaction, the new facade, request execution,
-and the rest of the rewrite remain to be implemented.
+legacy settings and models. A reusable configuration command with `init`, reset confirmation, and `--force`
+is implemented in `eve_link/cli/config.py` and registered with the standalone CLI.
+The root callback bypasses legacy settings and logging initialization for
+`eve-link config ...`, so reset does not initialize unrelated application state.
+Server-error redaction, the new facade, request execution, and the rest of the
+rewrite remain to be implemented.
 
 ### Phase 0: Baseline and decisions
 

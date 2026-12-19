@@ -8,6 +8,7 @@ import typer
 from typer.testing import CliRunner
 
 from pfmsoft.eve_link.cli.config import app as config_app
+from pfmsoft.eve_link.cli.main_typer import app as standalone_app
 
 runner = CliRunner()
 app = typer.Typer()
@@ -137,3 +138,44 @@ def test_init_creates_eve_link_and_nested_eve_auth_config(tmp_path: Path) -> Non
     assert (eve_auth_dir / "config.toml").is_file()
     assert str(app_dir / "config.toml") in result.stdout
     assert str(eve_auth_dir / "config.toml") in result.stdout
+
+
+def test_standalone_reset_bypasses_legacy_initialization(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The installed CLI can reset malformed config without legacy setup."""
+    from pfmsoft.eve_link.cli import main_typer
+
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    config = app_dir / "config.toml"
+    config.write_text("invalid = [", encoding="utf-8")
+
+    def unexpected_settings(*, application_directory: Path | None = None) -> object:
+        raise AssertionError("legacy settings initialization ran")
+
+    monkeypatch.setattr(main_typer, "get_settings", unexpected_settings)
+    result = runner.invoke(
+        standalone_app,
+        ["--application-directory", str(app_dir), "config", "reset", "--force"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert config.is_file()
+    assert len(list(app_dir.glob("*.bak"))) == 1
+    assert not (app_dir / "logs").exists()
+    assert not (app_dir / "schema_cache").exists()
+
+
+def test_standalone_init_reports_both_config_paths(tmp_path: Path) -> None:
+    """The installed CLI exposes config init through the planned command."""
+    app_dir = tmp_path / "app"
+
+    result = runner.invoke(
+        standalone_app,
+        ["--application-directory", str(app_dir), "config", "init"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert str(app_dir / "config.toml") in result.stdout
+    assert str(app_dir / "eve_auth_manager" / "config.toml") in result.stdout

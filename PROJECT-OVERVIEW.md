@@ -68,8 +68,9 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   - `cli/main_typer.py` initializes settings and logging, then registers the request,
     schema, and authentication CLI groups.
   - `cli/config.py` contains a reusable rewrite configuration-reset command; it is
-    not registered in the current CLI. It includes `init` for eve-link plus nested
-    eve-auth configuration and `reset` for eve-link configuration only.
+    registered in the standalone CLI. It includes `init` for eve-link plus nested
+    eve-auth configuration and `reset` for eve-link configuration only. The root
+    callback bypasses legacy initialization for these commands.
 - `src/pfmsoft/eve_link/cli/request/` contains single/group execution, validation,
   sample generation, and request UUID commands.
 - `src/pfmsoft/eve_link/cli/schema/` contains schema cache management, fetching,

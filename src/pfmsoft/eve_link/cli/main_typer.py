@@ -2,6 +2,7 @@
 
 import logging
 from dataclasses import asdict
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -25,6 +26,14 @@ logger = logging.getLogger(__name__)
 
 def default_options(
     ctx: typer.Context,
+    application_directory: Annotated[
+        Path | None,
+        typer.Option(
+            "--application-directory",
+            file_okay=False,
+            help="Application data and configuration directory.",
+        ),
+    ] = None,
     version: Annotated[
         bool,
         typer.Option(
@@ -40,8 +49,15 @@ def default_options(
         The resolved EsiLinkSettings object is stored in ctx.obj under
         the eve-esi-link-settings key.
     """
+    if ctx.invoked_subcommand == "config":
+        ctx.obj = {}
+        return
+
     init_deferred_handler()
-    settings = get_settings()
+    if application_directory is None:
+        settings = get_settings()
+    else:
+        settings = get_settings(application_directory=application_directory)
 
     setup_logging(log_dir=settings.logging_directory)
     flush_deferred_handler()
