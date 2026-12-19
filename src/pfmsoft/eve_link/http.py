@@ -131,6 +131,7 @@ class DiskCacheBackend:
         """Set a cache entry only if its current version matches."""
 
         def compare_and_set() -> bool:
+            result: bool | None = None
             with self._cache.transact():
                 current = self._cache.get(key, None)
                 current_version = None
@@ -138,11 +139,16 @@ class DiskCacheBackend:
                     decoded = self._decode(current)
                     if isinstance(decoded, CachedHttpResponse):
                         current_version = decoded.version
-                if current_version != expected_version:
-                    return False
-                encoded = self._encode(value)
-                self._cache.set(key, encoded, expire=self._expire_seconds)
-                return True
+                matches = current_version == expected_version
+                if matches:
+                    encoded = self._encode(value)
+                    self._cache.set(key, encoded, expire=self._expire_seconds)
+                result = matches
+            if result is None:
+                raise CacheBackendError(
+                    f"Cache transaction did not complete for '{key}'"
+                )
+            return result
 
         try:
             return await asyncio.to_thread(compare_and_set)
@@ -162,6 +168,7 @@ class DiskCacheBackend:
         """Delete a cache entry only if its version matches."""
 
         def compare_and_delete() -> bool:
+            result: bool | None = None
             with self._cache.transact():
                 current = self._cache.get(key, None)
                 current_version = None
@@ -169,10 +176,15 @@ class DiskCacheBackend:
                     decoded = self._decode(current)
                     if isinstance(decoded, CachedHttpResponse):
                         current_version = decoded.version
-                if current_version != expected_version:
-                    return False
-                self._cache.delete(key)
-                return True
+                matches = current_version == expected_version
+                if matches:
+                    self._cache.delete(key)
+                result = matches
+            if result is None:
+                raise CacheBackendError(
+                    f"Cache transaction did not complete for '{key}'"
+                )
+            return result
 
         try:
             return await asyncio.to_thread(compare_and_delete)

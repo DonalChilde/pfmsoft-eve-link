@@ -3,7 +3,7 @@
 import asyncio
 import multiprocessing
 import threading
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from multiprocessing.queues import Queue
 from multiprocessing.synchronize import Event
 from pathlib import Path
@@ -19,7 +19,6 @@ from pfmsoft.eve_link.http import (
     HttpBackendError,
     HttpTransportAdapter,
     RevalidatingHttpCache,
-    _response_cache_key,
 )
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 
@@ -106,9 +105,7 @@ def test_invalidate_target_removes_only_exact_uri(tmp_path: Path) -> None:
         cache = DiskCacheBackend(directory=tmp_path / "invalidate")
         target = "https://esi.evetech.net/status"
         other = "https://esi.evetech.net/markets"
-        variant_key = _response_cache_key(
-            HttpRequest(method="GET", url=target, query={"page": 2})
-        )
+        variant_key = f"http:GET:example-variant:{target}"
         await cache.set(
             f"http:GET:{target}",
             CachedHttpResponse(
@@ -337,12 +334,23 @@ def test_disk_cache_set_if_version_rejects_replacement(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("operation", ["set", "delete"])
 def test_version_comparison_and_update_are_atomic(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+    tmp_path: Path, operation: str
 ) -> None:
     """Concurrent handles cannot both update the same version."""
 
     async def scenario() -> None:
-        first = DiskCacheBackend(directory=tmp_path / "atomic", lock_timeout=2)
+        read_started = threading.Event()
+        continue_first = threading.Event()
+
+        class PausedCache(DiskCacheBackend):
+            def _decode(self, value: object) -> object:
+                decoded = super()._decode(value)
+                read_started.set()
+                if not continue_first.wait(timeout=5):
+                    raise TimeoutError("test did not release first update")
+                return decoded
+
+        first = PausedCache(directory=tmp_path / "atomic", lock_timeout=2)
         second = DiskCacheBackend(directory=tmp_path / "atomic", lock_timeout=2)
         key = "esi:atomic"
 
@@ -356,18 +364,6 @@ def test_version_comparison_and_update_are_atomic(
             )
 
         await first.set(key, entry("old"))
-        read_started = threading.Event()
-        continue_first = threading.Event()
-        decode = first._decode
-
-        def pause_after_read(value: object) -> object:
-            decoded = decode(value)
-            read_started.set()
-            if not continue_first.wait(timeout=5):
-                raise TimeoutError("test did not release first update")
-            return decoded
-
-        monkeypatch.setattr(first, "_decode", pause_after_read)
         if operation == "set":
             first_task = asyncio.create_task(
                 first.set_if_version(key, entry("first"), expected_version="old")
@@ -637,15 +633,14 @@ def test_revalidation_cache_separates_query_and_header_variants() -> None:
             transport=transport,  # type: ignore[arg-type]
             cache=cache,  # type: ignore[arg-type]
         )
-        base = {
-            "method": "GET",
-            "url": "https://esi.evetech.net/status",
-        }
+        url = "https://esi.evetech.net/status"
         requests = [
-            HttpRequest(**base, query={"page": 1}),
-            HttpRequest(**base, query={"page": 2}),
-            HttpRequest(**base, headers={"Accept-Language": "fr"}),
-            HttpRequest(**base, headers={"X-Compatibility-Date": "2026-11-19"}),
+            HttpRequest(method="GET", url=url, query={"page": 1}),
+            HttpRequest(method="GET", url=url, query={"page": 2}),
+            HttpRequest(method="GET", url=url, headers={"Accept-Language": "fr"}),
+            HttpRequest(
+                method="GET", url=url, headers={"X-Compatibility-Date": "2026-11-19"}
+            ),
         ]
         results = [await adapter.send(request) for request in requests]
         repeated = await adapter.send(requests[0])
@@ -731,33 +726,33 @@ def test_stale_entry_sends_conditional_headers_and_accepts_304() -> None:
 
     async def scenario() -> None:
         cache = _MemoryCache()
-        entry = CachedHttpResponse(
-            status=200,
-            headers={"etag": '"tag-1"', "cache-control": "max-age=0"},
-            data={"status": "ok"},
-            received_at=datetime.now(UTC),
-        )
-        key = _response_cache_key(
-            HttpRequest(method="GET", url="https://esi.evetech.net/status")
-        )
-        cache.values[key] = entry
         transport = _RevalidationTransport(
-            [HttpResponse(status=304, data=None, headers={"etag": '"tag-2"'})]
+            [
+                HttpResponse(
+                    status=200,
+                    headers={"etag": '"tag-1"', "cache-control": "max-age=0"},
+                    data={"status": "ok"},
+                ),
+                HttpResponse(status=304, data=None, headers={"etag": '"tag-2"'}),
+            ]
         )
         revalidating = RevalidatingHttpCache(
             transport=transport,  # type: ignore[arg-type]
             cache=cache,  # type: ignore[arg-type]
         )
 
-        response = await revalidating.send(
-            HttpRequest(method="GET", url="https://esi.evetech.net/status")
-        )
+        request = HttpRequest(method="GET", url="https://esi.evetech.net/status")
+        await revalidating.send(request)
+        key = next(iter(cache.values))
+        response = await revalidating.send(request)
 
-        assert transport.requests[0].headers["If-None-Match"] == '"tag-1"'
+        assert transport.requests[1].headers["If-None-Match"] == '"tag-1"'
         assert response.status == 200
         assert response.data == {"status": "ok"}
         assert response.cache_status == "revalidated"
-        assert cache.values[key].headers["etag"] == '"tag-2"'
+        refreshed = cache.values[key]
+        assert isinstance(refreshed, CachedHttpResponse)
+        assert refreshed.headers["etag"] == '"tag-2"'
 
     asyncio.run(scenario())
 
@@ -792,22 +787,18 @@ def test_no_store_refresh_removes_existing_entry() -> None:
 
     async def scenario() -> None:
         cache = _MemoryCache()
-        key = _response_cache_key(
-            HttpRequest(method="GET", url="https://esi.evetech.net/status")
-        )
-        cache.values[key] = CachedHttpResponse(
-            status=200,
-            headers={"etag": '"old"', "cache-control": "max-age=3600"},
-            data={"old": True},
-            received_at=datetime.now(UTC) - timedelta(hours=2),
-        )
         transport = _RevalidationTransport(
             [
                 HttpResponse(
                     status=200,
+                    headers={"etag": '"old"', "cache-control": "max-age=0"},
+                    data={"old": True},
+                ),
+                HttpResponse(
+                    status=200,
                     data={"new": True},
                     headers={"cache-control": "no-store"},
-                )
+                ),
             ]
         )
         revalidating = RevalidatingHttpCache(
@@ -815,9 +806,10 @@ def test_no_store_refresh_removes_existing_entry() -> None:
             cache=cache,  # type: ignore[arg-type]
         )
 
-        response = await revalidating.send(
-            HttpRequest(method="GET", url="https://esi.evetech.net/status")
-        )
+        request = HttpRequest(method="GET", url="https://esi.evetech.net/status")
+        await revalidating.send(request)
+        key = next(iter(cache.values))
+        response = await revalidating.send(request)
 
         assert response.cache_status == "not-cacheable"
         assert key in cache.deleted

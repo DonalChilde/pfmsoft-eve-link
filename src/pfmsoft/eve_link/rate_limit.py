@@ -5,6 +5,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import cast
 
 from diskcache_oxide import Cache
 
@@ -29,7 +30,7 @@ def _validated_ledger(value: object, *, bucket: str) -> dict[str, str]:
     if not isinstance(value, dict):
         raise RateLimitStateError(f"Invalid reservation ledger for '{bucket}'")
     reservations: dict[str, str] = {}
-    for key, deadline in value.items():
+    for key, deadline in cast(dict[object, object], value).items():
         if not isinstance(key, str) or not isinstance(deadline, str):
             raise RateLimitStateError(f"Invalid reservation ledger for '{bucket}'")
         try:
@@ -86,9 +87,12 @@ class PersistentRateLimitState:
         def reserve_sync() -> RateLimitReservation:
             reservation_id = str(uuid.uuid4())
             ledger_key = f"eve-link:rate-limit:ledger:{bucket}"
+            deadline: datetime | None = None
             with self._cache.transact():
                 now = datetime.now(UTC)
-                deadline = now + timedelta(seconds=self._attempt_timeout_seconds)
+                candidate_deadline = now + timedelta(
+                    seconds=self._attempt_timeout_seconds
+                )
                 reservations = _validated_ledger(
                     self._cache.get(ledger_key, {}), bucket=bucket
                 )
@@ -97,11 +101,16 @@ class PersistentRateLimitState:
                     for key, value in reservations.items()
                     if datetime.fromisoformat(value) > now
                 }
-                reservations[reservation_id] = deadline.isoformat()
+                reservations[reservation_id] = candidate_deadline.isoformat()
                 self._cache.set(
                     ledger_key,
                     reservations,
                     expire=int(self._attempt_timeout_seconds),
+                )
+                deadline = candidate_deadline
+            if deadline is None:
+                raise RateLimitStateError(
+                    f"Reservation transaction did not complete for '{bucket}'"
                 )
             return RateLimitReservation(
                 reservation_id=reservation_id,
@@ -127,19 +136,25 @@ class PersistentRateLimitState:
 
         def release_sync() -> bool:
             ledger_key = f"eve-link:rate-limit:ledger:{reservation.bucket}"
+            result: bool | None = None
             with self._cache.transact():
                 ledger = _validated_ledger(
                     self._cache.get(ledger_key, {}), bucket=reservation.bucket
                 )
-                if reservation.reservation_id not in ledger:
-                    return False
-                del ledger[reservation.reservation_id]
-                self._cache.set(
-                    ledger_key,
-                    ledger,
-                    expire=int(self._attempt_timeout_seconds),
+                present = reservation.reservation_id in ledger
+                if present:
+                    del ledger[reservation.reservation_id]
+                    self._cache.set(
+                        ledger_key,
+                        ledger,
+                        expire=int(self._attempt_timeout_seconds),
+                    )
+                result = present
+            if result is None:
+                raise RateLimitStateError(
+                    f"Release transaction did not complete for '{reservation.bucket}'"
                 )
-                return True
+            return result
 
         try:
             return await asyncio.to_thread(release_sync)
@@ -161,6 +176,7 @@ class PersistentRateLimitState:
         deadline = deadline.astimezone(UTC)
 
         def persist_cooldown() -> None:
+            completed = False
             with self._cache.transact():
                 current = self._cache.get(key, None)
                 if current is not None:
@@ -179,10 +195,16 @@ class PersistentRateLimitState:
                             f"Invalid cooldown deadline for '{bucket}'"
                         )
                     if existing >= deadline:
-                        return
-                seconds = (deadline - datetime.now(UTC)).total_seconds()
-                if seconds > 0:
-                    self._cache.set(key, deadline.isoformat(), expire=seconds)
+                        completed = True
+                if not completed:
+                    seconds = (deadline - datetime.now(UTC)).total_seconds()
+                    if seconds > 0:
+                        self._cache.set(key, deadline.isoformat(), expire=seconds)
+                    completed = True
+            if not completed:
+                raise RateLimitStateError(
+                    f"Cooldown transaction did not complete for '{bucket}'"
+                )
 
         try:
             await asyncio.to_thread(persist_cooldown)
