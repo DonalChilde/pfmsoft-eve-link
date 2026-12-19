@@ -2183,12 +2183,12 @@ Verified implemented and tested:
 
 - rewrite `EveLink`, `EveLinkJob`, `EveLink.validate(...)`, settings snapshots,
   protocol-based HTTP/cache/auth, pagination, and schema operations;
-- compatibility-date exact/latest pinning and cached/live schema initialization;
-- diskcache-oxide HTTP/rate-limit state, versioned cache publication,
-  cross-process stale-write rejection, and exact-target invalidation fences;
+- compatibility-date selection and explicit cached/live schema initialization;
+- diskcache-oxide HTTP/rate-limit adapters and transactional versioned cache
+  publication; invalidation generation fences are not yet integrated with writes;
 - persistent 420/429 cooldowns, response-header parsing, per-job diagnostics,
   bounded retry budgets, and Monolith-route fallback;
-- JSON/JSONL run/validate input/output, samples, direct schema commands,
+- JSON/JSONL parsing components, sample generation, direct schema commands,
   configuration init/reset, and rewrite result envelopes;
 - recursive server-error redaction and runtime header/body request construction.
 
@@ -2202,10 +2202,10 @@ Verified package state:
 
 Remaining implementation priorities:
 
-- [x] strict duplicate-key/Unicode JSON boundaries;
+- [x] strict duplicate-key/Unicode decoding components (CLI integration remains);
 - [ ] complete async-stream/bounded backpressure and job cancellation cleanup;
-  bounded queued results now survive cancellation, but cancellation redaction and
-  unknown outcomes for sent state-changing requests still need verification;
+  bounded queued results and sanitized cancellation records now survive cancellation,
+  but unknown outcomes and reservation retention for sent requests remain incomplete;
 - implement credential-ID-partitioned caching; authenticated requests currently
   skip the response cache to prevent cross-identity reuse;
 - complete known-token redaction so authenticated HTTP error details can be
@@ -2213,6 +2213,12 @@ Remaining implementation priorities:
 - implement rate-limit admission and usage accounting against the persistent
   ledger; atomic reservation storage alone does not enforce a capacity;
 - complete multi-batch CLI output and Ctrl-C broken-pipe integration tests;
+- replace the CLI's synthetic transport and hard-coded schema with actual configured
+  backends and schema selection; `validate` must call the public validation facade;
+- integrate strict JSON framing into both CLI commands and stream input and output;
+- integrate HTTP cache freshness, conditional revalidation, and invalidation fences
+  into the facade instead of treating retained entries as indefinitely fresh;
+- complete paginated-request dispatch, bounded concurrency, and restart backoff;
 - full request-body schema validation and complete response redaction;
 - cross-process schema/HTTP/rate-limit atomic publication benchmarks.
 
@@ -2227,48 +2233,40 @@ is authoritative for later rewrite work until a phase updates the implementation
   `EsiSuccess`, `EsiFailure`, `EsiError`, `EsiValid`, `EsiInvalid`,
   `EveLinkJobError`, `ProgressSnapshot`, `EveLinkJob`, HTTP/cache/auth/pagination
   protocols, schema selection/pinning, and settings snapshots.
-- **Implemented partially:** `EveLink.run(...)` accepts one request or a collection
-  and single/async-stream forms, but the output queue is unbounded and the current
-  cancellation path only guarantees a cancelled record for the in-flight request
-  rather than every accepted unfinished request. Invocation-level error state,
-  bounded backpressure, and reservation cleanup remain incomplete.
+- **Implemented partially:** `EveLink.run(...)` accepts single requests, collections,
+  and async streams. Its bounded result queue preserves completed and cancelled
+  results, but schema initialization, scheduling, and reservation cleanup remain
+  incomplete.
 - **Implemented:** `EveLink.validate(...)` accepts single, collection, and async-stream
   inputs and returns `EsiValid`/`EsiInvalid` validation results without transport,
   cache, or authentication execution.
-- **Implemented:** `EveLink.schema.list(...)`, `EveLink.schema.check(...)`,
-  `EveLink.schema.refresh(...)`, `EveLink.schema.clear(...)`, and `EveLink.schema.export(...)` with
-  raw/dereferenced/both shape selection and unavailable-date errors.
+- **Implemented partially:** `EveLink.schema.list(...)`, `EveLink.schema.check(...)`,
+  `EveLink.schema.refresh(...)`, `EveLink.schema.clear(...)`, and
+  `EveLink.schema.export(...)` exist; export does not yet distinguish the original
+  raw document from its dereferenced form.
 - **Implemented partially:** `EveLink.schema.doc(...)` and
   `EveLink.schema.changelog(...)` exist, but Markdown export and changelog
   serialization/cache behavior remain to be hardened.
 - **Mismatch to remove or supersede:** `EsiSchema` is still exported for legacy
   schema cache/reporting code. It is not the rewrite public request/result model
   and should not be documented as `EveLink.schema` functionality.
-- **Missing lifecycle:** no explicit job state enum, no bounded result queue,
-  no full stream-resumption contract, no complete cancelled-result set, and no
-  complete Ctrl-C cleanup test. Event-loop binding and one-active-result-consumer
-  rejection are implemented.
+- **Missing lifecycle:** no explicit job state enum or complete Ctrl-C cleanup test.
+  Event-loop binding, bounded result buffering, stream resumption, cancellation
+  result retention, and one-active-result-consumer rejection are implemented.
 
 #### CLI
 
 - **Implemented:** direct `eve-link run`, `eve-link validate`, `eve-link samples`,
   `eve-link config init/reset`, direct `eve-link schema list/check/refresh/doc/
   export/changelog`, and `eve-link version` without settings output.
-- **Implemented:** `run` supports stdin/stdout, `--from/--to`, `--indent`,
-  `--overwrite`, `--quiet`, JSON arrays, JSONL input/output, explicit
-  `--input-format`/`--output-format`, and single-object compatibility.
-  It does not yet implement `--debug` as a rewrite envelope policy.
-- **Implemented:** `validate` supports JSON/JSONL input, JSON/JSONL output,
-  `--from/--to`, explicit format overrides, JSON arrays, and the public
-  `EveLink.validate(...)` backend.
-- **Implemented partially:** result queues are bounded and configurable per facade,
-  and `run` normalizes `KeyboardInterrupt` to exit status 130. Full accepted-result
-  cancellation and Ctrl-C integration testing remain incomplete.
-- **Implemented:** collection behavior, input/result correlation,
-  output-format inference, `--input-format`, KeyboardInterrupt status 130,
-  Rich terminal progress, `--debug` envelope output, and bounded/broken-pipe
-  stdout handling are implemented for `run`/`validate`. Complete OS-signal
-  integration remains a platform test boundary.
+- **Critical gap:** `run` uses a synthetic transport and a hard-coded test schema;
+  it does not send ESI requests. `validate` also uses the hard-coded schema and
+  bypasses `EveLink.validate(...)`. Neither command honors schema selection yet.
+- **Implemented partially:** both commands accept stdin/stdout, JSON arrays and
+  JSONL, format overrides, and file destinations with owner-only atomic publication
+  and input-alias protection. They currently buffer and parse whole inputs and
+  outputs rather than using the strict incremental JSON boundaries. `run` catches
+  `KeyboardInterrupt`, but graceful result draining and OS-signal integration remain.
 - **Implemented directly:** `schema` commands replace the removed nested
   `eve-link schema cache` and `eve-link schema util` groups. `schema export`
   is date-specific and does not yet implement `--all`, both raw/dereferenced
