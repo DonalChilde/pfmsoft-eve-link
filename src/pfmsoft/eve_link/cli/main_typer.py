@@ -49,7 +49,7 @@ def default_options(
         The resolved EsiLinkSettings object is stored in ctx.obj under
         the eve-esi-link-settings key.
     """
-    if ctx.invoked_subcommand == "config":
+    if ctx.invoked_subcommand in {"config", "rewrite"}:
         ctx.obj = {}
         return
 

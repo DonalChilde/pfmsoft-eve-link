@@ -46,7 +46,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   - `api.py` provides EveLinkJob cancellation, progress snapshots, one-active-stream
     enforcement, and explicit close behavior for queued results.
   - `cli/rewrite.py` provides an isolated rewrite JSON/JSONL run adapter; it does
-    not replace the legacy `eve-link run` command yet.
+    not replace the legacy `eve-link run` command yet. It is registered as
+    `eve-link rewrite run`.
   - `snippets/` contains externally maintained code snippets. Do not edit files in
     this package without explicit permission.
   - `models.py` contains in-progress rewrite request and result models.

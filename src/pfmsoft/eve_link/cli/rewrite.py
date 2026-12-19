@@ -23,7 +23,7 @@ app = typer.Typer(no_args_is_help=True)
 
 class _StdioTransport:
     async def send(self, request: HttpRequest) -> HttpResponse:
-        operation_id = request.url.rsplit("/", 1)[-1]
+        operation_id = request.url.rstrip("/").rsplit("/", 1)[-1]
         return HttpResponse(
             status=200,
             data={"operation_id": operation_id},
