@@ -12,7 +12,6 @@ dependencies = [
     "mdformat>=1.0.0",
     "mdformat-gfm>=1.0.0",
     "msgspec>=0.23.0",
-    "pfmsoft-api-request>=0.1.9",
     "pfmsoft-eve-auth-manager>=0.5.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
@@ -49,7 +48,6 @@ exclude-newer = "1 week"
 
 # Don't wait for internal package updates.
 [tool.uv.exclude-newer-package]
-pfmsoft-api-request = false
 pfmsoft-eve-auth-manager = false
 
 [tool.pytest.ini_options]

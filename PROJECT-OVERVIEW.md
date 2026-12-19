@@ -110,8 +110,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
 
 ## Key Dependencies
 
-- `pfmsoft-api-request` provides asynchronous request processing, SQLite caching, and
-  rate limiting.
+- `pfmsoft-api-request` is no longer a direct project dependency; rewrite-owned
+  transport, cache, pagination, and auth protocols replace it.
 - `pfmsoft-eve-auth-manager` 0.5.0 or newer provides SQLite-backed EVE character credentials and
   access-token refresh; it is registered as the `eve-link auth-manager` command group.
 - `pfmsoft-eve-snippets` is no longer a direct project dependency; rewrite-owned

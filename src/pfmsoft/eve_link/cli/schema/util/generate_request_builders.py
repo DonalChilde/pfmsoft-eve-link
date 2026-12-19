@@ -8,8 +8,8 @@ from typing import Annotated
 import typer
 
 from pfmsoft.eve_link.cli.helpers import get_eve_link_settings_from_context
-from pfmsoft.eve_link.esi_link import SimpleRequests
 from pfmsoft.eve_link.request_builder import generate_request_builders
+from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
 from pfmsoft.eve_link.schema.helpers.schema_files import (
     load_esi_schema,
     load_esi_schema_from_file,
@@ -74,8 +74,10 @@ def generate_request_builders_command(
     ] = False,
 ) -> None:
     """Generate Python request builder functions from an ESI schema package."""
+    if directory_out == Path("-"):
+        typer.echo("Package output requires a directory path for --to.", err=True)
+        raise typer.Exit(code=1)
     settings = get_eve_link_settings_from_context(ctx)
-    simple_requests = SimpleRequests(settings=settings)
 
     if file_in == Path("-"):
         input_data = sys.stdin.read()
@@ -99,16 +101,16 @@ def generate_request_builders_command(
             typer.echo(f"Failed to read input file - {e}", err=True)
             raise typer.Exit(code=1) from e
     else:
-        esi_schema = simple_requests.get_schema(compatibility_date=compatibility_date)
+        manager = SchemaCacheManager(cache_directory=settings.schema_cache_directory)
+        if compatibility_date is None:
+            esi_schema = manager.latest_schema()
+        else:
+            esi_schema = manager.load(compatibility_date=compatibility_date)
 
     generated_package = generate_request_builders(
         schema=esi_schema,
         package_name=package_name,
     )
-    if directory_out == Path("-"):
-        typer.echo("Package output requires a directory path for --to.", err=True)
-        raise typer.Exit(code=1)
-
     package_root = directory_out
     if directory_out.suffix == ".py":
         package_root = directory_out.parent / directory_out.stem

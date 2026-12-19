@@ -11,17 +11,7 @@ exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for 
 exclude-newer-span = "P1W"
 
 [options.exclude-newer-package]
-pfmsoft-api-request = false
 pfmsoft-eve-auth-manager = false
-
-[[package]]
-name = "aiolimiter"
-version = "1.3.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/26/60/0d16f90083a2f0ae9421d11ad98287f7942414f091ae9ad318389a764f85/aiolimiter-1.3.0.tar.gz", hash = "sha256:7343008c2228e89def7d4ce29ab98ee98822bf5db69018c09c90088929f7c104", size = 10051, upload-time = "2026-09-07T14:40:27.876Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/56/d8/9237b1d29e561bd37ffe9487ea1a4551d2df2902d9b79a6ea6b18e4fcc73/aiolimiter-1.3.0-py3-none-any.whl", hash = "sha256:c0c16c377049fb2e40cc3373770e29c063de32aa25d84e5db168c854da6462b7", size = 6955, upload-time = "2026-09-07T14:40:26.753Z" },
-]
 
 [[package]]
 name = "annotated-doc"
@@ -566,24 +556,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pfmsoft-api-request"
-version = "0.1.9"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "aiolimiter" },
-    { name = "httpx2" },
-    { name = "pfmsoft-eve-snippets" },
-    { name = "pydantic" },
-    { name = "pydantic-settings" },
-    { name = "typer" },
-    { name = "whenever" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/01/f6/719ebc96c282e3eecafb87cccd7e4d510902c1fe9681a8649f6cda48ef71/pfmsoft_api_request-0.1.9.tar.gz", hash = "sha256:eb2f35c81080e587b52f161a5a139d93e8fa3f63c7de30fea5d390703cbb9a45", size = 30936, upload-time = "2026-08-29T23:29:20.849Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/0c/6d/310e7d3eb75df4939ef083e5db30b3adaa4a33428eae3036969a100103ed/pfmsoft_api_request-0.1.9-py3-none-any.whl", hash = "sha256:5e91894dc8ea7f3d31911296931b7befa799c41e01dba25a69ba53964aa8d6cb", size = 45992, upload-time = "2026-08-29T23:29:19.624Z" },
-]
-
-[[package]]
 name = "pfmsoft-eve-auth-manager"
 version = "0.5.0"
 source = { registry = "https://pypi.org/simple" }
@@ -615,7 +587,6 @@ dependencies = [
     { name = "mdformat" },
     { name = "mdformat-gfm" },
     { name = "msgspec" },
-    { name = "pfmsoft-api-request" },
     { name = "pfmsoft-eve-auth-manager" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -643,7 +614,6 @@ requires-dist = [
     { name = "mdformat", specifier = ">=1.0.0" },
     { name = "mdformat-gfm", specifier = ">=1.0.0" },
     { name = "msgspec", specifier = ">=0.23.0" },
-    { name = "pfmsoft-api-request", specifier = ">=0.1.9" },
     { name = "pfmsoft-eve-auth-manager", specifier = ">=0.5.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-settings", specifier = ">=2.16.3" },
@@ -661,22 +631,6 @@ dev = [
     { name = "pytest-cov", specifier = ">=7.1.0" },
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "zensical", specifier = ">=0.1.5" },
-]
-
-[[package]]
-name = "pfmsoft-eve-snippets"
-version = "0.1.8"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "httpx2" },
-    { name = "pydantic" },
-    { name = "pyyaml" },
-    { name = "typer" },
-    { name = "whenever" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/24/c0/afb1569e7b883c97328a97d34887a782e47a92b8cd6d86ae49de07dc9c8a/pfmsoft_eve_snippets-0.1.8.tar.gz", hash = "sha256:4b5f460ed783c92388c5289530adf53ed1012837f91074916c728bd203b1ec15", size = 11902, upload-time = "2026-08-10T21:50:39.764Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/08/f4/fe10197155745f84d0680d06dd43018e36e0c675b6205c4332d0dc0d58d2/pfmsoft_eve_snippets-0.1.8-py3-none-any.whl", hash = "sha256:41a00769a02c97e2fc68a269d11246574a393a6c836d74dd9b48496b928c86cd", size = 18413, upload-time = "2026-08-10T21:50:38.685Z" },
 ]
 
 [[package]]

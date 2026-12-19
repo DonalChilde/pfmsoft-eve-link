@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-from pfmsoft.api_request.settings import SETTINGS_KEY as API_REQUEST_SETTINGS_KEY
 from pfmsoft.eve_auth_manager.cli import app as auth_manager_app
 from pfmsoft.eve_auth_manager.settings import SETTINGS_KEY as AUTH_MANAGER_SETTINGS_KEY
 from rich.console import Console
@@ -64,7 +63,6 @@ def default_options(
     ctx.obj = {
         SETTINGS_KEY: settings,
         AUTH_MANAGER_SETTINGS_KEY: settings.eve_auth_manager_settings,
-        API_REQUEST_SETTINGS_KEY: settings.api_request_settings,
     }
     logger.info(
         f"Starting {__app_name__} v{__version__} with settings: {asdict(settings)!r}"
