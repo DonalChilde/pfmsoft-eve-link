@@ -1,10 +1,13 @@
 """Tests for side-effect-free rewrite settings resolution."""
 
 import os
+from concurrent.futures import ThreadPoolExecutor
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
 
+from pfmsoft.eve_link import configuration
 from pfmsoft.eve_link.configuration import (
     LoggingSettings,
     SchedulerSettings,
@@ -157,3 +160,131 @@ def test_existing_non_directory_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="directory"):
         get_settings(app_path)
+
+
+def test_initialize_configuration_creates_valid_packaged_default(
+    tmp_path: Path,
+) -> None:
+    """Initialization publishes the documented default without creating other state."""
+    app_dir = tmp_path / "application"
+    defaults = get_settings(app_dir)
+
+    initialized = configuration.initialize_configuration(app_dir)
+
+    content = (app_dir / "config.toml").read_text(encoding="utf-8")
+    assert content == (
+        files("pfmsoft.eve_link").joinpath("default_config.toml").read_text()
+    )
+    assert "#" in content
+    assert initialized == defaults
+    assert sorted(path.name for path in app_dir.iterdir()) == ["config.toml"]
+
+
+def test_initialize_configuration_preserves_existing_config(tmp_path: Path) -> None:
+    """An existing user configuration remains authoritative and unchanged."""
+    path = tmp_path / "config.toml"
+    content = '# existing\n[logging]\nlevel = "warning"\n'
+    path.write_text(content, encoding="utf-8")
+
+    settings = configuration.initialize_configuration(tmp_path)
+
+    assert settings.logging.level == "WARNING"
+    assert path.read_text(encoding="utf-8") == content
+
+
+@pytest.mark.parametrize(
+    ("winner", "expected_level"),
+    [('[logging]\nlevel = "DEBUG"\n', "DEBUG"), ("[invalid", None)],
+)
+def test_initialize_configuration_preserves_and_validates_race_winner(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    winner: str,
+    expected_level: str | None,
+) -> None:
+    """A competing file is never replaced, and its content must validate."""
+    destination = tmp_path / "config.toml"
+
+    def competing_link(source: str | Path, target: str | Path) -> None:
+        assert Path(source).read_text(encoding="utf-8").startswith("#")
+        assert Path(target) == destination
+        destination.write_text(winner, encoding="utf-8")
+        raise FileExistsError("another initializer won")
+
+    monkeypatch.setattr(configuration.os, "link", competing_link)
+    if expected_level is None:
+        with pytest.raises(ValueError):
+            configuration.initialize_configuration(tmp_path)
+    else:
+        assert (
+            configuration.initialize_configuration(tmp_path).logging.level
+            == expected_level
+        )
+    assert destination.read_text(encoding="utf-8") == winner
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["config.toml"]
+
+
+def test_initialize_configuration_reports_publication_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Failure to publish the staged default is explicit and leaves no config."""
+
+    def fail_link(_source: str | Path, _target: str | Path) -> None:
+        raise OSError("publication failed")
+
+    monkeypatch.setattr(configuration.os, "link", fail_link)
+    with pytest.raises(OSError, match="publication failed"):
+        configuration.initialize_configuration(tmp_path)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_initialize_configuration_requires_valid_matching_packaged_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bad packaged default must not be published or create the app directory."""
+    resources = tmp_path / "resources"
+    resources.mkdir()
+    (resources / "default_config.toml").write_text(
+        '[logging]\nlevel = "DEBUG"\n', encoding="utf-8"
+    )
+
+    def resource_files(_package: str) -> Path:
+        return resources
+
+    monkeypatch.setattr(configuration, "files", resource_files)
+    app_dir = tmp_path / "app"
+
+    with pytest.raises(ValueError, match="default configuration"):
+        configuration.initialize_configuration(app_dir)
+
+    assert not app_dir.exists()
+
+
+def test_initialize_configuration_reports_disappearing_race_winner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A winner that disappears is not mistaken for in-memory default settings."""
+
+    def vanished_winner(_source: str | Path, _target: str | Path) -> None:
+        raise FileExistsError("another initializer won")
+
+    monkeypatch.setattr(configuration.os, "link", vanished_winner)
+    with pytest.raises(FileNotFoundError):
+        configuration.initialize_configuration(tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_concurrent_initialization_publishes_one_complete_config(
+    tmp_path: Path,
+) -> None:
+    """Concurrent initializers all observe the same complete configuration."""
+    app_dir = tmp_path / "app"
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(
+            executor.map(configuration.initialize_configuration, [app_dir] * 8)
+        )
+
+    assert all(result == results[0] for result in results)
+    assert results[0] == get_settings(app_dir)
+    assert sorted(path.name for path in app_dir.iterdir()) == ["config.toml"]

@@ -34,11 +34,11 @@ No unresolved decisions are currently identified.
   family apps moving away from `pydantic-settings`. Whether to adopt that change
   family-wide remains a separate future decision; this does not change the separate
   eve-auth lifecycle integration requirements.
-- **Backup-name convention:** After eve-link work has progressed, decide whether
-  eve-auth should adopt eve-link's `config.toml.<UTC timestamp>.bak` convention or
-  retain its own format. Track this separate, non-safety question in
-  [eve-auth#22](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/22);
-  it does not block eve-link work.
+- **Shared TOML helper and backup naming:** Use the existing snippet's naming
+  convention for eve-link now. Later, consider an issue for improving the common
+  `toml_config.py` snippet and whether eve-auth should adopt its naming convention;
+  [eve-auth#22](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/22)
+  tracks the separate eve-auth naming question. Neither follow-up blocks eve-link.
 - **Pagination beyond X-Pages:** X-Pages is the only required initial strategy.
   For each future cursor, streaming, or endpoint-specific strategy, decide whether
   results are complete or partial, how continuation state affects keys, which
@@ -62,7 +62,8 @@ being developed:
 - public API code that owns all application behavior;
 - a thin Typer CLI that only handles input, output, formatting, and process exit;
 - the dev branch of `pfmsoft-eve-auth-manager`;
-- copied eve-snippets helpers, with eve-snippets removed as a runtime dependency;
+- provenance-tracked, externally maintained helpers in eve-link's own `snippets`
+  package, with `pfmsoft-eve-snippets` removed as a runtime dependency;
 - support for both standalone CLI use and embedding in another Python application.
 
 Use UTC for application-managed absolute timestamps, including stored state, response
@@ -804,15 +805,17 @@ for initialization and a source-version check/coordination strategy for reset be
 treating eve-auth's helpers as satisfying eve-link's lifecycle safety requirements.
 Track the general safety design in
 [eve-auth#21](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/21).
-Eve-auth's backup name differs from eve-link's convention; that separate question is
-deferred in [eve-auth#22](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/22).
+Eve-auth's backup naming is a separate follow-up tracked in
+[eve-auth#22](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/22).
 
 Provide a configuration-only factory reset in each app that restores only that app's
 configuration from its default template. Require confirmation and save a backup
 before replacing the file; report backup or reset failures explicitly and do not
-replace the original if its backup fails. Name backups with a UTC timestamp, for
-example `config.toml.20261210T143000Z.bak`, and never overwrite an existing backup,
-including on timestamp collisions. A `--force` option skips confirmation for
+replace the original if its backup fails. Use the `toml_config.py` snippet's naming
+convention, for example `config.2026-12-10T14-30-00.000000+00-00.toml.bak`:
+a UTC ISO timestamp with colons replaced by hyphens, between the original stem
+and suffix. Never overwrite an existing backup, including on timestamp collisions.
+A `--force` option skips confirmation for
 noninteractive use but never skips the backup. Reset must leave caches, databases,
 credentials, schemas, logs, nested app configuration, and other application state
 untouched. It must remain usable when the configuration to be reset is malformed,
@@ -869,6 +872,36 @@ separate context entry.
 Do not log entire settings objects at startup. Log only explicitly selected
 non-secret settings, and never rely on the current settings shape to prevent
 credentials from leaking. Version output must not include settings.
+
+#### Externally maintained snippets
+
+Keep reusable externally maintained code in the application-owned
+`eve_link/snippets/` package rather than importing a template project or adding
+another runtime package dependency. Preserve each snippet's source URL, version,
+and release date in its module metadata, and keep focused tests in
+`tests/pfmsoft/eve_link/snippets/`. The current scaffold already includes
+`toml_config.py` and `user_agent.py`; compare them with the template project's
+[TOML configuration snippet](https://github.com/DonalChilde/pfmsoft-namespace-project-template/blob/dev/src/pfmsoft/example_project/snippets/toml_config.py)
+and [User-Agent snippet](https://github.com/DonalChilde/pfmsoft-namespace-project-template/blob/dev/src/pfmsoft/example_project/snippets/user_agent.py)
+and their [configuration tests](https://github.com/DonalChilde/pfmsoft-namespace-project-template/blob/dev/tests/pfmsoft/example_project/snippets/test_toml_config.py)
+and [identity tests](https://github.com/DonalChilde/pfmsoft-namespace-project-template/blob/dev/tests/pfmsoft/example_project/snippets/test_user_agent.py)
+when adopting or refreshing the code.
+
+Use the TOML helper's separation of TOML loading from an application-supplied
+validator, UTC filesystem-safe timestamps, exclusive backup creation, cleanup
+after partial backup failure, and same-directory atomic replacement as reusable
+patterns. Adapt rather than copy its lifecycle operations unchanged: its initial
+creation writes directly to the destination and can expose partial content, and its
+reset does not detect a concurrent edit after backup. Retain the stronger atomic
+no-clobber initialization, backup-version check, and reset coordination
+requirements above while using the snippet's backup naming convention.
+
+Use the User-Agent helper's typed identity chain ordered from host application to
+requesting library. Preserve the host as the primary identity when supplied, append
+eve-link's own identity, and use eve-link as primary when no host details are
+provided. Retain its HTTP-token and printable-ASCII validation and escaping of
+contact delimiters. Extend the snippet's focused tests for eve-link's chain
+composition and invalid host values.
 
 ### 2. Protocol-based HTTP boundary
 
@@ -2169,6 +2202,8 @@ The implementation can initially follow this module split:
 - `eve_link/api.py` - public facades and application workflows;
 - `eve_link/models.py` - public msgspec request, response, and progress types;
 - `eve_link/settings.py` - env-file and TOML settings resolution;
+- `eve_link/snippets/` - provenance-tracked reusable configuration and identity
+  helpers, with application-specific validation and error translation at callers;
 - `eve_link/schema/` - schema loading, indexing, fetching, validation metadata;
 - `eve_link/request/` - request normalization and operation/runtime conversion;
 - `eve_link/pagination/` - pagination protocols and X-Pages implementation;
@@ -2187,7 +2222,8 @@ tests are established.
 ## Incremental Rewrite Plan
 
 Implementation started with the new dependencies, side-effect-free settings
-resolution in `eve_link/configuration.py`, request/result models in
+resolution and explicit atomic configuration initialization in
+`eve_link/configuration.py`, request/result models in
 `eve_link/models.py`, individual-record and incremental JSONL decoding in
 `eve_link/request_decoding.py`, and incremental JSON document framing in
 `eve_link/json_input.py`. A preliminary typed operation identity index in
@@ -2209,8 +2245,9 @@ undetermined; strategy detection, execution, complete request validation, and
 integration remain future work. The sampled `2026-11-19` ESI schema declares OpenAPI
 3.1.0; its 38 X-Pages first-page contracts have been checked, but other constraints
 and formats still require implementation. The existing CLI and library still use the
-legacy settings and models. Server-error redaction, configuration initialization, the
-new facade, request execution, and the rest of the rewrite remain to be implemented.
+legacy settings and models. Automatic configuration initialization, factory reset,
+server-error redaction, the new facade, request execution, and the rest of the rewrite
+remain to be implemented.
 
 ### Phase 0: Baseline and decisions
 
@@ -2232,6 +2269,9 @@ new facade, request execution, and the rest of the rewrite remain to be implemen
 - [ ] Replace eve-link's Pydantic models and direct pydantic-settings usage.
 - [ ] Add python-dotenv application-directory resolution and typed msgspec TOML
   settings, with explicit validation and documented precedence.
+- [ ] Reuse and adapt the provenance-tracked TOML configuration snippet for loading,
+  backup, initialization, replacement, and reset; preserve the stronger atomic
+  no-clobber initialization and conflict-safe reset requirements.
 - [ ] Expose the approved scheduler limits and logging verbosity in TOML while
   retaining the agreed fixed cache-retention and retry policies.
 - [ ] Provide the commented default `config.toml` template and initialize it when
@@ -2263,6 +2303,8 @@ new facade, request execution, and the rest of the rewrite remain to be implemen
   restart-safe reservation deadlines.
 - [ ] Identify eve-link in ESI User-Agent headers, with optional embedding-host
   information and consistent schema-fetch identification.
+- [ ] Reuse the provenance-tracked User-Agent identity-chain snippet, retaining
+  validated host identity and appending eve-link's identity for every ESI request.
 - [ ] Record the matching User-Agent mechanism and nested host propagation for the
   next eve-auth refactor.
 - [ ] Implement diskcache-oxide cache storage and string cache keys.
@@ -2445,8 +2487,8 @@ Maintain tests for behavior at these boundaries:
 - configuration setup before first use and confirmed, backed-up factory reset of
   malformed or edited configuration without modifying nested app configuration,
   caches, credentials, schemas, or other state; backup failure prevents replacement,
-  timestamp collisions do not overwrite backups, and `--force` skips confirmation
-  but not backup;
+  backup names follow the snippet's UTC timestamp convention, timestamp collisions
+  do not overwrite backups, and `--force` skips confirmation but not backup;
 - simultaneous resets coordinate, and a detected edit or removal after backup aborts
   replacement and retains the backup, including with `--force`;
 - integration with the refactored eve-auth configuration lifecycle, including

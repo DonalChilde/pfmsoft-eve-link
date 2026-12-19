@@ -1,7 +1,9 @@
 """Side-effect-free settings resolution for the eve-link rewrite."""
 
 import os
+import tempfile
 from dataclasses import dataclass
+from importlib.resources import files
 from pathlib import Path
 
 import msgspec
@@ -117,8 +119,68 @@ def get_settings(application_directory: str | Path | None = None) -> EveLinkSett
     else:
         config = msgspec.toml.decode(content, type=_Config)
 
+    return _settings_from_config(directory, config)
+
+
+def _settings_from_config(directory: Path, config: _Config) -> EveLinkSettings:
     return EveLinkSettings(
         application_directory=directory,
         scheduler=config.scheduler,
         logging=config.logging,
     )
+
+
+def initialize_configuration(
+    application_directory: str | Path | None = None,
+) -> EveLinkSettings:
+    """Create missing configuration atomically and return validated settings.
+
+    An existing or concurrently created configuration is never replaced. This
+    initializes only configuration, not logs, databases, or other services.
+
+    Args:
+        application_directory: Explicit directory, overriding environment and dotenv.
+
+    Returns:
+        Settings read from the existing or newly published configuration.
+
+    Raises:
+        ValueError: If the directory, template, or user configuration is invalid.
+        OSError: If configuration cannot be read, staged, or published.
+    """
+    directory = _resolve_application_directory(application_directory)
+    config_path = directory / "config.toml"
+    try:
+        config_path.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        config = msgspec.toml.decode(config_path.read_bytes(), type=_Config)
+        return _settings_from_config(directory, config)
+
+    content = files("pfmsoft.eve_link").joinpath("default_config.toml").read_bytes()
+    if msgspec.toml.decode(content, type=_Config) != _Config():
+        raise ValueError("default configuration does not match settings defaults")
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        temporary_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", dir=directory, prefix=".config.toml.", delete=False
+            ) as temporary_file:
+                temporary_path = Path(temporary_file.name)
+                temporary_file.write(content)
+            try:
+                os.link(temporary_path, config_path)
+            except FileExistsError:
+                pass
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink()
+    except OSError as error:
+        raise OSError(
+            f"Unable to initialize configuration '{config_path}': {error}"
+        ) from error
+
+    config = msgspec.toml.decode(config_path.read_bytes(), type=_Config)
+    return _settings_from_config(directory, config)

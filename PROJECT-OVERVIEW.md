@@ -24,8 +24,9 @@ https://github.com/DonalChilde/pfmsoft-eve-link
 
 - `src/pfmsoft/eve_link/`
   - `__init__.py` exports the main library types and settings helpers.
-  - `configuration.py` provides side-effect-free, typed settings resolution for the
-    in-progress rewrite. The current CLI and API still use `settings.py`.
+  - `configuration.py` provides side-effect-free, typed settings resolution and
+    explicit atomic initialization of `default_config.toml` for the in-progress
+    rewrite. The current CLI and API still use `settings.py`.
   - `models.py` contains in-progress rewrite request and result models.
   - `request_decoding.py` decodes individual rewrite request records and incrementally
     reads JSONL streams, rejecting duplicate keys and redacting caller-supplied
