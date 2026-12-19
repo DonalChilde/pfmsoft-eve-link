@@ -62,3 +62,11 @@ class AuthBackend(Protocol):
         character_id: int,
     ) -> str | None:
         """Return an access token or None when no credential is available."""
+
+
+@runtime_checkable
+class PaginationBackend(Protocol):
+    """Replaceable paginated collection workflow."""
+
+    async def collect(self, request: HttpRequest) -> HttpResponse:
+        """Return one complete logical paginated response."""

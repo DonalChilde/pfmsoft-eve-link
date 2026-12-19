@@ -51,6 +51,7 @@ from pfmsoft.eve_link.protocols import (
     HttpRequest,
     HttpResponse,
     HttpTransport,
+    PaginationBackend,
 )
 from pfmsoft.eve_link.schema.cache import SchemaCacheManager
 from pfmsoft.eve_link.schema.models import EsiSchema
@@ -83,6 +84,7 @@ __all__ = [
     "HttpTransport",
     "CacheBackend",
     "AuthBackend",
+    "PaginationBackend",
     "CachedHttpResponse",
     "DiskCacheBackend",
     "HttpTransportAdapter",

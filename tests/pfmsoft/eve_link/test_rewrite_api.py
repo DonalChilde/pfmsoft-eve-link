@@ -12,7 +12,8 @@ from pfmsoft.eve_link.configuration import (
     LoggingSettings,
     SchedulerSettings,
 )
-from pfmsoft.eve_link.models import EsiRequest, EsiSuccess
+from pfmsoft.eve_link.models import EsiFailure, EsiRequest, EsiSuccess
+from pfmsoft.eve_link.pagination import PaginationError
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 
 
@@ -32,6 +33,34 @@ class _FakeTransport:
 
     async def close(self) -> None:
         self.closed = True
+
+
+class _FakePaginator:
+    def __init__(self) -> None:
+        self.requests: list[HttpRequest] = []
+
+    async def collect(self, request: HttpRequest) -> HttpResponse:
+        self.requests.append(request)
+        return HttpResponse(
+            status=200,
+            data=[{"id": 1}, {"id": 2}],
+            headers={"x-pages": "2"},
+            page_count=2,
+        )
+
+
+class _MemoryCache:
+    def __init__(self) -> None:
+        self.values: dict[str, object] = {}
+
+    async def get(self, key: str) -> object | None:
+        return self.values.get(key)
+
+    async def set(self, key: str, value: object) -> None:
+        self.values[key] = value
+
+    async def delete(self, key: str) -> None:
+        self.values.pop(key, None)
 
 
 def test_run_accepts_request_and_records_effective_settings_snapshot(
@@ -112,5 +141,66 @@ def test_close_rejects_new_jobs_and_closes_created_transport(
         assert transport.closed
         with pytest.raises(RuntimeError, match="closed"):
             eve_link.run({"operation_id": "GetStatus"})
+
+    asyncio.run(scenario())
+
+
+def test_run_uses_supplied_paginator_and_cache(tmp_path: Path) -> None:
+    """Pagination and complete logical cache entries are facade concerns."""
+
+    async def scenario() -> None:
+        transport = _FakeTransport()
+        paginator = _FakePaginator()
+        cache = _MemoryCache()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            paginator=paginator,
+            cache=cache,
+        )
+
+        first = eve_link.run(EsiRequest(operation_id="GetOrders"))
+        first_results = [result async for result in first.results()]
+        second = eve_link.run(EsiRequest(operation_id="GetOrders"))
+        second_results = [result async for result in second.results()]
+
+        assert isinstance(first_results[0].result, EsiSuccess)
+        assert first_results[0].result.details
+        assert len(paginator.requests) == 1
+        assert transport.requests == []
+        assert len(cache.values) == 1
+        assert second_results[0].result.cache_status == "hit"
+
+    asyncio.run(scenario())
+
+
+def test_pagination_failure_is_request_failure(tmp_path: Path) -> None:
+    """Pagination exceptions remain per-request failures."""
+
+    async def scenario() -> None:
+        class FailingPaginator:
+            async def collect(self, request: HttpRequest) -> HttpResponse:
+                raise PaginationError("page 2 failed")
+
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            paginator=FailingPaginator(),
+        )
+
+        job = eve_link.run(EsiRequest(operation_id="GetOrders"))
+        results = [result async for result in job.results()]
+
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.code == "pagination_error"
+        assert results[0].result.error.message == "page 2 failed"
 
     asyncio.run(scenario())

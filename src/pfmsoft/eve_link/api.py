@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterable, AsyncIterator, Iterable, Mapping
 from copy import deepcopy
+from datetime import UTC, datetime, timedelta
 from types import TracebackType
 from typing import Any, Self
 
@@ -10,19 +11,24 @@ import msgspec
 
 from pfmsoft.eve_link.configuration import EveLinkSettings
 from pfmsoft.eve_link.errors import EveLinkJobError
+from pfmsoft.eve_link.http import CacheBackendError
 from pfmsoft.eve_link.models import (
+    EsiDetails,
     EsiError,
     EsiFailure,
     EsiRequest,
     EsiResult,
     EsiSuccess,
 )
+from pfmsoft.eve_link.pagination import PaginationError
 from pfmsoft.eve_link.progress import ProgressSnapshot
 from pfmsoft.eve_link.protocols import (
     AuthBackend,
     CacheBackend,
     HttpRequest,
+    HttpResponse,
     HttpTransport,
+    PaginationBackend,
 )
 
 _END = object()
@@ -108,6 +114,7 @@ class EveLink:
         transport: HttpTransport,
         cache: CacheBackend | None = None,
         auth: AuthBackend | None = None,
+        paginator: PaginationBackend | None = None,
         transport_owned: bool = False,
         cache_owned: bool = False,
     ) -> None:
@@ -116,6 +123,7 @@ class EveLink:
         self._transport = transport
         self._cache = cache
         self._auth = auth
+        self._paginator = paginator
         self._transport_owned = transport_owned
         self._cache_owned = cache_owned
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -222,20 +230,88 @@ class EveLink:
             method="GET",
             url=f"https://esi.evetech.net/latest/{operation_id}",
         )
+        cache_key = f"eve-link:http:GET:{http_request.url}"
+        received_at = datetime.now(UTC)
+        started = asyncio.get_running_loop().time()
         try:
-            response = await self._transport.send(http_request)
+            if self._cache is not None:
+                cached = await self._cache.get(cache_key)
+                if isinstance(cached, HttpResponse):
+                    response = HttpResponse(
+                        status=cached.status,
+                        data=cached.data,
+                        headers=cached.headers,
+                        received_at=cached.received_at,
+                        cache_status="hit",
+                        page_count=cached.page_count,
+                    )
+                else:
+                    from pfmsoft.eve_link.http import CachedHttpResponse
+
+                    if isinstance(cached, CachedHttpResponse):
+                        response = HttpResponse(
+                            status=cached.status,
+                            data=cached.data,
+                            headers=cached.headers,
+                            received_at=cached.received_at,
+                            cache_status="hit",
+                            page_count=cached.page_count,
+                        )
+                    else:
+                        response = None
+            else:
+                response = None
+            if response is None:
+                if self._paginator is not None:
+                    response = await self._paginator.collect(http_request)
+                else:
+                    response = await self._transport.send(http_request)
         except Exception as error:
+            if isinstance(error, CacheBackendError):
+                code = "cache_error"
+            elif isinstance(error, PaginationError):
+                code = "pagination_error"
+            else:
+                code = "http_error"
             return EsiResult(
                 input_index=input_index,
                 request=msgspec.to_builtins(request),
                 result=EsiFailure(
                     error=EsiError(
-                        code="http_error",
+                        code=code,
                         message=str(error) or error.__class__.__name__,
                         http_status=None,
                     )
                 ),
             )
+
+        http_elapsed = timedelta(
+            seconds=max(0.0, asyncio.get_running_loop().time() - started)
+        )
+        from pfmsoft.eve_link.http import CachedHttpResponse
+
+        if self._cache is not None and response.cache_status != "hit":
+            try:
+                cache_entry = CachedHttpResponse(
+                    status=response.status,
+                    headers=dict(response.headers),
+                    data=response.data,
+                    received_at=received_at,
+                    expires_at=None,
+                    page_count=response.page_count,
+                )
+                await self._cache.set(cache_key, cache_entry)
+            except Exception as error:
+                return EsiResult(
+                    input_index=input_index,
+                    request=msgspec.to_builtins(request),
+                    result=EsiFailure(
+                        error=EsiError(
+                            code="cache_error",
+                            message=str(error) or error.__class__.__name__,
+                        )
+                    ),
+                )
 
         return EsiResult(
             input_index=input_index,
@@ -245,7 +321,16 @@ class EveLink:
                 http_status=response.status,
                 received_at=None,
                 expires_at=None,
-                cache_status="not-cacheable",
+                cache_status=response.cache_status
+                if response.cache_status in ("hit", "revalidated", "refreshed")
+                else "not-cacheable",
+                details=EsiDetails(
+                    elapsed=http_elapsed,
+                    http_elapsed=http_elapsed,
+                    page_count=response.page_count
+                    if response.page_count is not None
+                    else msgspec.UNSET,
+                ),
             ),
         )
 

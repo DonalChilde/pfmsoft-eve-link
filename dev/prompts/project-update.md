@@ -2336,6 +2336,8 @@ rewrite remain to be implemented.
   test fresh hits, full stale refresh, page-count changes, failures, and cancellation.
 - [x] Add initial X-Pages collector and preserve combined page-count metadata in
   HTTP/cache response types.
+- [x] Integrate an optional pagination backend and complete logical cache entries
+  into EveLink.run(), with per-request pagination and cache error normalization.
 - [ ] Test `Last-Modified` agreement, mismatches, missing or invalid values, and
   mismatches during full collection refresh.
 - [ ] Integrate schema-derived rate-limit policy.
