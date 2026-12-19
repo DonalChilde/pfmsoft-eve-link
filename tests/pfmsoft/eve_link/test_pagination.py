@@ -15,15 +15,19 @@ class _PageTransport:
     async def send(self, request: HttpRequest) -> HttpResponse:
         self.requests.append(request)
         page = int(request.query["page"])
+        headers = {
+            "x-pages": "3",
+            "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+        }
         if page == 1:
             return HttpResponse(
                 status=200,
                 data=[{"id": 1}],
-                headers={"x-pages": "3", "cache-control": "max-age=60"},
+                headers={**headers, "cache-control": "max-age=60"},
             )
         if page == 2:
-            return HttpResponse(status=200, data=[{"id": 2}], headers={})
-        return HttpResponse(status=200, data=[{"id": 3}], headers={})
+            return HttpResponse(status=200, data=[{"id": 2}], headers=headers)
+        return HttpResponse(status=200, data=[{"id": 3}], headers=headers)
 
     async def close(self) -> None:
         return None
@@ -83,8 +87,22 @@ def test_page_count_change_restarts_collection_once() -> None:
                         },
                     )
                 if page == 2:
-                    return HttpResponse(status=200, data=[{"id": 2}], headers={})
-                return HttpResponse(status=200, data=[{"id": 3}], headers={})
+                    return HttpResponse(
+                        status=200,
+                        data=[{"id": 2}],
+                        headers={
+                            "x-pages": "3" if self.calls[1] == 1 else "2",
+                            "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                        },
+                    )
+                return HttpResponse(
+                    status=200,
+                    data=[{"id": 3}],
+                    headers={
+                        "x-pages": "3",
+                        "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                    },
+                )
 
         transport = ChangingPageTransport()
         collector = XPagesCollector(transport=transport, max_restarts=2)
@@ -127,7 +145,18 @@ def test_last_modified_mismatch_restarts_collection() -> None:
                             ),
                         },
                     )
-                return HttpResponse(status=200, data=[{"id": 2}], headers={})
+                return HttpResponse(
+                    status=200,
+                    data=[{"id": 2}],
+                    headers={
+                        "x-pages": "2",
+                        "last-modified": (
+                            "Wed, 21 Oct 2015 07:28:00 GMT"
+                            if self.calls == 1
+                            else "Wed, 21 Oct 2015 07:29:00 GMT"
+                        ),
+                    },
+                )
 
         collector = XPagesCollector(
             transport=MismatchedTransport(),
@@ -162,9 +191,19 @@ def test_restart_limit_fails_explicitly() -> None:
                     return HttpResponse(
                         status=200,
                         data=[{"id": 1}],
-                        headers={"x-pages": str(2 + (self.calls % 2))},
+                        headers={
+                            "x-pages": str(2 + (self.calls % 2)),
+                            "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                        },
                     )
-                return HttpResponse(status=200, data=[{"id": 2}], headers={})
+                return HttpResponse(
+                    status=200,
+                    data=[{"id": 2}],
+                    headers={
+                        "x-pages": str(2 + (self.calls % 2)),
+                        "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                    },
+                )
 
         collector = XPagesCollector(
             transport=UnstableTransport(),
@@ -220,6 +259,149 @@ def test_failed_page_does_not_publish_partial_collection() -> None:
                     method="GET",
                     url="https://esi.evetech.net/markets/10000002/orders",
                 )
+            )
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("page_one", "later", "message"),
+    [
+        ({"x-pages": "2"}, {"x-pages": "2"}, "Last-Modified"),
+        (
+            {"x-pages": "2", "last-modified": "not-a-date"},
+            {"x-pages": "2", "last-modified": "not-a-date"},
+            "Last-Modified",
+        ),
+        (
+            {"x-pages": "2", "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT"},
+            {"last-modified": "Wed, 21 Oct 2015 07:28:00 GMT"},
+            "X-Pages",
+        ),
+        (
+            {"x-pages": "2", "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT"},
+            {"x-pages": "2"},
+            "Last-Modified",
+        ),
+    ],
+)
+def test_missing_or_invalid_pagination_metadata_fails(
+    page_one: dict[str, str], later: dict[str, str], message: str
+) -> None:
+    """Every required page must carry valid pagination consistency metadata."""
+
+    async def scenario() -> None:
+        class InvalidMetadataTransport:
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                page = int(request.query["page"])
+                return HttpResponse(
+                    status=200, data=[page], headers=page_one if page == 1 else later
+                )
+
+        collector = XPagesCollector(transport=InvalidMetadataTransport())
+        with pytest.raises(PaginationError, match=message):
+            await collector.collect(
+                HttpRequest(method="GET", url="https://example.test/")
+            )
+
+    asyncio.run(scenario())
+
+
+def test_changed_last_modified_on_recheck_restarts_collection() -> None:
+    """A changed page-one validator cannot confirm the preceding aggregate."""
+
+    async def scenario() -> None:
+        class ChangedTransport:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.calls += 1
+                revision = "28" if self.calls == 1 else "29"
+                return HttpResponse(
+                    status=200,
+                    data=[revision],
+                    headers={
+                        "x-pages": "1",
+                        "last-modified": f"Wed, 21 Oct 2015 07:{revision}:00 GMT",
+                    },
+                )
+
+        transport = ChangedTransport()
+        response = await XPagesCollector(transport=transport).collect(
+            HttpRequest(method="GET", url="https://example.test/")
+        )
+        assert response.data == ["29"]
+        assert transport.calls == 4
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("mismatch", ["count", "last-modified"])
+def test_inconsistent_later_page_restarts_without_combining_attempts(
+    mismatch: str,
+) -> None:
+    """A changed later page discards the entire first collection attempt."""
+
+    async def scenario() -> None:
+        class ChangingTransport:
+            def __init__(self) -> None:
+                self.pages: list[int] = []
+                self.attempt = 0
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                page = int(request.query["page"])
+                self.pages.append(page)
+                if page == 1:
+                    self.attempt += 1
+                first_attempt_page_two = self.attempt == 1 and page == 2
+                return HttpResponse(
+                    status=200,
+                    data=[f"{self.attempt}:{page}"],
+                    headers={
+                        "x-pages": "3"
+                        if first_attempt_page_two and mismatch == "count"
+                        else "2",
+                        "last-modified": (
+                            "Wed, 21 Oct 2015 07:29:00 GMT"
+                            if first_attempt_page_two and mismatch == "last-modified"
+                            else "Wed, 21 Oct 2015 07:28:00 GMT"
+                        ),
+                    },
+                )
+
+        transport = ChangingTransport()
+        response = await XPagesCollector(transport=transport).collect(
+            HttpRequest(method="GET", url="https://example.test/")
+        )
+        assert transport.pages == [1, 2, 1, 2, 1]
+        assert response.data == ["2:1", "2:2"]
+
+    asyncio.run(scenario())
+
+
+def test_failed_recheck_does_not_return_partial_success() -> None:
+    """A failed final metadata check cannot certify a complete result."""
+
+    async def scenario() -> None:
+        class FailedCheckTransport:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.calls += 1
+                return HttpResponse(
+                    status=200 if self.calls == 1 else 503,
+                    data=[1],
+                    headers={
+                        "x-pages": "1",
+                        "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                    },
+                )
+
+        with pytest.raises(PaginationError, match="503"):
+            await XPagesCollector(transport=FailedCheckTransport()).collect(
+                HttpRequest(method="GET", url="https://example.test/")
             )
 
     asyncio.run(scenario())

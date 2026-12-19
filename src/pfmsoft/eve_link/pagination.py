@@ -1,5 +1,9 @@
 """Pagination protocols and X-Pages collection."""
 
+from datetime import datetime
+from email.utils import parsedate_to_datetime
+from typing import Protocol, cast
+
 from pfmsoft.eve_link.errors import EveLinkError
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 
@@ -8,13 +12,39 @@ class PaginationError(EveLinkError):
     """Report an incomplete or invalid paginated HTTP result."""
 
 
+class _PageTransport(Protocol):
+    async def send(self, request: HttpRequest) -> HttpResponse: ...
+
+
+def _page_metadata(response: HttpResponse, *, page: int) -> tuple[int, datetime]:
+    headers = {key.lower(): value for key, value in response.headers.items()}
+    raw_pages = headers.get("x-pages")
+    try:
+        page_count = int(raw_pages) if raw_pages is not None else 0
+    except ValueError as error:
+        raise PaginationError(f"Page {page} has invalid X-Pages metadata") from error
+    if page_count < 1:
+        raise PaginationError(f"Page {page} has missing or invalid X-Pages metadata")
+    try:
+        last_modified = parsedate_to_datetime(headers.get("last-modified", ""))
+    except (TypeError, ValueError, OverflowError) as error:
+        raise PaginationError(
+            f"Page {page} has missing or invalid Last-Modified metadata"
+        ) from error
+    if last_modified.utcoffset() is None:
+        raise PaginationError(
+            f"Page {page} has missing or invalid Last-Modified metadata"
+        )
+    return page_count, last_modified
+
+
 class XPagesCollector:
     """Collect one complete X-Pages response under page 1 metadata."""
 
     def __init__(
         self,
         *,
-        transport: object,
+        transport: _PageTransport,
         max_in_flight: int = 10,
         max_restarts: int = 2,
     ) -> None:
@@ -29,135 +59,67 @@ class XPagesCollector:
 
     async def collect(self, request: HttpRequest) -> HttpResponse:
         """Fetch page 1 first, then every advertised remaining page."""
-        restart_count = 0
-        baseline_last_modified: str | None = None
-        baseline_page_count: int | None = None
-        while True:
-            page_one = dict(request.query)
-            page_one["page"] = 1
-            first = await self._transport.send(
+
+        async def fetch(page: int) -> HttpResponse:
+            response = await self._transport.send(
                 HttpRequest(
                     method=request.method,
                     url=request.url,
                     headers=dict(request.headers),
-                    query=page_one,
+                    query={**request.query, "page": page},
                     body=request.body,
                 )
             )
-            if first.status != 200:
+            if response.status != 200:
                 raise PaginationError(
-                    f"X-Pages collection failed on page 1 with HTTP status {first.status}"
+                    f"X-Pages collection failed on page {page} "
+                    f"with HTTP status {response.status}"
                 )
-            headers = {key.lower(): value for key, value in first.headers.items()}
-            raw_pages = headers.get("x-pages")
-            if raw_pages is None:
-                raise PaginationError("X-Pages collection response omitted X-Pages")
-            try:
-                page_count = int(raw_pages)
-            except (TypeError, ValueError) as error:
-                raise PaginationError(
-                    "X-Pages collection has invalid X-Pages metadata"
-                ) from error
-            if page_count < 1:
-                raise PaginationError("X-Pages collection has invalid X-Pages metadata")
-            if baseline_page_count is None:
-                baseline_page_count = page_count
-            elif page_count != baseline_page_count:
-                if restart_count >= self._max_restarts:
-                    raise PaginationError(
-                        "X-Pages collection reached restart limit after page-count change"
-                    )
-                baseline_page_count = page_count
-                baseline_last_modified = last_modified
-                restart_count += 1
-                continue
-            if not isinstance(first.data, list):
+            return response
+
+        for attempt in range(self._max_restarts + 1):
+            first = await fetch(1)
+            page_count, last_modified = _page_metadata(first, page=1)
+            first_data: object = first.data
+            if not isinstance(first_data, list):
                 raise PaginationError("X-Pages page 1 did not contain a JSON array")
-
-            last_modified = headers.get("last-modified")
-            if baseline_last_modified is None:
-                baseline_last_modified = last_modified
-            elif last_modified != baseline_last_modified:
-                if restart_count >= self._max_restarts:
-                    raise PaginationError(
-                        "X-Pages collection reached restart limit after Last-Modified mismatch"
-                    )
-                baseline_last_modified = last_modified
-                restart_count += 1
-                continue
-
-            combined = list(first.data)
-            mismatch = False
+            combined = list(cast(list[object], first_data))
+            mismatch: str | None = None
             for page_number in range(2, page_count + 1):
-                page_query = dict(request.query)
-                page_query["page"] = page_number
-                page = await self._transport.send(
-                    HttpRequest(
-                        method=request.method,
-                        url=request.url,
-                        headers=dict(request.headers),
-                        query=page_query,
-                        body=request.body,
-                    )
-                )
-                if page.status != 200:
-                    raise PaginationError(
-                        f"X-Pages collection failed on page {page_number} "
-                        f"with HTTP status {page.status}"
-                    )
-                if not isinstance(page.data, list):
+                page = await fetch(page_number)
+                other_count, other_modified = _page_metadata(page, page=page_number)
+                page_data: object = page.data
+                if not isinstance(page_data, list):
                     raise PaginationError(
                         f"X-Pages page {page_number} did not contain a JSON array"
                     )
-                page_headers = {
-                    key.lower(): value for key, value in page.headers.items()
-                }
-                if baseline_last_modified is not None and page_headers.get(
-                    "last-modified"
-                ) not in (
-                    None,
-                    baseline_last_modified,
-                ):
-                    mismatch = True
-                combined.extend(page.data)
+                if (other_count, other_modified) != (page_count, last_modified):
+                    mismatch = (
+                        f"page {page_number} metadata differs from page 1 "
+                        f"(X-Pages {other_count} vs {page_count}; "
+                        f"Last-Modified {other_modified} vs {last_modified})"
+                    )
+                    break
+                combined.extend(cast(list[object], page_data))
 
-            if mismatch:
-                if restart_count >= self._max_restarts:
-                    raise PaginationError(
-                        "X-Pages collection reached restart limit after page mismatch"
+            if mismatch is None:
+                recheck = await fetch(1)
+                checked_count, checked_modified = _page_metadata(recheck, page=1)
+                if (checked_count, checked_modified) == (page_count, last_modified):
+                    return HttpResponse(
+                        status=first.status,
+                        data=combined,
+                        headers=dict(first.headers),
+                        received_at=first.received_at,
+                        page_count=page_count,
                     )
-                restart_count += 1
-                continue
-            recheck = await self._transport.send(
-                HttpRequest(
-                    method=request.method,
-                    url=request.url,
-                    headers=dict(request.headers),
-                    query={**dict(request.query), "page": 1},
-                    body=request.body,
+                mismatch = (
+                    f"page 1 recheck metadata changed "
+                    f"(X-Pages {page_count} vs {checked_count}; "
+                    f"Last-Modified {last_modified} vs {checked_modified})"
                 )
-            )
-            if recheck.status == 200:
-                recheck_headers = {
-                    key.lower(): value for key, value in recheck.headers.items()
-                }
-                recheck_pages = recheck_headers.get("x-pages")
-                try:
-                    recheck_count = (
-                        int(recheck_pages) if recheck_pages is not None else page_count
-                    )
-                except TypeError, ValueError:
-                    recheck_count = page_count
-                if recheck_count != page_count:
-                    if restart_count >= self._max_restarts:
-                        raise PaginationError(
-                            "X-Pages collection reached restart limit after page-count change"
-                        )
-                    restart_count += 1
-                    continue
-            return HttpResponse(
-                status=first.status,
-                data=combined,
-                headers=dict(first.headers),
-                page_count=page_count,
-            )
+            if attempt == self._max_restarts:
+                raise PaginationError(
+                    f"X-Pages collection reached restart limit: {mismatch}"
+                )
+        raise PaginationError("X-Pages collection ended without a complete result")
