@@ -126,6 +126,39 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
     asyncio.run(scenario())
 
 
+def test_job_result_queue_is_bounded_and_resumes_after_drain(tmp_path: Path) -> None:
+    """Backpressure pauses result publication until the consumer drains the queue."""
+
+    async def scenario() -> None:
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            result_queue_size=1,
+        )
+        job = eve_link.run(
+            [
+                EsiRequest(operation_id="GetStatus"),
+                EsiRequest(operation_id="GetStatus"),
+            ]
+        )
+
+        await asyncio.sleep(0)
+        assert transport.requests.__len__() <= 1
+
+        stream = job.results()
+        first = await stream.__anext__()
+        second = await stream.__anext__()
+        assert first.input_index == 0
+        assert second.input_index == 1
+
+    asyncio.run(scenario())
+
+
 def test_evelink_schema_list_check_and_refresh(tmp_path: Path) -> None:
     """EveLink.schema exposes cache discovery and refresh operations."""
 

@@ -183,6 +183,9 @@ def make_requests(
 
     try:
         results = asyncio.run(execute())
+    except KeyboardInterrupt:
+        typer.echo("Request cancelled.", err=True)
+        raise typer.Exit(code=130) from None
     except Exception as error:
         typer.echo(f"Unable to execute request: {error}", err=True)
         raise typer.Exit(code=1) from error

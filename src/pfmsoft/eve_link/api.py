@@ -248,6 +248,7 @@ class EveLink:
         schema_index: OperationIndex | None = None,
         schema_selection: SchemaSelection | None = None,
         schema_provider: SchemaProvider | None = None,
+        result_queue_size: int = 64,
         transport_owned: bool = False,
         cache_owned: bool = False,
     ) -> None:
@@ -262,6 +263,9 @@ class EveLink:
         self._schema_provider = schema_provider
         self._transport_owned = transport_owned
         self._cache_owned = cache_owned
+        if type(result_queue_size) is not int or result_queue_size <= 0:
+            raise ValueError("result_queue_size must be a positive integer")
+        self._result_queue_size = result_queue_size
         self._loop: asyncio.AbstractEventLoop | None = None
         self._closed = False
         self._jobs: set[EveLinkJob] = set()
@@ -316,7 +320,7 @@ class EveLink:
     ) -> EveLinkJob:
         """Start one single or streamed collection execution job."""
         loop = self._bind_loop()
-        queue: asyncio.Queue[object] = asyncio.Queue()
+        queue: asyncio.Queue[object] = asyncio.Queue(maxsize=self._result_queue_size)
         job = EveLinkJob(loop=loop, task=None, queue=queue)
         task = loop.create_task(self._run_job(input_value, queue, job))
         job._task = task
@@ -334,7 +338,7 @@ class EveLink:
     ) -> EveLinkJob:
         """Start one validation-only job without executing HTTP or cache work."""
         loop = self._bind_loop()
-        queue: asyncio.Queue[object] = asyncio.Queue()
+        queue: asyncio.Queue[object] = asyncio.Queue(maxsize=self._result_queue_size)
         job = EveLinkJob(loop=loop, task=None, queue=queue)
         task = loop.create_task(self._validate_job(input_value, queue, job))
         job._task = task

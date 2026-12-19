@@ -2201,9 +2201,13 @@ is authoritative for later rewrite work until a phase updates the implementation
 - **Implemented:** `validate` supports JSON/JSONL input, JSON/JSONL output,
   `--from/--to`, explicit format overrides, JSON arrays, and the public
   `EveLink.validate(...)` backend.
-- **Missing:** `run` collection behavior, input/result correlation for batch CLI,
-  output-format inference, `--input-format`, complete Ctrl-C status 130 handling,
-  and Rich terminal progress.
+- **Implemented partially:** result queues are bounded and configurable per facade,
+  and `run` normalizes `KeyboardInterrupt` to exit status 130. Full accepted-result
+  cancellation and Ctrl-C integration testing remain incomplete.
+- **Implemented partially:** collection behavior, input/result correlation,
+  output-format inference, `--input-format`, and KeyboardInterrupt status 130
+  exist. Complete Ctrl-C integration, Rich terminal progress, and `--debug`
+  envelope policy remain.
 - **Implemented directly:** `schema` commands replace the removed nested
   `eve-link schema cache` and `eve-link schema util` groups. `schema export`
   is date-specific and does not yet implement `--all`, both raw/dereferenced
