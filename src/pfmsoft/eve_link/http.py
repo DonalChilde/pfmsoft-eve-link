@@ -1,8 +1,10 @@
 """Production HTTP and disk-cache backend adapters."""
 
 import asyncio
+import re
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import msgspec
@@ -62,6 +64,8 @@ class DiskCacheBackend:
     def _encode(self, value: object) -> object:
         if self._serializer is not None:
             return self._serializer(value)
+        if isinstance(value, CachedHttpResponse):
+            return msgspec.msgpack.encode(msgspec.to_builtins(value))
         return msgspec.msgpack.encode(value)
 
     def _decode(self, value: object) -> object:
@@ -69,7 +73,13 @@ class DiskCacheBackend:
             raise CacheBackendError("Cached value is not encoded as bytes")
         if self._deserializer is not None:
             return self._deserializer(value)
-        return msgspec.msgpack.decode(value)
+        decoded = msgspec.msgpack.decode(value)
+        if isinstance(decoded, dict) and "received_at" in decoded:
+            try:
+                return msgspec.convert(decoded, type=CachedHttpResponse)
+            except msgspec.ValidationError:
+                return decoded
+        return decoded
 
     async def get(self, key: str) -> object | None:
         """Read a cache entry without converting an ordinary miss to a failure."""
@@ -110,6 +120,15 @@ class DiskCacheBackend:
     async def close(self) -> None:
         """Close the cache handle."""
         await asyncio.to_thread(self._cache.close)
+
+    async def delete(self, key: str) -> None:
+        """Remove a cache entry."""
+        try:
+            await asyncio.to_thread(self._cache.delete, key)
+        except Exception as error:
+            raise CacheBackendError(
+                f"Unable to remove cache key '{key}': {error}"
+            ) from error
 
 
 class HttpTransportAdapter:
@@ -166,3 +185,223 @@ class HttpTransportAdapter:
     async def close(self) -> None:
         """Close the underlying asynchronous HTTP client."""
         await self._client.aclose()
+
+
+def _headers(headers: dict[str, str]) -> dict[str, str]:
+    return {key.lower(): value for key, value in headers.items()}
+
+
+def _parse_http_date(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        parsed = parsedate_to_datetime(value)
+    except TypeError, ValueError, OverflowError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(UTC)
+
+
+def _cache_policy(
+    headers: dict[str, str],
+    *,
+    received_at: datetime,
+    now: datetime,
+) -> tuple[bool, datetime | None, bool]:
+    """Return cacheable, expiry, and revalidate-every-use policy."""
+    normalized = _headers(headers)
+    cache_control = normalized.get("cache-control", "")
+    directives = {
+        directive.strip().split("=", 1)[0].lower()
+        for directive in cache_control.split(",")
+        if directive.strip()
+    }
+    if "no-store" in directives:
+        return False, None, True
+    if "no-cache" in directives:
+        return (
+            bool(normalized.get("etag") or normalized.get("last-modified")),
+            None,
+            True,
+        )
+    if normalized.get("vary") not in (None, ""):
+        vary = normalized["vary"].strip().lower()
+        if vary != "*" and vary not in ("accept", "accept-encoding"):
+            return False, None, True
+
+    expires = _parse_http_date(normalized.get("expires"))
+    if expires is not None:
+        return True, expires, expires <= now
+
+    max_age_match = re.search(
+        r"(?:^|,)\s*max-age\s*=\s*(\d+)",
+        cache_control,
+        flags=re.IGNORECASE,
+    )
+    if max_age_match:
+        age = 0
+        age_match = re.search(
+            r"(?:^|,)\s*age\s*=\s*(\d+)",
+            normalized.get("age", ""),
+            flags=re.IGNORECASE,
+        )
+        if age_match:
+            age = int(age_match.group(1))
+        seconds = max(0, int(max_age_match.group(1)) - age)
+        expires_at = received_at + timedelta(seconds=seconds)
+        return True, expires_at, expires_at <= now
+
+    validator_available = bool(
+        normalized.get("etag") or normalized.get("last-modified")
+    )
+    return validator_available, None, True
+
+
+class RevalidatingHttpCache:
+    """Use cached entries for freshness and conditional revalidation."""
+
+    def __init__(
+        self,
+        *,
+        transport: HttpTransportAdapter,
+        cache: DiskCacheBackend,
+        retention_seconds: int = 30 * 24 * 60 * 60,
+    ) -> None:
+        """Create a cache revalidation wrapper."""
+        self._transport = transport
+        self._cache = cache
+        self._retention_seconds = retention_seconds
+
+    async def send(self, request: HttpRequest) -> HttpResponse:
+        """Return a fresh cache entry or revalidate a stale entry."""
+        key = f"http:{request.method}:{request.url}"
+        entry_value = await self._cache.get(key)
+        entry: CachedHttpResponse | None
+        if isinstance(entry_value, CachedHttpResponse):
+            entry = entry_value
+        else:
+            entry = None
+
+        now = datetime.now(UTC)
+        if entry is not None:
+            cacheable, expires_at, revalidate = _cache_policy(
+                entry.headers,
+                received_at=entry.received_at,
+                now=now,
+            )
+            if cacheable and not revalidate:
+                return HttpResponse(
+                    status=entry.status,
+                    data=entry.data,
+                    headers=entry.headers,
+                    received_at=entry.received_at,
+                    cache_status="hit",
+                )
+
+            if revalidate:
+                normalized = _headers(entry.headers)
+                if normalized.get("etag") or normalized.get("last-modified"):
+                    conditional = dict(request.headers)
+                    if normalized.get("etag"):
+                        conditional["If-None-Match"] = normalized["etag"]
+                    if normalized.get("last-modified"):
+                        conditional["If-Modified-Since"] = normalized["last-modified"]
+                    request = HttpRequest(
+                        method=request.method,
+                        url=request.url,
+                        headers=conditional,
+                        query=request.query,
+                        body=request.body,
+                    )
+
+        response = await self._transport.send(request)
+        received_at = datetime.now(UTC)
+        if response.status == 304 and entry is not None:
+            merged_headers = dict(entry.headers)
+            merged_headers.update(response.headers)
+            cacheable, expires_at, revalidate = _cache_policy(
+                merged_headers,
+                received_at=received_at,
+                now=received_at,
+            )
+            if "no-cache" in {
+                directive.strip().split("=", 1)[0].lower()
+                for directive in _headers(merged_headers)
+                .get("cache-control", "")
+                .split(",")
+            }:
+                await self._cache.delete(key)
+                return HttpResponse(
+                    status=entry.status,
+                    data=entry.data,
+                    headers=merged_headers,
+                    received_at=received_at,
+                    cache_status="revalidated",
+                )
+            if not cacheable:
+                await self._cache.delete(key)
+                return HttpResponse(
+                    status=entry.status,
+                    data=entry.data,
+                    headers=merged_headers,
+                    received_at=received_at,
+                    cache_status="revalidated",
+                )
+            refreshed = CachedHttpResponse(
+                status=entry.status,
+                headers=merged_headers,
+                data=entry.data,
+                received_at=received_at,
+                expires_at=expires_at,
+            )
+            await self._cache.set(key, refreshed)
+            return HttpResponse(
+                status=refreshed.status,
+                data=refreshed.data,
+                headers=refreshed.headers,
+                received_at=received_at,
+                cache_status="revalidated",
+            )
+
+        if response.status == 304:
+            raise HttpBackendError(
+                "Received 304 without enough cache metadata to revalidate safely"
+            )
+
+        normalized = _headers(response.headers)
+        cacheable, expires_at, _ = _cache_policy(
+            normalized,
+            received_at=received_at,
+            now=received_at,
+        )
+        if response.status in range(200, 300) and cacheable:
+            refreshed = CachedHttpResponse(
+                status=response.status,
+                headers=dict(response.headers),
+                data=response.data,
+                received_at=received_at,
+                expires_at=expires_at,
+            )
+            await self._cache.set(key, refreshed)
+            return HttpResponse(
+                status=response.status,
+                data=response.data,
+                headers=response.headers,
+                received_at=received_at,
+                cache_status="refreshed",
+            )
+        if response.status in range(200, 300) and entry is not None:
+            await self._cache.delete(key)
+        return HttpResponse(
+            status=response.status,
+            data=response.data,
+            headers=response.headers,
+            received_at=received_at,
+            cache_status="not-cacheable",
+        )
+
+    async def close(self) -> None:
+        """Close both owned cache and transport."""
+        await self._cache.close()
+        await self._transport.close()

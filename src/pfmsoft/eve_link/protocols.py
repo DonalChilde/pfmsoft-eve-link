@@ -21,6 +21,8 @@ class HttpResponse(msgspec.Struct, kw_only=True, frozen=True):
     status: int
     data: object
     headers: dict[str, str] = msgspec.field(default_factory=dict)
+    received_at: object | None = None
+    cache_status: str = "miss"
 
 
 @runtime_checkable
@@ -43,6 +45,9 @@ class CacheBackend(Protocol):
 
     async def set(self, key: str, value: object) -> None:
         """Store a value under a key."""
+
+    async def delete(self, key: str) -> None:
+        """Remove a value under a key."""
 
 
 @runtime_checkable

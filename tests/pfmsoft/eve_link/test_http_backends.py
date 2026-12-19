@@ -1,7 +1,7 @@
 """Tests for rewrite HTTP and cache backend adapters."""
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import msgspec
@@ -14,8 +14,9 @@ from pfmsoft.eve_link.http import (
     DiskCacheBackend,
     HttpBackendError,
     HttpTransportAdapter,
+    RevalidatingHttpCache,
 )
-from pfmsoft.eve_link.protocols import HttpRequest
+from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 
 
 def test_disk_cache_round_trips_typed_cached_response(tmp_path: Path) -> None:
@@ -142,6 +143,30 @@ def test_typed_cached_response_round_trips_through_msgspec() -> None:
     assert decoded == entry
 
 
+def test_disk_cache_round_trips_typed_cached_response(tmp_path: Path) -> None:
+    """Disk storage restores the exact CachedHttpResponse type."""
+
+    async def scenario() -> None:
+        cache = DiskCacheBackend(directory=tmp_path / "typed-cache")
+        entry = CachedHttpResponse(
+            status=200,
+            headers={"etag": '"typed"', "cache-control": "max-age=60"},
+            data={"status": "ok"},
+            received_at=datetime.now(UTC),
+            expires_at=datetime.now(UTC),
+        )
+        await cache.set("esi:typed", entry)
+
+        restored = await cache.get("esi:typed")
+
+        assert isinstance(restored, CachedHttpResponse)
+        assert restored.headers["etag"] == '"typed"'
+        assert restored.data == {"status": "ok"}
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
 def test_cache_timeout_is_reported_explicitly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -164,5 +189,130 @@ def test_cache_timeout_is_reported_explicitly(
         with pytest.raises(CacheBackendError, match="Unable to read"):
             await cache.get("esi:status")
         await cache.close()
+
+    asyncio.run(scenario())
+
+
+class _MemoryCache:
+    def __init__(self) -> None:
+        self.values: dict[str, object] = {}
+        self.deleted: list[str] = []
+        self.closed = False
+
+    async def get(self, key: str) -> object | None:
+        return self.values.get(key)
+
+    async def set(self, key: str, value: object) -> None:
+        self.values[key] = value
+
+    async def delete(self, key: str) -> None:
+        self.deleted.append(key)
+        self.values.pop(key, None)
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class _RevalidationTransport:
+    def __init__(self, responses: list[HttpResponse]) -> None:
+        self.responses = iter(responses)
+        self.requests: list[HttpRequest] = []
+
+    async def send(self, request: HttpRequest) -> HttpResponse:
+        self.requests.append(request)
+        return next(self.responses)
+
+    async def close(self) -> None:
+        return None
+
+
+def test_stale_entry_sends_conditional_headers_and_accepts_304() -> None:
+    """A 304 retains the cached body and refreshes retained metadata."""
+
+    async def scenario() -> None:
+        cache = _MemoryCache()
+        entry = CachedHttpResponse(
+            status=200,
+            headers={"etag": '"tag-1"', "cache-control": "max-age=0"},
+            data={"status": "ok"},
+            received_at=datetime.now(UTC),
+        )
+        key = "http:GET:https://esi.evetech.net/status"
+        cache.values[key] = entry
+        transport = _RevalidationTransport(
+            [HttpResponse(status=304, data=None, headers={"etag": '"tag-2"'})]
+        )
+        revalidating = RevalidatingHttpCache(
+            transport=transport,  # type: ignore[arg-type]
+            cache=cache,  # type: ignore[arg-type]
+        )
+
+        response = await revalidating.send(
+            HttpRequest(method="GET", url="https://esi.evetech.net/status")
+        )
+
+        assert transport.requests[0].headers["If-None-Match"] == '"tag-1"'
+        assert response.status == 200
+        assert response.data == {"status": "ok"}
+        assert response.cache_status == "revalidated"
+        assert cache.values[key].headers["etag"] == '"tag-2"'
+
+    asyncio.run(scenario())
+
+
+def test_unusable_304_falls_back_to_full_response() -> None:
+    """A 304 with no cache entry is an explicit cache-metadata failure."""
+
+    async def scenario() -> None:
+        cache = _MemoryCache()
+        transport = _RevalidationTransport(
+            [HttpResponse(status=304, data=None, headers={})]
+        )
+        revalidating = RevalidatingHttpCache(
+            transport=transport,  # type: ignore[arg-type]
+            cache=cache,  # type: ignore[arg-type]
+        )
+
+        with pytest.raises(HttpBackendError, match="304"):
+            await revalidating.send(
+                HttpRequest(method="GET", url="https://esi.evetech.net/status")
+            )
+
+    asyncio.run(scenario())
+
+
+def test_no_store_refresh_removes_existing_entry() -> None:
+    """A successful no-store refresh removes and does not reuse the old entry."""
+
+    async def scenario() -> None:
+        cache = _MemoryCache()
+        key = "http:GET:https://esi.evetech.net/status"
+        cache.values[key] = CachedHttpResponse(
+            status=200,
+            headers={"etag": '"old"', "cache-control": "max-age=3600"},
+            data={"old": True},
+            received_at=datetime.now(UTC) - timedelta(hours=2),
+        )
+        transport = _RevalidationTransport(
+            [
+                HttpResponse(
+                    status=200,
+                    data={"new": True},
+                    headers={"cache-control": "no-store"},
+                )
+            ]
+        )
+        revalidating = RevalidatingHttpCache(
+            transport=transport,  # type: ignore[arg-type]
+            cache=cache,  # type: ignore[arg-type]
+        )
+
+        response = await revalidating.send(
+            HttpRequest(method="GET", url="https://esi.evetech.net/status")
+        )
+
+        assert response.cache_status == "not-cacheable"
+        assert key in cache.deleted
+        assert key not in cache.values
 
     asyncio.run(scenario())
