@@ -23,7 +23,7 @@ def test_cache_doc_writes_atomic_markdown_file(monkeypatch, tmp_path: Path) -> N
     monkeypatch.setattr(
         doc_command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: SimpleNamespace(schema_cache_directory=tmp_path),
+        lambda _ctx: SimpleNamespace(application_directory=tmp_path),
     )
     monkeypatch.setattr(
         doc_command,

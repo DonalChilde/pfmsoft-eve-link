@@ -74,8 +74,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     pagination, caching, authentication, and response metadata.
   - `schema/cache/schema_cache_disk.py` manages compatibility-date and schema JSON files
     in the local application data directory.
-  - `settings.py` remains a compatibility adapter for legacy CLI/schema utilities;
-    rewrite settings resolution lives in `configuration.py`.
+  - `settings.py` was removed; all settings resolution and initialization now live
+    in `configuration.py` and eve-auth 0.5.0 APIs.
   - `cli/main_typer.py` initializes settings and logging, then registers the request,
     schema, and authentication CLI groups.
   - `cli/config.py` contains a reusable rewrite configuration-reset command; it is

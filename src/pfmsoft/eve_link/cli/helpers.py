@@ -5,7 +5,7 @@ from typing import cast
 
 import typer
 
-from pfmsoft.eve_link.settings import SETTINGS_KEY, EsiLinkSettings
+from pfmsoft.eve_link.configuration import SETTINGS_KEY, EveLinkSettings
 
 
 def get_stdin() -> str:
@@ -23,7 +23,7 @@ def get_stdin() -> str:
     return sys.stdin.read()
 
 
-def get_eve_link_settings_from_context(ctx: typer.Context) -> EsiLinkSettings:
+def get_eve_link_settings_from_context(ctx: typer.Context) -> EveLinkSettings:
     """Retrieve the Eve ESI Link settings from the Typer context.
 
     Args:
@@ -32,5 +32,5 @@ def get_eve_link_settings_from_context(ctx: typer.Context) -> EsiLinkSettings:
     Returns:
         The Eve ESI Link settings.
     """
-    settings = cast(EsiLinkSettings, ctx.obj.get(SETTINGS_KEY))
+    settings = cast(EveLinkSettings, ctx.obj.get(SETTINGS_KEY))
     return settings

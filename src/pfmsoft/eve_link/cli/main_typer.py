@@ -1,7 +1,6 @@
 """Main entry point for the Eve ESI Link CLI application."""
 
 import logging
-from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
 
@@ -13,12 +12,15 @@ from rich.console import Console
 from pfmsoft.eve_link import __app_name__, __version__
 from pfmsoft.eve_link.cli import app as main_app
 from pfmsoft.eve_link.cli.helpers import get_eve_link_settings_from_context
+from pfmsoft.eve_link.configuration import (
+    SETTINGS_KEY,
+    initialize_nested_configuration,
+)
 from pfmsoft.eve_link.logging_config import (
     flush_deferred_handler,
     init_deferred_handler,
     setup_logging,
 )
-from pfmsoft.eve_link.settings import SETTINGS_KEY, get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -45,28 +47,32 @@ def default_options(
     """Initialize settings and logging for standalone CLI execution.
 
     Notes:
-        The resolved EsiLinkSettings object is stored in ctx.obj under
-        the eve-esi-link-settings key.
+        The resolved EveLinkSettings object is stored in ctx.obj under
+        the eve-link-settings key.
     """
     if ctx.invoked_subcommand in {"config", "rewrite"}:
         ctx.obj = {}
         return
 
     init_deferred_handler()
-    if application_directory is None:
-        settings = get_settings()
-    else:
-        settings = get_settings(application_directory=application_directory)
+    try:
+        settings, eve_auth_settings = initialize_nested_configuration(
+            application_directory
+        )
+    except Exception as error:
+        typer.echo(f"Unable to initialize application settings: {error}", err=True)
+        raise typer.Exit(code=1) from error
 
-    setup_logging(log_dir=settings.logging_directory)
+    setup_logging(
+        log_dir=settings.application_directory / "logs",
+        log_level=settings.logging.level,
+    )
     flush_deferred_handler()
     ctx.obj = {
         SETTINGS_KEY: settings,
-        AUTH_MANAGER_SETTINGS_KEY: settings.eve_auth_manager_settings,
+        AUTH_MANAGER_SETTINGS_KEY: eve_auth_settings,
     }
-    logger.info(
-        f"Starting {__app_name__} v{__version__} with settings: {asdict(settings)!r}"
-    )
+    logger.info("Starting %s v%s", __app_name__, __version__)
 
 
 app = typer.Typer(

@@ -49,9 +49,10 @@ def update_cache(
     """
     # ctx is an invisible typer context parameter — not documented in help.
     settings = get_eve_link_settings_from_context(ctx)
-    manager = SchemaCacheManager(cache_directory=settings.schema_cache_directory)
+    cache_directory = settings.application_directory / "schema_cache"
+    manager = SchemaCacheManager(cache_directory=cache_directory)
     current_entries = manager.list_entries()
-    provider = SchemaProvider(cache_directory=settings.schema_cache_directory)
+    provider = SchemaProvider(cache_directory=cache_directory)
 
     import asyncio
 

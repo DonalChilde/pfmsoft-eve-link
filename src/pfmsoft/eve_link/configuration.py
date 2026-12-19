@@ -27,6 +27,7 @@ from pfmsoft.eve_link.snippets import toml_config
 
 _APPLICATION_DIRECTORY_ENV = "PFMSOFT_EVE_LINK_APPLICATION_DIRECTORY"
 _LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+SETTINGS_KEY = "pfmsoft-eve-link-settings"
 
 
 def _normalize_logging_level(value: object) -> str:

@@ -55,7 +55,9 @@ def clear_cache(
         raise typer.Exit(code=1)
 
     settings = get_eve_link_settings_from_context(ctx)
-    manager = SchemaCacheManager(cache_directory=settings.schema_cache_directory)
+    manager = SchemaCacheManager(
+        cache_directory=settings.application_directory / "schema_cache"
+    )
 
     if all_dates:
         deleted = manager.clear_all()

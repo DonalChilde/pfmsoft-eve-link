@@ -28,7 +28,7 @@ def test_cache_clear_all_reports_count(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         clear_command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: SimpleNamespace(schema_cache_directory=tmp_path),
+        lambda _ctx: SimpleNamespace(application_directory=tmp_path),
     )
     monkeypatch.setattr(
         clear_command, "SchemaCacheManager", lambda **_kwargs: Manager()
@@ -54,7 +54,7 @@ def test_cache_list_outputs_markdown_table(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         list_command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: SimpleNamespace(schema_cache_directory=tmp_path),
+        lambda _ctx: SimpleNamespace(application_directory=tmp_path),
     )
     monkeypatch.setattr(list_command, "SchemaCacheManager", lambda **_kwargs: Manager())
 

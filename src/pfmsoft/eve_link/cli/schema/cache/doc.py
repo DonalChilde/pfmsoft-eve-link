@@ -75,7 +75,9 @@ def doc_cache(
     """
     # ctx is an invisible typer context parameter — not documented in help.
     settings = get_eve_link_settings_from_context(ctx)
-    manager = SchemaCacheManager(cache_directory=settings.schema_cache_directory)
+    manager = SchemaCacheManager(
+        cache_directory=settings.application_directory / "schema_cache"
+    )
 
     try:
         available_dates = [entry.compatibility_date for entry in manager.list_entries()]

@@ -9,13 +9,10 @@ from typing import Any, TypedDict
 from httpx2 import Client
 from whenever import Instant
 
-from pfmsoft.eve_link.settings import (
-    COMPATIBILITY_DATES_URL,
-    ESI_SCHEMA_CHANGELOG_URL,
-    ESI_SCHEMA_URL,
-)
-
 logger = logging.getLogger(__name__)
+COMPATIBILITY_DATES_URL = "https://esi.evetech.net/meta/compatibility-dates"
+ESI_SCHEMA_URL = "https://esi.evetech.net/meta/openapi.json"
+ESI_SCHEMA_CHANGELOG_URL = "https://esi.evetech.net/meta/changelog"
 
 
 @dataclass(slots=True, kw_only=True, frozen=True)

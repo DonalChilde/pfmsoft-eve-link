@@ -101,7 +101,9 @@ def generate_request_builders_command(
             typer.echo(f"Failed to read input file - {e}", err=True)
             raise typer.Exit(code=1) from e
     else:
-        manager = SchemaCacheManager(cache_directory=settings.schema_cache_directory)
+        manager = SchemaCacheManager(
+            cache_directory=settings.application_directory / "schema_cache"
+        )
         if compatibility_date is None:
             esi_schema = manager.latest_schema()
         else:

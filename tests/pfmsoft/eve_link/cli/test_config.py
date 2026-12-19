@@ -151,10 +151,14 @@ def test_standalone_reset_bypasses_legacy_initialization(
     config = app_dir / "config.toml"
     config.write_text("invalid = [", encoding="utf-8")
 
-    def unexpected_settings(*, application_directory: Path | None = None) -> object:
+    def unexpected_settings(_application_directory: str | Path | None = None) -> object:
         raise AssertionError("legacy settings initialization ran")
 
-    monkeypatch.setattr(main_typer, "get_settings", unexpected_settings)
+    monkeypatch.setattr(
+        main_typer,
+        "initialize_nested_configuration",
+        unexpected_settings,
+    )
     result = runner.invoke(
         standalone_app,
         ["--application-directory", str(app_dir), "config", "reset", "--force"],

@@ -4,10 +4,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import typer
 
 from pfmsoft.eve_link.cli import helpers
-from pfmsoft.eve_link.settings import SETTINGS_KEY, EsiLinkSettings, get_settings
+from pfmsoft.eve_link.configuration import (
+    SETTINGS_KEY,
+    EveLinkSettings,
+    LoggingSettings,
+    SchedulerSettings,
+)
 
 
 class _FakeStdin:
@@ -65,10 +69,13 @@ class _FakeSchemaManager:
 
 
 @pytest.fixture
-def settings(tmp_path: Path) -> EsiLinkSettings:
+def settings(tmp_path: Path) -> EveLinkSettings:
     """Build EsiLink settings rooted in the pytest temp directory."""
-    application_directory = tmp_path / "app"
-    return get_settings(application_directory=application_directory)
+    return EveLinkSettings(
+        application_directory=tmp_path / "app",
+        scheduler=SchedulerSettings(),
+        logging=LoggingSettings(),
+    )
 
 
 def test_get_stdin_reads_non_interactive_input(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -89,7 +96,7 @@ def test_get_stdin_rejects_interactive_terminal(
 
 
 def test_get_eve_link_settings_from_context_returns_stored_settings(
-    settings: EsiLinkSettings,
+    settings: EveLinkSettings,
 ) -> None:
     """Read the app settings from the Typer context object."""
     ctx = SimpleNamespace(obj={SETTINGS_KEY: settings})
