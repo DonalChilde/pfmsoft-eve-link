@@ -2355,6 +2355,8 @@ rewrite remain to be implemented.
 - [ ] Require confirmation and a non-destructive backup before resetting only the
   current app's configuration; support `--force` without skipping the backup.
 - [ ] Implement strict JSON decode and encode boundaries.
+- [x] Add recursive server-error JSON redaction for authorization-like keys,
+  preserve JSON null/nested objects, and return None for non-JSON values.
 - [x] Add requestBody required/omitted/null and base array/primitive/object
   validation to the rewrite parameter validator.
 - [ ] Rebuild typed schema operation indexes.

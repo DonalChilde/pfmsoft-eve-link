@@ -232,3 +232,34 @@ def test_tagged_result_can_be_decoded() -> None:
     assert msgspec.json.decode(msgspec.json.encode(decoded)) == msgspec.json.decode(
         encoded
     )
+
+
+def test_server_error_redaction_is_recursive_and_preserves_json_null() -> None:
+    """Authorization-like keys are redacted at every nested level."""
+    from pfmsoft.eve_link.redaction import redact_server_error
+
+    value = {
+        "error": "denied",
+        "Authorization": "Bearer secret",
+        "nested": {
+            "authorization": "secret",
+            "null": None,
+            "items": [{"X-Api-Key": "key", "safe": True}],
+        },
+    }
+
+    redacted = redact_server_error(value)
+
+    assert redacted["Authorization"] == "[REDACTED]"
+    assert redacted["nested"]["authorization"] == "[REDACTED]"
+    assert redacted["nested"]["null"] is None
+    assert redacted["nested"]["items"][0]["X-Api-Key"] == "[REDACTED]"
+    assert redacted["nested"]["items"][0]["safe"] is True
+
+
+def test_server_error_redaction_rejects_non_json_values() -> None:
+    """Non-JSON response values are not exposed as server_error."""
+    from pfmsoft.eve_link.redaction import redact_server_error
+
+    assert redact_server_error("plain text") is None
+    assert redact_server_error(b"bytes") is None

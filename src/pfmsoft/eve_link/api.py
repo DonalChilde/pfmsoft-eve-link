@@ -36,6 +36,7 @@ from pfmsoft.eve_link.protocols import (
     PaginationBackend,
     RateLimitBackend,
 )
+from pfmsoft.eve_link.redaction import redact_server_error
 from pfmsoft.eve_link.request_runtime import build_runtime_http_request
 from pfmsoft.eve_link.schema.operation_index import OperationIndex
 from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
@@ -891,6 +892,7 @@ class EveLink:
                         code=code,
                         message=str(error) or error.__class__.__name__,
                         http_status=None,
+                        server_error=None if code == "http_error" else msgspec.UNSET,
                     )
                 ),
             )
@@ -969,6 +971,7 @@ class EveLink:
                         code="rate_limit_error",
                         message=message,
                         http_status=response.status,
+                        server_error=redact_server_error(response.data),
                     )
                 ),
                 warnings=warnings,
