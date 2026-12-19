@@ -1,0 +1,114 @@
+"""Schema-to-transport request construction for the eve-link rewrite."""
+
+import hashlib
+from dataclasses import dataclass
+from typing import cast
+from urllib.parse import quote
+
+import msgspec
+
+from pfmsoft.eve_link.models import EsiRequest
+from pfmsoft.eve_link.protocols import HttpRequest
+from pfmsoft.eve_link.schema.operation_index import (
+    OperationIndex,
+    ParameterMetadata,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeHttpRequest:
+    """A normalized HTTP request and deterministic logical cache key."""
+
+    http: HttpRequest
+    cache_key: str
+
+    @property
+    def method(self) -> str:
+        """Return the HTTP method."""
+        return self.http.method
+
+    @property
+    def url(self) -> str:
+        """Return the fully resolved URL."""
+        return self.http.url
+
+    @property
+    def query(self) -> dict[str, object]:
+        """Return effective query values."""
+        return self.http.query
+
+
+def _parameter_value(
+    value: object,
+    *,
+    parameter: ParameterMetadata,
+) -> str:
+    if parameter.location == "query" and isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        separator = "," if parameter.explode else "|"
+        return separator.join(
+            str(item).lower() if isinstance(item, bool) else str(item) for item in value
+        )
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def build_runtime_http_request(
+    request: EsiRequest,
+    *,
+    index: OperationIndex,
+) -> RuntimeHttpRequest:
+    """Build one transport request and cache key from a parameterized request."""
+    operation = index.operations.get(request.operation_id)
+    if operation is None:
+        raise ValueError("Unknown operation identifier")
+
+    path_parameters = cast(
+        dict[str, object],
+        {}
+        if isinstance(request.path_parameters, msgspec.UnsetType)
+        else request.path_parameters,
+    )
+    query_parameters = cast(
+        dict[str, object],
+        {}
+        if isinstance(request.query_parameters, msgspec.UnsetType)
+        else request.query_parameters,
+    )
+
+    url = operation.path
+    for name, value in path_parameters.items():
+        url = url.replace("{" + name + "}", quote(str(value), safe=""))
+
+    if "{" in url:
+        raise ValueError("Missing path parameter")
+
+    effective_query: dict[str, object] = {}
+    for parameter in operation.parameters:
+        if parameter.location != "query" or parameter.name == "page":
+            continue
+        if parameter.name in query_parameters:
+            effective_query[parameter.name] = _parameter_value(
+                query_parameters[parameter.name], parameter=parameter
+            )
+        elif "default" in parameter.schema:
+            effective_query[parameter.name] = _parameter_value(
+                parameter.schema["default"], parameter=parameter
+            )
+
+    resolved_url = f"https://esi.evetech.net/latest{url}"
+    encoded_query = "&".join(
+        f"{name}={quote(str(value), safe='')}"
+        for name, value in sorted(effective_query.items())
+    )
+    logical_key = f"{operation.method}:{url}|{encoded_query}"
+    cache_key = "eve-link:" + hashlib.sha256(logical_key.encode()).hexdigest()
+
+    return RuntimeHttpRequest(
+        http=HttpRequest(
+            method=operation.method,
+            url=resolved_url,
+            query=effective_query,
+        ),
+        cache_key=cache_key,
+    )

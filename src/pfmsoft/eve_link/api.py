@@ -16,6 +16,7 @@ from pfmsoft.eve_link.models import (
     EsiDetails,
     EsiError,
     EsiFailure,
+    EsiInvalid,
     EsiRequest,
     EsiResult,
     EsiSuccess,
@@ -30,6 +31,9 @@ from pfmsoft.eve_link.protocols import (
     HttpTransport,
     PaginationBackend,
 )
+from pfmsoft.eve_link.request_runtime import build_runtime_http_request
+from pfmsoft.eve_link.schema.operation_index import OperationIndex
+from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
 
 _END = object()
 
@@ -115,6 +119,7 @@ class EveLink:
         cache: CacheBackend | None = None,
         auth: AuthBackend | None = None,
         paginator: PaginationBackend | None = None,
+        schema_index: OperationIndex | None = None,
         transport_owned: bool = False,
         cache_owned: bool = False,
     ) -> None:
@@ -124,6 +129,7 @@ class EveLink:
         self._cache = cache
         self._auth = auth
         self._paginator = paginator
+        self._schema_index = schema_index
         self._transport_owned = transport_owned
         self._cache_owned = cache_owned
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -226,11 +232,35 @@ class EveLink:
             )
 
         operation_id = request.operation_id
-        http_request = HttpRequest(
-            method="GET",
-            url=f"https://esi.evetech.net/latest/{operation_id}",
-        )
-        cache_key = f"eve-link:http:GET:{http_request.url}"
+        if self._schema_index is not None:
+            errors = validate_request_parameters(request, index=self._schema_index)
+            if errors:
+                return EsiResult(
+                    input_index=input_index,
+                    request=msgspec.to_builtins(request),
+                    result=EsiInvalid(errors=errors),
+                )
+            try:
+                runtime = build_runtime_http_request(request, index=self._schema_index)
+            except Exception as error:
+                return EsiResult(
+                    input_index=input_index,
+                    request=msgspec.to_builtins(request),
+                    result=EsiFailure(
+                        error=EsiError(
+                            code="validation_error",
+                            message=str(error) or error.__class__.__name__,
+                        )
+                    ),
+                )
+            http_request = runtime.http
+            cache_key = runtime.cache_key
+        else:
+            http_request = HttpRequest(
+                method="GET",
+                url=f"https://esi.evetech.net/latest/{operation_id}",
+            )
+            cache_key = f"eve-link:http:GET:{http_request.url}"
         received_at = datetime.now(UTC)
         started = asyncio.get_running_loop().time()
         try:

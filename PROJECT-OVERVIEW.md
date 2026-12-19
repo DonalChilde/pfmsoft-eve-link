@@ -35,6 +35,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   - `http.py` provides diskcache-oxide and httpx2 backend adapters with explicit
     storage errors, typed cached responses, redirect-disabled HTTP, and 60-second
     transport deadlines.
+  - `request_runtime.py` converts validated schema operations into transport URLs,
+    effective query values, and deterministic cache keys.
   - `snippets/` contains externally maintained code snippets. Do not edit files in
     this package without explicit permission.
   - `models.py` contains in-progress rewrite request and result models.

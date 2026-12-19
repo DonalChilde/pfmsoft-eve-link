@@ -2287,6 +2287,8 @@ rewrite remain to be implemented.
   current app's configuration; support `--force` without skipping the backup.
 - [ ] Implement strict JSON decode and encode boundaries.
 - [ ] Rebuild typed schema operation indexes.
+- [x] Add schema parameter validation and runtime URL/query construction to EveLink.run()
+  when a selected OperationIndex is supplied.
 - [ ] Define schema-derived pagination and rate-limit metadata.
 - [ ] Add compatibility-date and latest-schema public operations.
 - [ ] Resolve each request's schema selector and retain its resolved date for the

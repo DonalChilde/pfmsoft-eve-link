@@ -12,9 +12,10 @@ from pfmsoft.eve_link.configuration import (
     LoggingSettings,
     SchedulerSettings,
 )
-from pfmsoft.eve_link.models import EsiFailure, EsiRequest, EsiSuccess
+from pfmsoft.eve_link.models import EsiFailure, EsiInvalid, EsiRequest, EsiSuccess
 from pfmsoft.eve_link.pagination import PaginationError
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
+from pfmsoft.eve_link.schema.operation_index import build_operation_index
 
 
 class _FakeTransport:
@@ -202,5 +203,74 @@ def test_pagination_failure_is_request_failure(tmp_path: Path) -> None:
         assert isinstance(results[0].result, EsiFailure)
         assert results[0].result.error.code == "pagination_error"
         assert results[0].result.error.message == "page 2 failed"
+
+    asyncio.run(scenario())
+
+
+def test_run_validates_against_schema_index_and_uses_runtime_url(
+    tmp_path: Path,
+) -> None:
+    """Supplied schema metadata validates and resolves requests before send."""
+
+    async def scenario() -> None:
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/markets/{region_id}/orders": {
+                        "get": {
+                            "operationId": "GetOrders",
+                            "parameters": [
+                                {
+                                    "name": "region_id",
+                                    "in": "path",
+                                    "required": True,
+                                    "schema": {"type": "integer"},
+                                },
+                                {
+                                    "name": "type_id",
+                                    "in": "query",
+                                    "required": True,
+                                    "schema": {"type": "integer"},
+                                },
+                            ],
+                            "responses": {"200": {"description": "Orders"}},
+                        }
+                    }
+                },
+            }
+        )
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            schema_index=index,
+        )
+
+        invalid = eve_link.run(
+            EsiRequest(operation_id="GetOrders", path_parameters={"region_id": "bad"})
+        )
+        invalid_results = [result async for result in invalid.results()]
+        assert isinstance(invalid_results[0].result, EsiInvalid)
+
+        valid = eve_link.run(
+            EsiRequest(
+                operation_id="GetOrders",
+                path_parameters={"region_id": 10000002},
+                query_parameters={"type_id": 34},
+            )
+        )
+        valid_results = [result async for result in valid.results()]
+        assert isinstance(valid_results[0].result, EsiSuccess)
+        assert (
+            transport.requests[-1].url
+            == "https://esi.evetech.net/latest/markets/10000002/orders"
+        )
+        assert transport.requests[-1].query == {"type_id": "34"}
 
     asyncio.run(scenario())
