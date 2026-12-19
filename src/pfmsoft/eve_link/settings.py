@@ -7,10 +7,9 @@ from uuid import NAMESPACE_DNS, uuid5
 
 from pfmsoft.eve_auth_manager.settings import EveAuthManagerSettings
 from pfmsoft.eve_auth_manager.settings import get_settings as get_auth_manager_settings
-from pydantic_settings import BaseSettings, SettingsConfigDict
-from typer import get_app_dir
 
 from pfmsoft.eve_link import __app_name__, __url__, __version__
+from pfmsoft.eve_link.configuration import get_settings as get_rewrite_settings
 
 logger = logging.getLogger(__name__)
 # Typical application settings
@@ -43,18 +42,6 @@ class EsiLinkSettings:
     time_period: float = 1.0
 
 
-class EsiLinkSettingsPydantic(BaseSettings):
-    """Pydantic-based configuration settings for the Eve ESI Link application."""
-
-    model_config = SettingsConfigDict(
-        env_prefix=ENV_PREFIX,
-        env_file=(".env", ".env.dev"),
-        env_file_encoding="utf-8",
-    )
-
-    application_directory: Path = Path(get_app_dir(__app_name__)).resolve()
-
-
 def get_settings(
     application_directory: Path | None = None,
 ) -> EsiLinkSettings:
@@ -70,10 +57,8 @@ def get_settings(
     Raises:
         ValueError: If the provided application directory exists but is not a directory.
     """
-    if application_directory is None:
-        # If the application directory is not provided, use the value from the Pydantic
-        # settings model. This allows for environment variable overrides and .env file loading.
-        application_directory = EsiLinkSettingsPydantic().application_directory
+    rewrite_settings = get_rewrite_settings(application_directory)
+    application_directory = rewrite_settings.application_directory
     application_directory = application_directory.expanduser().resolve()
     if application_directory.exists() and not application_directory.is_dir():
         raise ValueError(

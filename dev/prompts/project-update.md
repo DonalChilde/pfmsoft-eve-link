@@ -2268,7 +2268,8 @@ rewrite remain to be implemented.
 - [x] Add initial EveLink facade, job, progress, error, and HTTP/cache/auth protocol
   boundaries with a fake-transport single-request slice.
 - [x] Add initial diskcache-oxide cache and httpx2 transport adapters.
-- [ ] Replace eve-link's Pydantic models and direct pydantic-settings usage.
+- [x] Replace eve-link's direct Pydantic models and pydantic-settings usage with
+  msgspec, stdlib JSON, and rewrite settings resolution.
 - [ ] Add python-dotenv application-directory resolution and typed msgspec TOML
   settings, with explicit validation and documented precedence.
 - [ ] Reuse and adapt the provenance-tracked TOML configuration snippet for loading,

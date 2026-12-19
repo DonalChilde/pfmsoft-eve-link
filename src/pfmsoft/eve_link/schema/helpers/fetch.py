@@ -1,12 +1,12 @@
 """Module for fetching the ESI OpenAPI schema and compatibility dates."""
 
+import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, TypedDict
 
 from httpx2 import Client
-from pydantic import RootModel
 from whenever import Instant
 
 from pfmsoft.eve_link.settings import (
@@ -32,20 +32,26 @@ class TimestampedSchema:
     @classmethod
     def deserialize(cls, json_string: str) -> TimestampedSchema:
         """Deserialize a JSON string into a TimestampedSchema instance."""
-        value = TimestampedSchemaRoot.model_validate_json(json_string).root
-        return value
+        value = json.loads(json_string)
+        if not isinstance(value, dict):
+            raise ValueError("Invalid timestamped schema JSON")
+        schema = value.get("schema")
+        timestamp = value.get("timestamp")
+        if not isinstance(schema, dict) or not isinstance(timestamp, str):
+            raise ValueError("Invalid timestamped schema JSON")
+        return cls(schema=schema, timestamp=timestamp)
 
     def serialize(self, indent: int | None = None) -> str:
         """Serialize the TimestampedSchema instance into a JSON string."""
-        return TimestampedSchemaRoot(root=self).model_dump_json(indent=indent)
+        return json.dumps(
+            {"schema": self.schema, "timestamp": self.timestamp},
+            indent=indent,
+        )
 
     @property
     def timestamp_instant(self) -> Instant:
         """Return the timestamp as an Instant object."""
         return Instant.parse_iso(self.timestamp)
-
-
-TimestampedSchemaRoot = RootModel[TimestampedSchema]
 
 
 @dataclass(slots=True, kw_only=True, frozen=True)
@@ -61,22 +67,34 @@ class TimestampedCompatibilityDates:
     @classmethod
     def deserialize(cls, json_string: str) -> TimestampedCompatibilityDates:
         """Deserialize a JSON string into a TimestampedCompatibilityDates instance."""
-        value = TimestampedCompatibilityDatesRoot.model_validate_json(json_string).root
-        return value
+        value = json.loads(json_string)
+        if not isinstance(value, dict):
+            raise ValueError("Invalid compatibility-dates JSON")
+        compatibility_dates = value.get("compatibility_dates")
+        timestamp = value.get("timestamp")
+        if not isinstance(compatibility_dates, list) or not isinstance(timestamp, str):
+            raise ValueError("Invalid compatibility-dates JSON")
+        if not all(isinstance(item, str) for item in compatibility_dates):
+            raise ValueError("Invalid compatibility-dates JSON")
+        return cls(
+            compatibility_dates=tuple(compatibility_dates),
+            timestamp=timestamp,
+        )
 
     def serialize(self, indent: int | None = None) -> str:
         """Serialize the TimestampedCompatibilityDates instance into a JSON string."""
-        return TimestampedCompatibilityDatesRoot(root=self).model_dump_json(
-            indent=indent
+        return json.dumps(
+            {
+                "compatibility_dates": list(self.compatibility_dates),
+                "timestamp": self.timestamp,
+            },
+            indent=indent,
         )
 
     @property
     def timestamp_instant(self) -> Instant:
         """Return the timestamp as an Instant object."""
         return Instant.parse_iso(self.timestamp)
-
-
-TimestampedCompatibilityDatesRoot = RootModel[TimestampedCompatibilityDates]
 
 
 def fetch_schema(

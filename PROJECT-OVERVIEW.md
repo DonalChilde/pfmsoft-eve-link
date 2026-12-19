@@ -8,12 +8,12 @@ resolve operations, validate inputs, add compatibility-date and language headers
 handle authenticated and paged requests, and produce successful or failed response
 objects.
 
-The main user-facing entry point is `eve-link`. The package can also be reused
-programmatically through `EsiLink`, `SimpleRequests`, `EsiRequest`, `EsiRequestGroup`,
-`EsiSchema`, and settings helpers exported from `pfmsoft.eve_link`.
+The main user-facing entry point is `eve-link`. The rewrite public API exposes
+`EveLink`, `EsiRequest`, `EsiResult`, `EsiSuccess`, `EsiFailure`, progress snapshots,
+and protocol-based HTTP/cache/auth backends from `pfmsoft.eve_link`.
 
 Python 3.15 or newer is authoritative in `pyproject.toml`; the package uses modern
-typing, dataclasses, async context managers, Pydantic models, and Google-style
+typing, dataclasses, msgspec models, async context managers, and Google-style
 docstrings.
 
 ## Repository URL
@@ -70,20 +70,12 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     without recursively expanding schemas.
   - Complete rewrite request validation and server-error redaction are not yet
     implemented.
-  - `esi_link.py` contains `EsiLink`, the async request executor, and `SimpleRequests`,
-    a convenience wrapper for one-off or short-lived scripts.
-  - `esi_request/models.py` defines request, runtime-request, response, and request-group
-    dataclasses and their Pydantic serialization roots.
-  - `esi_request/runtime_builder.py` converts a validated `EsiRequest` plus `EsiSchema`
-    into a runtime URL, HTTP method, headers, query parameters, cache key, and rate-limit
-    key.
-  - `esi_request/validate.py` validates requests against operation-specific schema rules.
   - `schema/models.py` dereferences and indexes ESI OpenAPI schemas for operation lookup,
     pagination, caching, authentication, and response metadata.
   - `schema/cache/schema_cache_disk.py` manages compatibility-date and schema JSON files
     in the local application data directory.
-  - `settings.py` builds application, logging, schema-cache, authentication, and HTTP
-    request settings from environment variables and `.env` files.
+  - `settings.py` remains a compatibility adapter for legacy CLI/schema utilities;
+    rewrite settings resolution lives in `configuration.py`.
   - `cli/main_typer.py` initializes settings and logging, then registers the request,
     schema, and authentication CLI groups.
   - `cli/config.py` contains a reusable rewrite configuration-reset command; it is
@@ -117,8 +109,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
 - `pfmsoft-eve-snippets` is no longer a direct project dependency; rewrite-owned
   HTTP, JSON, downtime, and file helpers replace its direct use.
 - `httpx2` supplies the HTTP client used by schema and request operations.
-- `pydantic` and `pydantic-settings` support serialized models and environment-backed
-  settings.
+- Pydantic and pydantic-settings are not direct eve-link dependencies. Pydantic may
+  remain transitively available through the Typer dependency.
 - `typer` and `rich` implement the CLI and console output.
 - `jinja2`, `pyyaml`, `whenever`, and `mdformat` support schema processing,
   serialization, time handling, and generated documentation.

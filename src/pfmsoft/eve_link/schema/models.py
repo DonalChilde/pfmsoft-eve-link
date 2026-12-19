@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Self, TypedDict, cast
 
-from pydantic import RootModel
 from whenever import Instant
 
 from pfmsoft.eve_link.helpers.resolve_json_ref import resolve_internal_refs
@@ -103,8 +102,7 @@ class SchemaOperation:
     def responses_200(self) -> dict[str, Any]:
         """Extract the response schema from the operation object, if present."""
         success_responses = (
-            self.operation_schema
-            .get("responses", {})
+            self.operation_schema.get("responses", {})
             .get("200", {})
             .get("content", {})
             .get("application/json", {})
@@ -174,9 +172,6 @@ class EsiSchemaTD(TypedDict):
     timestamp: str | None
 
 
-EsiSchemaTDRoot = RootModel[EsiSchemaTD]
-
-
 @dataclass(slots=True, kw_only=True)
 class EsiSchema:
     """Represents the schema payload used for operation-level lookups.
@@ -221,13 +216,31 @@ class EsiSchema:
         - dereferenced_schema
         - timestamp
         """
-        return EsiSchemaRoot(root=self).model_dump_json(indent=indent)
+        import json
+
+        return json.dumps(
+            {
+                "dereferenced_schema": self.dereferenced_schema,
+                "timestamp": self.timestamp,
+            },
+            indent=indent,
+        )
 
     @classmethod
     def deserialize(cls, json_str: str) -> EsiSchema:
         """Deserialize an EsiSchema compatible JSON string into an EsiSchema instance."""
-        model = EsiSchemaRoot.model_validate_json(json_str).root
-        return model
+        import json
+
+        value = json.loads(json_str)
+        if not isinstance(value, dict):
+            raise ValueError("Invalid EsiSchema JSON envelope")
+        dereferenced_schema = value.get("dereferenced_schema")
+        timestamp = value.get("timestamp")
+        if not isinstance(dereferenced_schema, dict):
+            raise ValueError("Invalid dereferenced schema")
+        if timestamp is not None and not isinstance(timestamp, str):
+            raise ValueError("Invalid schema timestamp")
+        return cls(dereferenced_schema=dereferenced_schema, timestamp=timestamp)
 
     def _build_schema_operations(self) -> None:
         """Build the schema operations dictionary from the dereferenced schema."""
@@ -321,13 +334,9 @@ class EsiSchema:
     def content_languages(self) -> set[str]:
         """Get the content languages supported by the ESI API from the schema."""
         return set(
-            self.dereferenced_schema
-            .get("components", {})
+            self.dereferenced_schema.get("components", {})
             .get("headers", {})
             .get("ContentLanguage", {})
             .get("schema", {})
             .get("enum", [])
         )
-
-
-EsiSchemaRoot = RootModel[EsiSchema]
