@@ -2409,6 +2409,8 @@ rewrite remain to be implemented.
   cooldown wait totals for per-job diagnostics.
 - [x] Attach the first 420/429 warning to the affected EsiResult and keep later
   occurrences in job progress counts only.
+- [x] Enforce no-retry behavior for 420/429 and a one-minute route fallback for
+  unidentified 429 responses without usable Retry-After.
 - [ ] Implement and test persistent, atomic local rate-limit state shared across
   CLI and API invocations using the same compatible cache, including cooldowns and
   explicit storage errors.

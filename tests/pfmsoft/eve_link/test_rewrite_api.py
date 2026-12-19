@@ -150,6 +150,73 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
     asyncio.run(scenario())
 
 
+def test_429_without_retry_after_uses_one_minute_fallback(tmp_path: Path) -> None:
+    """Unidentified 429 responses apply a one-minute route cooldown."""
+
+    async def scenario() -> None:
+        class LimitedTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(status=429, data=None, headers={})
+
+        rate_limit = _FakeRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=LimitedTransport(),
+            rate_limit=rate_limit,
+        )
+
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ]
+
+        assert isinstance(results[0].result, EsiFailure)
+        assert len(rate_limit.cooldowns) == 1
+        bucket, deadline = rate_limit.cooldowns[0]
+        assert bucket == "esi:public:GetStatus"
+        assert deadline > datetime.now(UTC)
+
+    asyncio.run(scenario())
+
+
+def test_429_and_420_do_not_consume_retry_budget(tmp_path: Path) -> None:
+    """420/429 responses fail immediately and never trigger a retry send."""
+
+    async def scenario() -> None:
+        class LimitedTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                status = 429 if len(self.requests) == 1 else 420
+                return HttpResponse(status=status, data=None, headers={})
+
+        transport = LimitedTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=_FakeRateLimit(),
+        )
+
+        job = eve_link.run(EsiRequest(operation_id="GetStatus"))
+        results = [result async for result in job.results()]
+
+        assert len(transport.requests) == 1
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.http_status == 429
+
+    asyncio.run(scenario())
+
+
 def test_first_429_result_has_warning_and_repeated_counts_aggregate(
     tmp_path: Path,
 ) -> None:

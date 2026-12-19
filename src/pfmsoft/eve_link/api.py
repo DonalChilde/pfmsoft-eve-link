@@ -857,6 +857,25 @@ class EveLink:
                             )
                         ),
                     )
+            elif response.status == 429 and self._rate_limit is not None:
+                fallback = datetime.now(UTC) + timedelta(seconds=60)
+                try:
+                    await self._rate_limit.set_cooldown(
+                        bucket=bucket,
+                        deadline=fallback,
+                    )
+                except Exception as error:
+                    return EsiResult(
+                        input_index=input_index,
+                        request=msgspec.to_builtins(request),
+                        result=EsiFailure(
+                            error=EsiError(
+                                code="rate_limit_error",
+                                message=str(error) or error.__class__.__name__,
+                                http_status=response.status,
+                            )
+                        ),
+                    )
             if response.status == 420 and deadline is None:
                 message = "420 response has no valid error-limit reset"
             elif response.status == 429:
