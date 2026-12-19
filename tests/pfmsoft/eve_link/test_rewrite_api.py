@@ -954,6 +954,56 @@ def test_job_failure_is_visible_with_full_result_queue(
     asyncio.run(scenario())
 
 
+def test_facade_close_preserves_open_job_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closing the facade cancels work without discarding an open job's results."""
+
+    async def scenario() -> None:
+        started = asyncio.Event()
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            transport_owned=True,
+            result_queue_size=1,
+        )
+
+        async def execute(
+            submitted: object, input_index: int, *, job: object
+        ) -> EsiResult:
+            if input_index == 0:
+                return EsiResult(
+                    input_index=input_index, request=None, result=EsiValid()
+                )
+            started.set()
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+        monkeypatch.setattr(eve_link, "_execute_one", execute)
+        job = eve_link.run(
+            [EsiRequest(operation_id="one"), EsiRequest(operation_id="two")]
+        )
+        await started.wait()
+        await asyncio.wait_for(eve_link.close(), timeout=1)
+        assert transport.closed
+
+        async def collect() -> list[EsiResult]:
+            return [result async for result in job.results()]
+
+        results = await asyncio.wait_for(collect(), timeout=1)
+        assert [result.input_index for result in results] == [0, 1]
+        assert isinstance(results[1].result, EsiFailure)
+        assert results[1].result.error.code == "cancelled"
+        await job.close()
+
+    asyncio.run(scenario())
+
+
 def test_evelink_schema_list_check_and_refresh(tmp_path: Path) -> None:
     """EveLink.schema exposes cache discovery and refresh operations."""
 

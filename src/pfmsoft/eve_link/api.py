@@ -1086,11 +1086,11 @@ class EveLink:
         )
 
     async def close(self) -> None:
-        """Close active jobs and resources owned by this facade."""
+        """Cancel active jobs and close resources owned by this facade."""
         if self._closed:
             return
         self._closed = True
-        await asyncio.gather(*(job.close() for job in self._jobs))
+        await asyncio.gather(*(job.cancel() for job in self._jobs))
         if self._transport_owned:
             await self._transport.close()
         if self._cache_owned and self._cache is not None:
