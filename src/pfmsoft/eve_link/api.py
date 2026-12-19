@@ -212,6 +212,9 @@ class EveLinkJob:
         self._loop = loop
         self._task = task
         self._queue = queue
+        self._result_slots = asyncio.Semaphore(queue.maxsize - 2)
+        self._terminal_enqueued = False
+        self._terminal_consumed = False
         self._stream_consumers = 0
         self._closed = False
         self._progress = ProgressSnapshot()
@@ -227,30 +230,30 @@ class EveLinkJob:
     async def cancel(self) -> None:
         """Request cancellation and wait for job cleanup."""
         if self._task is not None:
-            self._task.cancel()
-            while not self._task.done():
-                while not self._queue.empty():
-                    try:
-                        self._queue.get_nowait()
-                    except asyncio.QueueEmpty:
-                        break
-                await asyncio.sleep(0)
+            if not self._task.done() and not self._task.cancelling():
+                self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
-            while not self._queue.empty():
-                try:
-                    self._queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    break
+
+    async def _publish(self, result: EsiResult) -> None:
+        await self._result_slots.acquire()
+        self._queue.put_nowait(result)
+
+    def _finish(self) -> None:
+        if not self._terminal_enqueued:
+            self._terminal_enqueued = True
+            self._queue.put_nowait(_END)
 
     async def close(self) -> None:
         """Cancel and close the job; closing explicitly discards queued results."""
+        self._closed = True
         await self.cancel()
         while not self._queue.empty():
             try:
                 self._queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
-        self._closed = True
+        if self._stream_consumers:
+            self._queue.put_nowait(_END)
 
     async def results(self) -> AsyncIterator[EsiResult]:
         """Yield each undelivered result once."""
@@ -260,15 +263,23 @@ class EveLinkJob:
             raise RuntimeError("Job already has an active result consumer")
         self._stream_consumers += 1
         try:
+            if self._terminal_consumed:
+                if self.error is not None:
+                    raise EveLinkJobError(self.error)
+                return
             while True:
                 item = await self._queue.get()
+                if self._closed:
+                    return
                 if item is _END:
+                    self._terminal_consumed = True
                     if self.error is not None:
                         raise EveLinkJobError(self.error)
                     return
                 if isinstance(item, EsiError):
                     self.error = item
                     continue
+                self._result_slots.release()
                 yield item
         finally:
             self._stream_consumers -= 1
@@ -375,10 +386,14 @@ class EveLink:
     ) -> EveLinkJob:
         """Start one single or streamed collection execution job."""
         loop = self._bind_loop()
-        queue: asyncio.Queue[object] = asyncio.Queue(maxsize=self._result_queue_size)
+        # Reserve space for one in-flight result and the terminal marker on cancel.
+        queue: asyncio.Queue[object] = asyncio.Queue(
+            maxsize=self._result_queue_size + 2
+        )
         job = EveLinkJob(loop=loop, task=None, queue=queue)
         task = loop.create_task(self._run_job(input_value, queue, job))
         job._task = task
+        task.add_done_callback(lambda _: job._finish())
         self._jobs.add(job)
         return job
 
@@ -393,10 +408,13 @@ class EveLink:
     ) -> EveLinkJob:
         """Start one validation-only job without executing HTTP or cache work."""
         loop = self._bind_loop()
-        queue: asyncio.Queue[object] = asyncio.Queue(maxsize=self._result_queue_size)
+        queue: asyncio.Queue[object] = asyncio.Queue(
+            maxsize=self._result_queue_size + 2
+        )
         job = EveLinkJob(loop=loop, task=None, queue=queue)
         task = loop.create_task(self._validate_job(input_value, queue, job))
         job._task = task
+        task.add_done_callback(lambda _: job._finish())
         self._jobs.add(job)
         return job
 
@@ -411,6 +429,8 @@ class EveLink:
         rate_limit_420_count = 0
         rate_limit_429_count = 0
         cumulative_wait = 0.0
+        in_flight_index: int | None = None
+        pending_result: EsiResult | None = None
         try:
             if isinstance(input_value, (EsiRequest, Mapping)):
                 source = (input_value,)
@@ -424,8 +444,11 @@ class EveLink:
                 async for submitted in iterator:
                     input_index = accepted
                     accepted += 1
-                    result = await self._validate_one(submitted, input_index)
-                    await queue.put(result)
+                    in_flight_index = input_index
+                    pending_result = await self._validate_one(submitted, input_index)
+                    await job._publish(pending_result)
+                    pending_result = None
+                    in_flight_index = None
                     completed += 1
                     job._progress = ProgressSnapshot(
                         accepted=accepted,
@@ -438,8 +461,11 @@ class EveLink:
                 for submitted in source:
                     input_index = accepted
                     accepted += 1
-                    result = await self._validate_one(submitted, input_index)
-                    await queue.put(result)
+                    in_flight_index = input_index
+                    pending_result = await self._validate_one(submitted, input_index)
+                    await job._publish(pending_result)
+                    pending_result = None
+                    in_flight_index = None
                     completed += 1
                     job._progress = ProgressSnapshot(
                         accepted=accepted,
@@ -449,6 +475,19 @@ class EveLink:
                         cumulative_rate_limit_wait_seconds=cumulative_wait,
                     )
         except asyncio.CancelledError:
+            if pending_result is not None:
+                queue.put_nowait(pending_result)
+                completed += 1
+            elif in_flight_index is not None:
+                queue.put_nowait(
+                    EsiResult(
+                        input_index=in_flight_index,
+                        request=None,
+                        result=EsiFailure(
+                            error=EsiError(code="cancelled", message="cancelled")
+                        ),
+                    )
+                )
             job._progress = ProgressSnapshot(
                 accepted=accepted,
                 completed=completed,
@@ -460,9 +499,9 @@ class EveLink:
                 code="job_error",
                 message=str(error) or error.__class__.__name__,
             )
-            await queue.put(job_error)
+            job.error = job_error
         finally:
-            await queue.put(_END)
+            job._finish()
 
     async def _validate_one(self, submitted: object, input_index: int) -> EsiResult:
         try:
@@ -537,6 +576,7 @@ class EveLink:
         cumulative_wait = 0.0
         in_flight_request: object | None = None
         in_flight_index: int | None = None
+        pending_result: EsiResult | None = None
         try:
             if isinstance(input_value, (EsiRequest, Mapping)):
                 source = (input_value,)
@@ -561,7 +601,9 @@ class EveLink:
                             rate_limit_420_count += 1
                         elif status == 429:
                             rate_limit_429_count += 1
-                    await queue.put(result)
+                    pending_result = result
+                    await job._publish(result)
+                    pending_result = None
                     completed += 1
                     job._progress = ProgressSnapshot(
                         accepted=accepted,
@@ -585,7 +627,9 @@ class EveLink:
                             rate_limit_420_count += 1
                         elif status == 429:
                             rate_limit_429_count += 1
-                    await queue.put(result)
+                    pending_result = result
+                    await job._publish(result)
+                    pending_result = None
                     completed += 1
                     job._progress = ProgressSnapshot(
                         accepted=accepted,
@@ -595,13 +639,16 @@ class EveLink:
                         cumulative_rate_limit_wait_seconds=cumulative_wait,
                     )
         except asyncio.CancelledError:
-            if in_flight_index is not None:
+            if pending_result is not None:
+                queue.put_nowait(pending_result)
+                completed += 1
+            elif in_flight_index is not None:
                 request_value: dict[str, object] | None = None
                 if isinstance(in_flight_request, Mapping):
                     request_value = dict(in_flight_request)
                 elif isinstance(in_flight_request, EsiRequest):
                     request_value = msgspec.to_builtins(in_flight_request)
-                await queue.put(
+                queue.put_nowait(
                     EsiResult(
                         input_index=in_flight_index,
                         request=request_value,
@@ -610,23 +657,23 @@ class EveLink:
                         ),
                     )
                 )
-                job._progress = ProgressSnapshot(
-                    accepted=accepted,
-                    completed=completed,
-                    rate_limit_420_count=rate_limit_420_count,
-                    rate_limit_429_count=rate_limit_429_count,
-                    cumulative_rate_limit_wait_seconds=cumulative_wait,
-                    cancelled=1,
-                )
+            job._progress = ProgressSnapshot(
+                accepted=accepted,
+                completed=completed,
+                rate_limit_420_count=rate_limit_420_count,
+                rate_limit_429_count=rate_limit_429_count,
+                cumulative_rate_limit_wait_seconds=cumulative_wait,
+                cancelled=accepted - completed,
+            )
             return
         except Exception as error:
             job_error = EsiError(
                 code="job_error",
                 message=str(error) or error.__class__.__name__,
             )
-            await queue.put(job_error)
+            job.error = job_error
         finally:
-            await queue.put(_END)
+            job._finish()
 
     def _is_retryable_response(self, response: HttpResponse) -> bool:
         """Return whether a response is eligible for a bounded GET retry."""

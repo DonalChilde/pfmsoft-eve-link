@@ -14,11 +14,13 @@ from pfmsoft.eve_link.configuration import (
     LoggingSettings,
     SchedulerSettings,
 )
+from pfmsoft.eve_link.errors import EveLinkJobError
 from pfmsoft.eve_link.models import (
     EsiAuthorization,
     EsiFailure,
     EsiInvalid,
     EsiRequest,
+    EsiResult,
     EsiSuccess,
     EsiValid,
 )
@@ -755,6 +757,199 @@ def test_close_does_not_deadlock_when_result_queue_is_full(tmp_path: Path) -> No
         assert job._queue.empty()
         with pytest.raises(RuntimeError, match="closed"):
             await job.results().__anext__()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("method", ["run", "validate"])
+def test_cancel_preserves_completed_results_under_backpressure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """Cancellation retains both completed results when publication is blocked."""
+
+    async def scenario() -> None:
+        second_finished = asyncio.Event()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            result_queue_size=1,
+        )
+
+        async def execute(
+            submitted: object, input_index: int, **kwargs: object
+        ) -> EsiResult:
+            if input_index == 1:
+                second_finished.set()
+            return EsiResult(input_index=input_index, request=None, result=EsiValid())
+
+        monkeypatch.setattr(eve_link, "_execute_one", execute)
+        monkeypatch.setattr(eve_link, "_validate_one", execute)
+        job = getattr(eve_link, method)(
+            [EsiRequest(operation_id="one"), EsiRequest(operation_id="two")]
+        )
+        await second_finished.wait()
+        await asyncio.wait_for(job.cancel(), timeout=1)
+
+        async def collect() -> list[EsiResult]:
+            return [result async for result in job.results()]
+
+        results = await asyncio.wait_for(collect(), timeout=1)
+        assert [result.input_index for result in results] == [0, 1]
+        assert all(isinstance(result.result, EsiValid) for result in results)
+        assert job.progress.completed == 2
+        assert job.progress.cancelled == 0
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("method", ["run", "validate"])
+def test_cancel_preserves_inflight_cancellation_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """An accepted unfinished request receives a cancellation result."""
+
+    async def scenario() -> None:
+        started = asyncio.Event()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            result_queue_size=1,
+        )
+
+        async def execute(
+            submitted: object, input_index: int, **kwargs: object
+        ) -> EsiResult:
+            started.set()
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+        monkeypatch.setattr(eve_link, "_execute_one", execute)
+        monkeypatch.setattr(eve_link, "_validate_one", execute)
+        job = getattr(eve_link, method)(EsiRequest(operation_id="one"))
+        await started.wait()
+        await asyncio.wait_for(job.cancel(), timeout=1)
+
+        async def collect() -> list[EsiResult]:
+            return [result async for result in job.results()]
+
+        results = await asyncio.wait_for(collect(), timeout=1)
+        assert len(results) == 1
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.code == "cancelled"
+        assert job.progress.cancelled == 1
+
+    asyncio.run(scenario())
+
+
+def test_close_wakes_waiting_result_consumer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closing a job does not strand a consumer waiting for its next result."""
+
+    async def scenario() -> None:
+        started = asyncio.Event()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+        )
+
+        async def execute(
+            submitted: object, input_index: int, *, job: object
+        ) -> EsiResult:
+            started.set()
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+        monkeypatch.setattr(eve_link, "_execute_one", execute)
+        job = eve_link.run(EsiRequest(operation_id="one"))
+        await started.wait()
+        stream = job.results()
+        consumer = asyncio.create_task(anext(stream))
+        await asyncio.sleep(0)
+        await asyncio.wait_for(job.close(), timeout=1)
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(consumer, timeout=1)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("method", ["run", "validate"])
+def test_cancel_before_job_starts_has_a_terminated_stream(
+    tmp_path: Path, method: str
+) -> None:
+    """A job cancelled before its coroutine starts still terminates its stream."""
+
+    async def scenario() -> None:
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+        )
+        job = getattr(eve_link, method)(EsiRequest(operation_id="one"))
+        await job.cancel()
+
+        async def collect() -> list[EsiResult]:
+            return [result async for result in job.results()]
+
+        assert await asyncio.wait_for(collect(), timeout=1) == []
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("method", ["run", "validate"])
+def test_job_failure_is_visible_with_full_result_queue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """Source failure remains inspectable before queued results are consumed."""
+
+    async def scenario() -> None:
+        failed = asyncio.Event()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            result_queue_size=1,
+        )
+
+        async def execute(
+            submitted: object, input_index: int, **kwargs: object
+        ) -> EsiResult:
+            return EsiResult(input_index=input_index, request=None, result=EsiValid())
+
+        async def source() -> AsyncIterator[EsiRequest]:
+            yield EsiRequest(operation_id="one")
+            failed.set()
+            raise RuntimeError("source failed")
+
+        monkeypatch.setattr(eve_link, "_execute_one", execute)
+        monkeypatch.setattr(eve_link, "_validate_one", execute)
+        job = getattr(eve_link, method)(source())
+        await failed.wait()
+        await asyncio.sleep(0)
+        assert job.error is not None
+        assert job.error.code == "job_error"
+        stream = job.results()
+        assert (await anext(stream)).input_index == 0
+        with pytest.raises(EveLinkJobError):
+            await asyncio.wait_for(anext(stream), timeout=1)
 
     asyncio.run(scenario())
 

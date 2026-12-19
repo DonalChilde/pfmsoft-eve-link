@@ -2203,7 +2203,9 @@ Verified package state:
 Remaining implementation priorities:
 
 - [x] strict duplicate-key/Unicode JSON boundaries;
-- [x] complete async-stream/bounded backpressure and job cancellation cleanup;
+- [ ] complete async-stream/bounded backpressure and job cancellation cleanup;
+  bounded queued results now survive cancellation, but cancellation redaction and
+  unknown outcomes for sent state-changing requests still need verification;
 - complete multi-batch CLI output and Ctrl-C broken-pipe integration tests;
 - full request-body schema validation and complete response redaction;
 - cross-process schema/HTTP/rate-limit atomic publication benchmarks.
