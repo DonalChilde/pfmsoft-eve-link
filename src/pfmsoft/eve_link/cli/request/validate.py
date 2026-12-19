@@ -2,13 +2,13 @@
 
 import json
 import sys
-import tempfile
 from pathlib import Path
 from typing import Annotated, Literal
 
 import msgspec
 import typer
 
+from pfmsoft.eve_link.cli.helpers import check_output_destination, write_output_file
 from pfmsoft.eve_link.models import EsiInvalid, EsiRequest, EsiValid
 from pfmsoft.eve_link.schema.operation_index import build_operation_index
 from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
@@ -108,6 +108,13 @@ def validate_requests(
         typer.echo("--schema and --date are mutually exclusive.", err=True)
         raise typer.Exit(code=1)
     try:
+        check_output_destination(
+            source=file_in, destination=file_out, overwrite=overwrite
+        )
+    except (OSError, ValueError) as error:
+        typer.echo(f"Unable to prepare output: {error}", err=True)
+        raise typer.Exit(code=1) from error
+    try:
         text = (
             sys.stdin.read()
             if file_in == Path("-")
@@ -161,29 +168,16 @@ def validate_requests(
         except BrokenPipeError:
             raise typer.Exit(code=1) from None
     else:
-        if file_out.exists() and not overwrite:
-            typer.echo(
-                f"Refusing to overwrite existing output: {file_out}",
-                err=True,
-            )
-            raise typer.Exit(code=1)
-        file_out.parent.mkdir(parents=True, exist_ok=True)
-        temporary_path: Path | None = None
         try:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=file_out.parent,
-                prefix=f".{file_out.name}.",
-                suffix=".tmp",
-                delete=False,
-            ) as temporary_file:
-                temporary_path = Path(temporary_file.name)
-                temporary_file.write(content)
-            temporary_path.replace(file_out)
-        finally:
-            if temporary_path is not None:
-                temporary_path.unlink(missing_ok=True)
+            write_output_file(
+                source=file_in,
+                destination=file_out,
+                content=content,
+                overwrite=overwrite,
+            )
+        except (OSError, ValueError) as error:
+            typer.echo(f"Unable to write result: {error}", err=True)
+            raise typer.Exit(code=1) from error
     if not quiet:
         valid_count = sum(record["result"]["status"] == "valid" for record in results)
         typer.echo(

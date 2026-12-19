@@ -1,11 +1,70 @@
 """Helpers for the CLI."""
 
+import os
 import sys
+import tempfile
+from pathlib import Path
 from typing import cast
 
 import typer
 
 from pfmsoft.eve_link.configuration import SETTINGS_KEY, EveLinkSettings
+
+
+def check_output_destination(
+    *, source: Path, destination: Path, overwrite: bool
+) -> None:
+    """Reject output that already exists or aliases the input file."""
+    if destination == Path("-"):
+        return
+    if source != Path("-"):
+        if source.resolve() == destination.resolve():
+            raise ValueError("Output must not be the input file")
+        try:
+            source_stat = source.stat()
+            destination_stat = destination.stat()
+        except FileNotFoundError:
+            pass
+        else:
+            if os.path.samestat(source_stat, destination_stat):
+                raise ValueError("Output must not be the input file")
+    try:
+        destination.lstat()
+    except FileNotFoundError:
+        return
+    if not overwrite:
+        raise FileExistsError(f"Refusing to overwrite existing output: {destination}")
+
+
+def write_output_file(
+    *, source: Path, destination: Path, content: str, overwrite: bool
+) -> None:
+    """Stage private output and publish it without replacing input or racing clobbers."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            if os.name == "posix":
+                os.fchmod(temporary_file.fileno(), 0o600)
+            temporary_file.write(content)
+        check_output_destination(
+            source=source, destination=destination, overwrite=overwrite
+        )
+        if overwrite:
+            os.replace(temporary_path, destination)
+        else:
+            os.link(temporary_path, destination)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 def get_stdin() -> str:

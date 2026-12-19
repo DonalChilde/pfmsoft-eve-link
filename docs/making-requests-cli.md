@@ -23,6 +23,12 @@ cat ./status.request.json | eve-link run --to ./status-response.json
 # or
 cat ./status.request.json | eve-link run | foo-do-something
 ```
+
+`run` and `validate` refuse to overwrite an existing output unless `--overwrite`
+is specified. They never replace their input file, including through symbolic or
+hard links. On Unix, output files are restricted to the owner; on other platforms,
+access follows the platform and destination directory controls.
+
 For a single EsiRequest, the --debug flag will output the complete EsiResonse|FailedEsiResponse object
 ```bash
 eve-link run --from ./status.request.json --debug --indent 2

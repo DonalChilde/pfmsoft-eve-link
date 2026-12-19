@@ -3,7 +3,6 @@
 import asyncio
 import json
 import sys
-import tempfile
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -13,6 +12,7 @@ from rich.console import Console
 from rich.progress import BarColumn, Progress, TextColumn
 
 from pfmsoft.eve_link.api import EveLink
+from pfmsoft.eve_link.cli.helpers import check_output_destination, write_output_file
 from pfmsoft.eve_link.configuration import (
     EveLinkSettings,
     LoggingSettings,
@@ -64,28 +64,6 @@ def _read_input(file_in: Path) -> str:
     if file_in == Path("-"):
         return sys.stdin.read()
     return file_in.read_text(encoding="utf-8")
-
-
-def _write_result(path: Path, content: str, *, overwrite: bool) -> None:
-    if path.exists() and not overwrite:
-        raise typer.Exit(code=1)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as temporary_file:
-            temporary_path = Path(temporary_file.name)
-            temporary_file.write(content)
-        temporary_path.replace(path)
-    finally:
-        if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
 
 
 def _detect_input_format(file_in: Path, text: str) -> Literal["json", "jsonl"]:
@@ -157,6 +135,13 @@ def make_requests(
             err=True,
         )
         raise typer.Exit(code=1)
+    try:
+        check_output_destination(
+            source=file_in, destination=file_out, overwrite=overwrite
+        )
+    except (OSError, ValueError) as error:
+        typer.echo(f"Unable to prepare output: {error}", err=True)
+        raise typer.Exit(code=1) from error
     try:
         payload_text = _read_input(file_in).strip()
         requests = _parse_requests(
@@ -237,14 +222,13 @@ def make_requests(
             raise typer.Exit(code=1) from None
     else:
         try:
-            _write_result(file_out, content, overwrite=overwrite)
-        except typer.Exit:
-            typer.echo(
-                f"Refusing to overwrite existing output: {file_out}",
-                err=True,
+            write_output_file(
+                source=file_in,
+                destination=file_out,
+                content=content,
+                overwrite=overwrite,
             )
-            raise
-        except Exception as error:
+        except (OSError, ValueError) as error:
             typer.echo(f"Unable to write result: {error}", err=True)
             raise typer.Exit(code=1) from error
         if not quiet:
