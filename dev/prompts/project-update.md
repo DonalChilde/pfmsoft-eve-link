@@ -2364,6 +2364,8 @@ rewrite remain to be implemented.
 ### Phase 4: CLI and utilities
 
 - [ ] Rewrite CLI command definitions as API adapters.
+- [x] Add an isolated rewrite run adapter with JSON/JSONL stdout and stderr
+  progress/error policy.
 - [ ] Implement the approved nested command names.
 - [ ] Preserve useful stdin/stdout, file, plain, and quiet behavior.
 - [ ] Add the application-directory override, input-format detection, JSON
