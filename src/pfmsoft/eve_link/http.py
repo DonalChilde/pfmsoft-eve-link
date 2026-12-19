@@ -199,6 +199,35 @@ class DiskCacheBackend:
                 f"Unable to remove cache key '{key}': {error}"
             ) from error
 
+    async def invalidate_target(self, target_uri: str) -> None:
+        """Invalidate exact-target URI cache entries and raise a generation fence."""
+
+        def invalidate() -> None:
+            fence_key = f"eve-link:fence:{target_uri}"
+            generation = str(uuid.uuid4())
+            self._cache.set(fence_key, generation, expire=self._expire_seconds)
+            prefix = f"http:"
+            for key in list(self._cache):
+                if isinstance(key, str) and key.startswith(prefix):
+                    value = self._cache.get(key, None)
+                    if isinstance(value, bytes):
+                        try:
+                            decoded = self._decode(value)
+                            if isinstance(decoded, CachedHttpResponse):
+                                if key.endswith(f":{target_uri}"):
+                                    self._cache.delete(key)
+                        except CacheBackendError:
+                            raise
+
+        try:
+            await asyncio.to_thread(invalidate)
+        except CacheBackendError:
+            raise
+        except Exception as error:
+            raise CacheBackendError(
+                f"Unable to invalidate target URI '{target_uri}': {error}"
+            ) from error
+
 
 class HttpTransportAdapter:
     """httpx2 transport implementing the rewrite HTTP protocol."""

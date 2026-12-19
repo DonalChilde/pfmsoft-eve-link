@@ -1,6 +1,7 @@
 """Tests for rewrite HTTP and cache backend adapters."""
 
 import asyncio
+import multiprocessing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -35,6 +36,97 @@ def test_disk_cache_round_trips_typed_cached_response(tmp_path: Path) -> None:
         await cache.close()
 
     asyncio.run(scenario())
+
+
+def test_invalidate_target_removes_only_exact_uri(tmp_path: Path) -> None:
+    """Target invalidation leaves unrelated cache keys untouched."""
+
+    async def scenario() -> None:
+        cache = DiskCacheBackend(directory=tmp_path / "invalidate")
+        target = "https://esi.evetech.net/status"
+        other = "https://esi.evetech.net/markets"
+        await cache.set(
+            f"http:GET:{target}",
+            CachedHttpResponse(
+                status=200,
+                headers={},
+                data={"target": True},
+                received_at=datetime.now(UTC),
+            ),
+        )
+        await cache.set(
+            f"http:GET:{other}",
+            CachedHttpResponse(
+                status=200,
+                headers={},
+                data={"other": True},
+                received_at=datetime.now(UTC),
+            ),
+        )
+
+        await cache.invalidate_target(target)
+
+        assert await cache.get(f"http:GET:{target}") is None
+        assert await cache.get(f"http:GET:{other}") is not None
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
+def _replace_cache_entry(directory: str, key: str) -> None:
+    cache = DiskCacheBackend(directory=directory)
+    asyncio.run(
+        cache.set(
+            key,
+            CachedHttpResponse(
+                status=200,
+                headers={"etag": '"other"'},
+                data={"worker": "B"},
+                received_at=datetime.now(UTC),
+                version="replacement",
+            ),
+        )
+    )
+
+
+def test_cross_process_stale_publication_is_rejected(tmp_path: Path) -> None:
+    """A worker cannot publish over an entry replaced by another process."""
+
+    async def scenario() -> bool:
+        cache = DiskCacheBackend(directory=tmp_path / "cross-process")
+        key = "esi:cross-process"
+        old = CachedHttpResponse(
+            status=200,
+            headers={"etag": '"old"'},
+            data={"worker": "A"},
+            received_at=datetime.now(UTC),
+            version="old",
+        )
+        await cache.set(key, old)
+        ctx = multiprocessing.get_context("spawn")
+        process = ctx.Process(
+            target=_replace_cache_entry,
+            args=(str(tmp_path / "cross-process"), key),
+        )
+        process.start()
+        process.join(timeout=10)
+        assert process.exitcode == 0
+        stale = CachedHttpResponse(
+            status=200,
+            headers={"etag": '"stale"'},
+            data={"worker": "A-stale"},
+            received_at=datetime.now(UTC),
+            version="stale",
+        )
+        published = await cache.set_if_version(
+            key,
+            stale,
+            expected_version="old",
+        )
+        await cache.close()
+        return published
+
+    assert asyncio.run(scenario()) is False
 
 
 def test_disk_cache_set_if_version_rejects_replacement(tmp_path: Path) -> None:

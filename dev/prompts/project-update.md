@@ -2376,6 +2376,8 @@ rewrite remain to be implemented.
   revalidation, expiry or deletion, and replacements from another process.
 - [x] Add versioned cached HTTP entries and compare-and-set/delete publication
   primitives for stale-worker detection.
+- [x] Add real cross-process stale-publication coverage and exact-target URI
+  invalidation with a retained generation fence.
 - [x] Add initial HTTP 304 revalidation wrapper for ETag/Last-Modified, typed cache
   entries, refreshed retention metadata, and no-store/non-cacheable removal.
 - [ ] Add 304 revalidation tests for ETag, Last-Modified, combined conditional headers,
