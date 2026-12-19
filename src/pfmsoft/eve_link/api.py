@@ -1,6 +1,7 @@
 """Public facade and job boundary for the eve-link rewrite."""
 
 import asyncio
+import random
 from collections.abc import AsyncIterable, AsyncIterator, Iterable, Mapping
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
@@ -614,6 +615,70 @@ class EveLink:
         finally:
             await queue.put(_END)
 
+    def _is_retryable_response(self, response: HttpResponse) -> bool:
+        """Return whether a response is eligible for a bounded GET retry."""
+        return response.status >= 500 or response.status in (408, 425, 499)
+
+    async def _send_with_retries(
+        self,
+        *,
+        http_request: HttpRequest,
+        operation_id: str,
+        bucket: str,
+    ) -> HttpResponse:
+        """Send a GET with at most two eligible retries."""
+        if http_request.method != "GET":
+            return await self._send_once(
+                http_request=http_request,
+                bucket=bucket,
+            )
+        last_response: HttpResponse | None = None
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                response = await self._send_once(
+                    http_request=http_request,
+                    bucket=bucket,
+                )
+            except Exception as error:
+                last_error = error
+                if attempt >= 2:
+                    raise
+            else:
+                last_response = response
+                if response.status in (420, 429):
+                    return response
+                if not self._is_retryable_response(response) or attempt >= 2:
+                    return response
+            delay = (
+                random.uniform(0.5, 1.0) if attempt == 0 else random.uniform(1.0, 2.0)
+            )
+            await asyncio.sleep(delay)
+        if last_response is not None:
+            return last_response
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError("HTTP retry loop ended without a response")
+
+    async def _send_once(
+        self,
+        *,
+        http_request: HttpRequest,
+        bucket: str,
+    ) -> HttpResponse:
+        """Reserve and send one HTTP attempt."""
+        reservation = None
+        if self._rate_limit is not None:
+            reservation = await self._rate_limit.reserve(
+                bucket=bucket,
+                cost=1,
+            )
+        try:
+            return await self._transport.send(http_request)
+        finally:
+            if reservation is not None:
+                await self._rate_limit.release(reservation)
+
     async def _execute_one(
         self,
         submitted: object,
@@ -806,17 +871,11 @@ class EveLink:
                     if reservation is not None:
                         await self._rate_limit.release(reservation)
                 else:
-                    reservation = None
-                    if self._rate_limit is not None:
-                        reservation = await self._rate_limit.reserve(
-                            bucket=bucket,
-                            cost=1,
-                        )
-                    try:
-                        response = await self._transport.send(http_request)
-                    finally:
-                        if reservation is not None:
-                            await self._rate_limit.release(reservation)
+                    response = await self._send_with_retries(
+                        http_request=http_request,
+                        operation_id=operation_id,
+                        bucket=bucket,
+                    )
         except Exception as error:
             if isinstance(error, CacheBackendError):
                 code = "cache_error"

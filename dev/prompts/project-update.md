@@ -2414,6 +2414,8 @@ rewrite remain to be implemented.
 - [ ] Implement and test persistent, atomic local rate-limit state shared across
   CLI and API invocations using the same compatible cache, including cooldowns and
   explicit storage errors.
+- [x] Implement bounded GET retries for eligible 5xx/timeouts: at most two retries
+  with 0.5–1s and 1–2s randomized backoff. 420/429 never retry.
 - [ ] Integrate eve-auth-manager dev adapter.
 - [x] Add eve-auth 0.5.0 protocol adapter for async token lookup and normalized
   authentication failures.

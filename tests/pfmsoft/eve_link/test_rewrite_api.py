@@ -150,6 +150,74 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
     asyncio.run(scenario())
 
 
+def test_get_retries_once_after_transient_5xx(tmp_path: Path) -> None:
+    """A transient 5xx allows one retry and then a success."""
+
+    async def scenario() -> None:
+        class RecoveringTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                if len(self.requests) == 1:
+                    return HttpResponse(status=503, data=None, headers={})
+                return HttpResponse(status=200, data={"ok": True}, headers={})
+
+        transport = RecoveringTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+        )
+
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ]
+
+        assert len(transport.requests) == 2
+        assert isinstance(results[0].result, EsiSuccess)
+
+    asyncio.run(scenario())
+
+
+def test_420_and_429_never_retry(tmp_path: Path) -> None:
+    """Rate-limit statuses remain one-send failures regardless of retry budget."""
+
+    async def scenario() -> None:
+        class LimitedTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(status=429, data=None, headers={})
+
+        transport = LimitedTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=_FakeRateLimit(),
+        )
+
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ]
+
+        assert len(transport.requests) == 1
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.http_status == 429
+
+    asyncio.run(scenario())
+
+
 def test_429_without_retry_after_uses_one_minute_fallback(tmp_path: Path) -> None:
     """Unidentified 429 responses apply a one-minute route cooldown."""
 
