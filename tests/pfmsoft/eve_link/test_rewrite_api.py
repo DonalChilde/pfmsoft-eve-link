@@ -223,6 +223,55 @@ def test_run_420_requires_error_limit_reset(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_job_progress_aggregates_429_and_420(tmp_path: Path) -> None:
+    """Each job aggregates 420/429 counts independently."""
+
+    async def scenario() -> None:
+        class StatusTransport(_FakeTransport):
+            def __init__(self) -> None:
+                super().__init__()
+                self.statuses = iter((429, 420, 429))
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                status = next(self.statuses)
+                deadline = datetime.now(UTC) + timedelta(seconds=10)
+                return HttpResponse(
+                    status=status,
+                    data=None,
+                    headers={},
+                    retry_after=deadline if status == 429 else None,
+                    error_limit_reset=deadline if status == 420 else None,
+                )
+
+        transport = StatusTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=_FakeRateLimit(),
+        )
+        job = eve_link.run(
+            [
+                EsiRequest(operation_id="GetStatus"),
+                EsiRequest(operation_id="GetStatus"),
+                EsiRequest(operation_id="GetStatus"),
+            ]
+        )
+        results = [result async for result in job.results()]
+
+        assert len(results) == 3
+        assert job.progress.rate_limit_429_count == 2
+        assert job.progress.rate_limit_420_count == 1
+
+    asyncio.run(scenario())
+
+    asyncio.run(scenario())
+
+
 def test_run_cooldown_blocks_network_send(tmp_path: Path) -> None:
     """A persisted cooldown prevents a dependent network send."""
 

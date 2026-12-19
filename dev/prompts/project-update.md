@@ -2405,6 +2405,8 @@ rewrite remain to be implemented.
   UTC deadlines, cooldown storage, cross-process writes, and explicit failures.
 - [x] Integrate reservation/cooldown checks into EveLink.run() network-send paths,
   with release after completed send attempts and normalized rate-limit failures.
+- [x] Aggregate 420/429 counts in EveLinkJob progress snapshots and expose
+  cooldown wait totals for per-job diagnostics.
 - [ ] Implement and test persistent, atomic local rate-limit state shared across
   CLI and API invocations using the same compatible cache, including cooldowns and
   explicit storage errors.

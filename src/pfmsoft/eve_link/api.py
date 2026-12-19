@@ -391,6 +391,9 @@ class EveLink:
     ) -> None:
         accepted = 0
         completed = 0
+        rate_limit_420_count = 0
+        rate_limit_429_count = 0
+        cumulative_wait = 0.0
         try:
             if isinstance(input_value, (EsiRequest, Mapping)):
                 source = (input_value,)
@@ -410,6 +413,9 @@ class EveLink:
                     job._progress = ProgressSnapshot(
                         accepted=accepted,
                         completed=completed,
+                        rate_limit_420_count=rate_limit_420_count,
+                        rate_limit_429_count=rate_limit_429_count,
+                        cumulative_rate_limit_wait_seconds=cumulative_wait,
                     )
             else:
                 for submitted in source:
@@ -421,6 +427,9 @@ class EveLink:
                     job._progress = ProgressSnapshot(
                         accepted=accepted,
                         completed=completed,
+                        rate_limit_420_count=rate_limit_420_count,
+                        rate_limit_429_count=rate_limit_429_count,
+                        cumulative_rate_limit_wait_seconds=cumulative_wait,
                     )
         except asyncio.CancelledError:
             job._progress = ProgressSnapshot(
@@ -506,6 +515,9 @@ class EveLink:
     ) -> None:
         accepted = 0
         completed = 0
+        rate_limit_420_count = 0
+        rate_limit_429_count = 0
+        cumulative_wait = 0.0
         in_flight_request: object | None = None
         in_flight_index: int | None = None
         try:
@@ -526,10 +538,20 @@ class EveLink:
                     result = await self._execute_one(submitted, input_index)
                     in_flight_request = None
                     in_flight_index = None
+                    if isinstance(result.result, EsiFailure):
+                        status = result.result.error.http_status
+                        if status == 420:
+                            rate_limit_420_count += 1
+                        elif status == 429:
+                            rate_limit_429_count += 1
                     await queue.put(result)
                     completed += 1
                     job._progress = ProgressSnapshot(
-                        accepted=accepted, completed=completed
+                        accepted=accepted,
+                        completed=completed,
+                        rate_limit_420_count=rate_limit_420_count,
+                        rate_limit_429_count=rate_limit_429_count,
+                        cumulative_rate_limit_wait_seconds=cumulative_wait,
                     )
             else:
                 for submitted in source:
@@ -540,10 +562,20 @@ class EveLink:
                     result = await self._execute_one(submitted, input_index)
                     in_flight_request = None
                     in_flight_index = None
+                    if isinstance(result.result, EsiFailure):
+                        status = result.result.error.http_status
+                        if status == 420:
+                            rate_limit_420_count += 1
+                        elif status == 429:
+                            rate_limit_429_count += 1
                     await queue.put(result)
                     completed += 1
                     job._progress = ProgressSnapshot(
-                        accepted=accepted, completed=completed
+                        accepted=accepted,
+                        completed=completed,
+                        rate_limit_420_count=rate_limit_420_count,
+                        rate_limit_429_count=rate_limit_429_count,
+                        cumulative_rate_limit_wait_seconds=cumulative_wait,
                     )
         except asyncio.CancelledError:
             if in_flight_index is not None:
@@ -564,6 +596,9 @@ class EveLink:
                 job._progress = ProgressSnapshot(
                     accepted=accepted,
                     completed=completed,
+                    rate_limit_420_count=rate_limit_420_count,
+                    rate_limit_429_count=rate_limit_429_count,
+                    cumulative_rate_limit_wait_seconds=cumulative_wait,
                     cancelled=1,
                 )
             return
