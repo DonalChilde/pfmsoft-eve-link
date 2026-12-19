@@ -228,7 +228,19 @@ class EveLinkJob:
         """Request cancellation and wait for job cleanup."""
         if self._task is not None:
             self._task.cancel()
+            while not self._task.done():
+                while not self._queue.empty():
+                    try:
+                        self._queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
+                await asyncio.sleep(0)
             await asyncio.gather(self._task, return_exceptions=True)
+            while not self._queue.empty():
+                try:
+                    self._queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
 
     async def close(self) -> None:
         """Cancel and close the job; closing explicitly discards queued results."""

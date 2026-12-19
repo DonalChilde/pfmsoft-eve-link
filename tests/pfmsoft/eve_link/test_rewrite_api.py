@@ -729,6 +729,36 @@ def test_job_result_queue_is_bounded_and_resumes_after_drain(tmp_path: Path) -> 
     asyncio.run(scenario())
 
 
+def test_close_does_not_deadlock_when_result_queue_is_full(tmp_path: Path) -> None:
+    """Close drains a blocked bounded queue while cancellation cleanup completes."""
+
+    async def scenario() -> None:
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            result_queue_size=1,
+        )
+        job = eve_link.run(
+            [
+                EsiRequest(operation_id="GetStatus"),
+                EsiRequest(operation_id="GetStatus"),
+            ]
+        )
+        await asyncio.sleep(0)
+
+        await asyncio.wait_for(job.close(), timeout=1)
+
+        assert job._queue.empty()
+        with pytest.raises(RuntimeError, match="closed"):
+            await job.results().__anext__()
+
+    asyncio.run(scenario())
+
+
 def test_evelink_schema_list_check_and_refresh(tmp_path: Path) -> None:
     """EveLink.schema exposes cache discovery and refresh operations."""
 
