@@ -31,6 +31,7 @@ class CachedHttpResponse(msgspec.Struct, kw_only=True, frozen=True):
     data: object
     received_at: datetime
     expires_at: datetime | None = None
+    page_count: int | None = None
 
 
 class DiskCacheBackend:
@@ -297,6 +298,7 @@ class RevalidatingHttpCache:
                     headers=entry.headers,
                     received_at=entry.received_at,
                     cache_status="hit",
+                    page_count=entry.page_count,
                 )
 
             if revalidate:
@@ -338,6 +340,7 @@ class RevalidatingHttpCache:
                     headers=merged_headers,
                     received_at=received_at,
                     cache_status="revalidated",
+                    page_count=entry.page_count,
                 )
             if not cacheable:
                 await self._cache.delete(key)
@@ -347,6 +350,7 @@ class RevalidatingHttpCache:
                     headers=merged_headers,
                     received_at=received_at,
                     cache_status="revalidated",
+                    page_count=entry.page_count,
                 )
             refreshed = CachedHttpResponse(
                 status=entry.status,
@@ -354,6 +358,7 @@ class RevalidatingHttpCache:
                 data=entry.data,
                 received_at=received_at,
                 expires_at=expires_at,
+                page_count=entry.page_count,
             )
             await self._cache.set(key, refreshed)
             return HttpResponse(
@@ -362,6 +367,7 @@ class RevalidatingHttpCache:
                 headers=refreshed.headers,
                 received_at=received_at,
                 cache_status="revalidated",
+                page_count=refreshed.page_count,
             )
 
         if response.status == 304:
@@ -382,6 +388,7 @@ class RevalidatingHttpCache:
                 data=response.data,
                 received_at=received_at,
                 expires_at=expires_at,
+                page_count=response.page_count,
             )
             await self._cache.set(key, refreshed)
             return HttpResponse(
@@ -390,6 +397,7 @@ class RevalidatingHttpCache:
                 headers=response.headers,
                 received_at=received_at,
                 cache_status="refreshed",
+                page_count=response.page_count,
             )
         if response.status in range(200, 300) and entry is not None:
             await self._cache.delete(key)

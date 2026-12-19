@@ -23,6 +23,7 @@ class HttpResponse(msgspec.Struct, kw_only=True, frozen=True):
     headers: dict[str, str] = msgspec.field(default_factory=dict)
     received_at: object | None = None
     cache_status: str = "miss"
+    page_count: int | None = None
 
 
 @runtime_checkable

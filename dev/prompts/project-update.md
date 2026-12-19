@@ -2334,6 +2334,8 @@ rewrite remain to be implemented.
   identifies a different, unsupported pagination strategy.
 - [ ] Cache complete X-Pages results as one logical entry with page 1 metadata, and
   test fresh hits, full stale refresh, page-count changes, failures, and cancellation.
+- [x] Add initial X-Pages collector and preserve combined page-count metadata in
+  HTTP/cache response types.
 - [ ] Test `Last-Modified` agreement, mismatches, missing or invalid values, and
   mismatches during full collection refresh.
 - [ ] Integrate schema-derived rate-limit policy.

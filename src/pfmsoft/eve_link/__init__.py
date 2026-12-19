@@ -43,6 +43,7 @@ from pfmsoft.eve_link.models import (
     EsiSuccess,
 )
 from pfmsoft.eve_link.models import EsiRequest as RewriteEsiRequest
+from pfmsoft.eve_link.pagination import PaginationError, XPagesCollector
 from pfmsoft.eve_link.progress import ProgressSnapshot
 from pfmsoft.eve_link.protocols import (
     AuthBackend,
@@ -87,4 +88,6 @@ __all__ = [
     "HttpTransportAdapter",
     "HttpBackendError",
     "CacheBackendError",
+    "PaginationError",
+    "XPagesCollector",
 ]
