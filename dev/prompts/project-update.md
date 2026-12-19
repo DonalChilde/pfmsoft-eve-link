@@ -2267,6 +2267,7 @@ rewrite remain to be implemented.
 - [ ] Add msgspec request, response, error, progress, and cache-entry models.
 - [x] Add initial EveLink facade, job, progress, error, and HTTP/cache/auth protocol
   boundaries with a fake-transport single-request slice.
+- [x] Add initial diskcache-oxide cache and httpx2 transport adapters.
 - [ ] Replace eve-link's Pydantic models and direct pydantic-settings usage.
 - [ ] Add python-dotenv application-directory resolution and typed msgspec TOML
   settings, with explicit validation and documented precedence.
@@ -2300,6 +2301,8 @@ rewrite remain to be implemented.
 
 - [ ] Define HTTP, cache, auth, and progress protocols.
 - [ ] Implement the async HTTP transport.
+- [x] Add initial httpx2 transport adapter with redirects disabled and a 60-second
+  timeout.
 - [ ] Enforce the fixed per-attempt total HTTP deadline and persist corresponding
   restart-safe reservation deadlines.
 - [ ] Identify eve-link in ESI User-Agent headers, with optional embedding-host
@@ -2309,6 +2312,8 @@ rewrite remain to be implemented.
 - [ ] Record the matching User-Agent mechanism and nested host propagation for the
   next eve-auth refactor.
 - [ ] Implement diskcache-oxide cache storage and string cache keys.
+- [x] Add initial diskcache-oxide cache adapter with no size eviction, bounded
+  lock timeout, 30-day default entry expiry, and explicit storage exceptions.
 - [ ] Disable HTTP cache size-based eviction, including when reopening an existing
   cache, while retaining 30-day expiry and surfacing storage failures.
 - [ ] Add cache response `msgspec.Struct` serialization.

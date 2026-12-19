@@ -32,6 +32,9 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   - `api.py`, `protocols.py`, `progress.py`, and `errors.py` provide the initial
     rewrite facade boundary, replaceable HTTP/cache/auth protocols, progress
     snapshots, and typed job errors. The legacy `EsiLink` API remains separate.
+  - `http.py` provides diskcache-oxide and httpx2 backend adapters with explicit
+    storage errors, typed cached responses, redirect-disabled HTTP, and 60-second
+    transport deadlines.
   - `snippets/` contains externally maintained code snippets. Do not edit files in
     this package without explicit permission.
   - `models.py` contains in-progress rewrite request and result models.

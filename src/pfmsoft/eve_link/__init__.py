@@ -29,6 +29,13 @@ from pfmsoft.eve_link.esi_request.models import (
     EsiResponseGroup,
     FailedEsiResponse,
 )
+from pfmsoft.eve_link.http import (
+    CacheBackendError,
+    CachedHttpResponse,
+    DiskCacheBackend,
+    HttpBackendError,
+    HttpTransportAdapter,
+)
 from pfmsoft.eve_link.models import (
     EsiError,
     EsiFailure,
@@ -75,4 +82,9 @@ __all__ = [
     "HttpTransport",
     "CacheBackend",
     "AuthBackend",
+    "CachedHttpResponse",
+    "DiskCacheBackend",
+    "HttpTransportAdapter",
+    "HttpBackendError",
+    "CacheBackendError",
 ]
