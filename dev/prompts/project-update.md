@@ -2177,6 +2177,37 @@ EveLink.schema.changelog(...)
 Additional schema-loading, internal model, and protocol names should fit the pfmsoft
 family conventions and be chosen before implementation.
 
+## Implementation Checkpoint - 2026-12-19
+
+Verified implemented and tested:
+
+- rewrite `EveLink`, `EveLinkJob`, `EveLink.validate(...)`, settings snapshots,
+  protocol-based HTTP/cache/auth, pagination, and schema operations;
+- compatibility-date exact/latest pinning and cached/live schema initialization;
+- diskcache-oxide HTTP/rate-limit state, versioned cache publication,
+  cross-process stale-write rejection, and exact-target invalidation fences;
+- persistent 420/429 cooldowns, response-header parsing, per-job diagnostics,
+  bounded retry budgets, and Monolith-route fallback;
+- JSON/JSONL run/validate input/output, samples, direct schema commands,
+  configuration init/reset, and rewrite result envelopes;
+- recursive server-error redaction and runtime header/body request construction.
+
+Verified package state:
+
+- direct `pfmsoft-api-request`, `pfmsoft-eve-snippets`, and
+  `pydantic-settings` dependencies are removed;
+- maintained tests and wheel builds pass at this checkpoint;
+- legacy `run-group`, `uuid`, and nested `schema cache`/`schema util` command
+  registrations are removed.
+
+Remaining implementation priorities:
+
+- strict duplicate-key/Unicode JSON boundaries;
+- complete async-stream/bounded backpressure and job cancellation cleanup;
+- complete multi-batch CLI output and Ctrl-C broken-pipe integration tests;
+- full request-body schema validation and complete response redaction;
+- cross-process schema/HTTP/rate-limit atomic publication benchmarks.
+
 ### Public API and CLI implementation comparison
 
 This status block distinguishes implemented behavior from planned architecture. It
@@ -2354,7 +2385,7 @@ rewrite remain to be implemented.
   side-effect-free settings resolution and configuration initialization.
 - [ ] Require confirmation and a non-destructive backup before resetting only the
   current app's configuration; support `--force` without skipping the backup.
-- [ ] Implement strict JSON decode and encode boundaries.
+- [x] Implement strict JSON decode and encode boundaries.
 - [x] Add recursive server-error JSON redaction for authorization-like keys,
   preserve JSON null/nested objects, and return None for non-JSON values.
 - [x] Add requestBody required/omitted/null and base array/primitive/object
