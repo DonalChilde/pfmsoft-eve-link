@@ -2401,6 +2401,8 @@ rewrite remain to be implemented.
 - [ ] Integrate schema-derived rate-limit policy.
 - [x] Add a persistent diskcache-oxide rate-limit ledger with typed reservations,
   UTC deadlines, cooldown storage, cross-process writes, and explicit failures.
+- [x] Integrate reservation/cooldown checks into EveLink.run() network-send paths,
+  with release after completed send attempts and normalized rate-limit failures.
 - [ ] Implement and test persistent, atomic local rate-limit state shared across
   CLI and API invocations using the same compatible cache, including cooldowns and
   explicit storage errors.

@@ -32,6 +32,7 @@ from pfmsoft.eve_link.protocols import (
     HttpResponse,
     HttpTransport,
     PaginationBackend,
+    RateLimitBackend,
 )
 from pfmsoft.eve_link.request_runtime import build_runtime_http_request
 from pfmsoft.eve_link.schema.operation_index import OperationIndex
@@ -280,6 +281,7 @@ class EveLink:
         cache: CacheBackend | None = None,
         auth: AuthBackend | None = None,
         paginator: PaginationBackend | None = None,
+        rate_limit: RateLimitBackend | None = None,
         schema_index: OperationIndex | None = None,
         schema_selection: SchemaSelection | None = None,
         schema_provider: SchemaProvider | None = None,
@@ -293,6 +295,7 @@ class EveLink:
         self._cache = cache
         self._auth = auth
         self._paginator = paginator
+        self._rate_limit = rate_limit
         self._schema_index = schema_index
         self._schema_selection = schema_selection
         self._schema_provider = schema_provider
@@ -720,10 +723,56 @@ class EveLink:
             else:
                 response = None
             if response is None:
+                bucket = f"esi:public:{operation_id}"
+                if self._rate_limit is not None:
+                    try:
+                        cooldown = await self._rate_limit.remaining_cooldown(
+                            bucket=bucket
+                        )
+                    except Exception as error:
+                        return EsiResult(
+                            input_index=input_index,
+                            request=msgspec.to_builtins(request),
+                            result=EsiFailure(
+                                error=EsiError(
+                                    code="rate_limit_error",
+                                    message=str(error) or error.__class__.__name__,
+                                )
+                            ),
+                        )
+                    if cooldown is not None:
+                        return EsiResult(
+                            input_index=input_index,
+                            request=msgspec.to_builtins(request),
+                            result=EsiFailure(
+                                error=EsiError(
+                                    code="rate_limit_error",
+                                    message=f"Rate-limit cooldown active for {bucket}",
+                                )
+                            ),
+                        )
                 if self._paginator is not None:
+                    reservation = None
+                    if self._rate_limit is not None:
+                        reservation = await self._rate_limit.reserve(
+                            bucket=bucket,
+                            cost=1,
+                        )
                     response = await self._paginator.collect(http_request)
+                    if reservation is not None:
+                        await self._rate_limit.release(reservation)
                 else:
-                    response = await self._transport.send(http_request)
+                    reservation = None
+                    if self._rate_limit is not None:
+                        reservation = await self._rate_limit.reserve(
+                            bucket=bucket,
+                            cost=1,
+                        )
+                    try:
+                        response = await self._transport.send(http_request)
+                    finally:
+                        if reservation is not None:
+                            await self._rate_limit.release(reservation)
         except Exception as error:
             if isinstance(error, CacheBackendError):
                 code = "cache_error"

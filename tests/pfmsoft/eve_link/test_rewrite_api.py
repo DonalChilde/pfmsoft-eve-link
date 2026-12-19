@@ -45,6 +45,28 @@ class _FakeTransport:
         self.closed = True
 
 
+class _FakeRateLimit:
+    def __init__(self) -> None:
+        self.reserved: list[tuple[str, int]] = []
+        self.released: list[object] = []
+        self.cooldowns: list[object] = []
+
+    async def reserve(self, *, bucket: str, cost: int) -> object:
+        reservation = {"bucket": bucket, "cost": cost}
+        self.reserved.append((bucket, cost))
+        return reservation
+
+    async def release(self, reservation: object) -> bool:
+        self.released.append(reservation)
+        return True
+
+    async def set_cooldown(self, *, bucket: str, deadline: object) -> None:
+        self.cooldowns.append((bucket, deadline))
+
+    async def remaining_cooldown(self, *, bucket: str) -> object | None:
+        return None
+
+
 class _SchemaTransport(_FakeTransport):
     async def send(self, request: HttpRequest) -> HttpResponse:
         self.requests.append(request)
@@ -122,6 +144,63 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
         assert transport.requests[0].url.endswith("/GetStatus")
         assert job.progress.accepted == 1
         assert job.progress.completed == 1
+
+    asyncio.run(scenario())
+
+
+def test_run_cooldown_blocks_network_send(tmp_path: Path) -> None:
+    """A persisted cooldown prevents a dependent network send."""
+
+    async def scenario() -> None:
+        transport = _FakeTransport()
+        rate_limit = _FakeRateLimit()
+
+        async def cooldown(*, bucket: str) -> object:
+            return object()
+
+        rate_limit.remaining_cooldown = cooldown
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=rate_limit,
+        )
+
+        job = eve_link.run(EsiRequest(operation_id="GetStatus"))
+        results = [result async for result in job.results()]
+
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.code == "rate_limit_error"
+        assert transport.requests == []
+
+    asyncio.run(scenario())
+
+
+def test_run_reserves_and_releases_rate_limit(tmp_path: Path) -> None:
+    """Each network send reserves and releases a schema bucket."""
+
+    async def scenario() -> None:
+        transport = _FakeTransport()
+        rate_limit = _FakeRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=rate_limit,
+        )
+
+        job = eve_link.run(EsiRequest(operation_id="GetStatus"))
+        results = [result async for result in job.results()]
+
+        assert isinstance(results[0].result, EsiSuccess)
+        assert rate_limit.reserved == [("esi:public:GetStatus", 1)]
+        assert len(rate_limit.released) == 1
 
     asyncio.run(scenario())
 
