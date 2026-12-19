@@ -20,7 +20,10 @@ No unresolved decisions are currently identified.
 
 ### External follow-ups
 
-- **Configuration lifecycle safety — [eve-auth#21](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/21):** Resolve atomic no-clobber config creation and conflict-safe reset before treating eve-auth's lifecycle helpers as meeting eve-link's requirements.
+- **eve-auth lifecycle safety — [eve-auth#21](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/21):**
+  eve-auth 0.5.0 now provides settings resolution and initialization/reset helpers.
+  Eve-link must still coordinate nested initialization and its stronger atomic
+  no-clobber and conflict-safe reset requirements.
 
 ### Deferred by initial scope
 
@@ -61,7 +64,7 @@ being developed:
 - page and rate-limit behavior derived from ESI schema metadata;
 - public API code that owns all application behavior;
 - a thin Typer CLI that only handles input, output, formatting, and process exit;
-- the dev branch of `pfmsoft-eve-auth-manager`;
+- `pfmsoft-eve-auth-manager` 0.5.0 or newer;
 - provenance-tracked, externally maintained helpers in eve-link's own `snippets`
   package, with `pfmsoft-eve-snippets` removed as a runtime dependency;
 - support for both standalone CLI use and embedding in another Python application.
@@ -788,22 +791,14 @@ after installation but before their first request. It reports the file paths and
 does not download schemas or open databases. Each nested app owns its own
 configuration and template: for example, eve-link supplies eve-auth's directory
 under its own application directory, and eve-auth initializes and reads its own
-`config.toml`. The eve-auth `dev` branch at
-[83cc9be](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/commit/83cc9be3a1e27c4446e0499545436a4ec17d2763)
-now exposes side-effect-free `get_settings()` and explicit
-`initialize_config()`/`initialize_app()` APIs; issue
-[eve-auth#18](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/18)
-is closed. Eve-link must invoke eve-auth's own initializer rather than writing
-eve-auth's configuration itself.
+`config.toml`. eve-auth 0.5.0 exposes side-effect-free `get_settings()` and explicit
+`initialize_config()`/`initialize_app()` APIs. Eve-link must invoke eve-auth's own
+initializer rather than writing eve-auth's configuration itself.
 
-The new lifecycle is a useful base, but does not yet meet all guarantees above:
-`initialize_config()` creates the destination exclusively and writes the template
-directly, so a concurrent reader could observe a partially written file. Reset
-backs up then atomically replaces the config, but does not coordinate concurrent
-resets or detect edits made after the backup. Require atomic no-clobber publication
-for initialization and a source-version check/coordination strategy for reset before
-treating eve-auth's helpers as satisfying eve-link's lifecycle safety requirements.
-Track the general safety design in
+eve-auth 0.5.0 provides a useful lifecycle base, but eve-link's stronger guarantees
+remain an integration responsibility: initialization must publish the complete
+template atomically, and reset must coordinate concurrent processes and detect edits
+made after backup. Track shared lifecycle safety improvements in
 [eve-auth#21](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/21).
 Eve-auth's backup naming is a separate follow-up tracked in
 [eve-auth#22](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/22).
@@ -842,7 +837,7 @@ Adopt this initialization pattern for the pfmsoft family:
 - Each app's service or context manager creates and opens the storage it owns when
   started; the standalone CLI separately creates its log directory when initializing
   logging. Storage initialization errors are reported explicitly.
-- Eve-link passes nested eve-auth settings through, while eve-auth owns initializing
+- Eve-link passes nested eve-auth 0.5.0 settings through, while eve-auth owns initializing
   its storage. The current eve-auth `dev` branch separates settings resolution from
   directory creation, but still uses `pydantic-settings` for environment and dotenv
   resolution and declares no TOML-configurable settings. Other family apps do not
@@ -2246,9 +2241,11 @@ undetermined; strategy detection, execution, complete request validation, and
 integration remain future work. The sampled `2026-11-19` ESI schema declares OpenAPI
 3.1.0; its 38 X-Pages first-page contracts have been checked, but other constraints
 and formats still require implementation. The existing CLI and library still use the
-legacy settings and models. Automatic configuration initialization, CLI reset and
-confirmation, server-error redaction, the new facade, request execution, and the
-rest of the rewrite remain to be implemented.
+legacy settings and models. A reusable reset command with confirmation and `--force`
+is implemented in `eve_link/cli/config.py`, but is not registered in the legacy CLI.
+Automatic configuration initialization, user-facing configuration commands and
+nested-app initialization, server-error redaction, the new facade, request execution,
+and the rest of the rewrite remain to be implemented.
 
 ### Phase 0: Baseline and decisions
 

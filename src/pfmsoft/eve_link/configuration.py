@@ -74,7 +74,21 @@ def _read_env_file(path: Path) -> dict[str, str | None]:
         return {}
 
 
-def _resolve_application_directory(application_directory: str | Path | None) -> Path:
+def resolve_application_directory(
+    application_directory: str | Path | None = None,
+) -> Path:
+    """Resolve the application directory without reading config or creating files.
+
+    Args:
+        application_directory: Explicit directory, overriding environment and dotenv.
+
+    Returns:
+        The resolved absolute directory.
+
+    Raises:
+        ValueError: If the selected directory is empty or not a directory.
+        OSError: If an environment file cannot be read.
+    """
     value: str | Path | None = application_directory
     if value is None:
         if _APPLICATION_DIRECTORY_ENV in os.environ:
@@ -111,7 +125,7 @@ def get_settings(application_directory: str | Path | None = None) -> EveLinkSett
         ValueError: If the directory or TOML settings are invalid.
         OSError: If an environment file or configuration file cannot be read.
     """
-    directory = _resolve_application_directory(application_directory)
+    directory = resolve_application_directory(application_directory)
     config_path = directory / "config.toml"
     try:
         content = config_path.read_bytes()
@@ -177,7 +191,7 @@ def initialize_configuration(
         ValueError: If the directory, template, or user configuration is invalid.
         OSError: If configuration cannot be read, staged, or published.
     """
-    directory = _resolve_application_directory(application_directory)
+    directory = resolve_application_directory(application_directory)
     config_path = directory / "config.toml"
     try:
         config_path.lstat()
@@ -248,7 +262,7 @@ def reset_configuration(application_directory: str | Path | None = None) -> Path
         ValueError: If the directory or default template is invalid.
         OSError: If locking, backup, conflict checking, or publication fails.
     """
-    directory = _resolve_application_directory(application_directory)
+    directory = resolve_application_directory(application_directory)
     content = _default_config_content()
     config_path = directory / "config.toml"
     directory.mkdir(parents=True, exist_ok=True)

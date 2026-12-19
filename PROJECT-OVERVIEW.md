@@ -67,6 +67,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     request settings from environment variables and `.env` files.
   - `cli/main_typer.py` initializes settings and logging, then registers the request,
     schema, and authentication CLI groups.
+  - `cli/config.py` contains a reusable rewrite configuration-reset command; it is
+    not registered in the current CLI.
 - `src/pfmsoft/eve_link/cli/request/` contains single/group execution, validation,
   sample generation, and request UUID commands.
 - `src/pfmsoft/eve_link/cli/schema/` contains schema cache management, fetching,
@@ -84,7 +86,7 @@ https://github.com/DonalChilde/pfmsoft-eve-link
 
 - `pfmsoft-api-request` provides asynchronous request processing, SQLite caching, and
   rate limiting.
-- `pfmsoft-eve-auth-manager` provides SQLite-backed EVE character credentials and
+- `pfmsoft-eve-auth-manager` 0.5.0 or newer provides SQLite-backed EVE character credentials and
   access-token refresh; it is registered as the `eve-link auth-manager` command group.
 - `pfmsoft-eve-snippets` supplies shared HTTP session and EVE utility support.
 - `httpx2` supplies the HTTP client used by schema and request operations.
