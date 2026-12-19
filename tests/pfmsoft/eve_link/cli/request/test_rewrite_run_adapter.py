@@ -88,3 +88,32 @@ def test_run_adapter_requires_format_for_unrecognized_stdin(tmp_path: Path) -> N
     )
 
     assert result.exit_code == 0
+
+
+def test_run_adapter_debug_keeps_full_envelope_on_stdout(tmp_path: Path) -> None:
+    """Debug mode preserves the result envelope while progress stays off stdout."""
+    result = runner.invoke(
+        app,
+        ["--debug", "--quiet", "--input-format", "json", "--output-format", "json"],
+        input='{"operation_id":"GetStatus"}',
+    )
+
+    assert result.exit_code == 0
+    record = json.loads(result.stdout)
+    assert record["input_index"] == 0
+    assert record["result"]["status"] == "success"
+    assert "data" in record["result"]
+    assert result.stderr == ""
+
+
+def test_run_adapter_progress_is_not_structured_stdout(tmp_path: Path) -> None:
+    """Terminal progress text never becomes part of JSON stdout."""
+    result = runner.invoke(
+        app,
+        ["--input-format", "json", "--output-format", "json"],
+        input='{"operation_id":"GetStatus"}',
+    )
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["result"]["status"] == "success"
+    assert "1/1" in result.stderr

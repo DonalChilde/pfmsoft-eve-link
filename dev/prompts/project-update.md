@@ -2206,8 +2206,8 @@ is authoritative for later rewrite work until a phase updates the implementation
   cancellation and Ctrl-C integration testing remain incomplete.
 - **Implemented partially:** collection behavior, input/result correlation,
   output-format inference, `--input-format`, and KeyboardInterrupt status 130
-  exist. Complete Ctrl-C integration, Rich terminal progress, and `--debug`
-  envelope policy remain.
+  exist. Rich terminal progress and `--debug` envelope output are implemented
+  for `run`; complete Ctrl-C integration and broken-pipe recovery remain.
 - **Implemented directly:** `schema` commands replace the removed nested
   `eve-link schema cache` and `eve-link schema util` groups. `schema export`
   is date-specific and does not yet implement `--all`, both raw/dereferenced

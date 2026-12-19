@@ -9,6 +9,8 @@ from typing import Annotated, Literal
 
 import msgspec
 import typer
+from rich.console import Console
+from rich.progress import BarColumn, Progress, TextColumn
 
 from pfmsoft.eve_link.api import EveLink
 from pfmsoft.eve_link.configuration import (
@@ -181,8 +183,25 @@ def make_requests(
         await eve_link.close()
         return results
 
+    stderr_console = Console(stderr=True)
     try:
-        results = asyncio.run(execute())
+        if quiet:
+            results = asyncio.run(execute())
+        else:
+            with Progress(
+                TextColumn("{task.description}"),
+                BarColumn(),
+                TextColumn("{task.completed}/{task.total}"),
+                console=stderr_console,
+                redirect_stdout=False,
+                redirect_stderr=False,
+            ) as progress:
+                task = progress.add_task(
+                    "Executing",
+                    total=len(requests),
+                )
+                results = asyncio.run(execute())
+                progress.update(task, completed=len(results))
     except KeyboardInterrupt:
         typer.echo("Request cancelled.", err=True)
         raise typer.Exit(code=130) from None
@@ -191,6 +210,8 @@ def make_requests(
         raise typer.Exit(code=1) from error
 
     builtins = [msgspec.to_builtins(item) for item in results]
+    if debug:
+        builtins = [msgspec.to_builtins(item) for item in results]
     selected_output_format = output_format
     if selected_output_format is None:
         if file_out.suffix.lower() == ".jsonl":
