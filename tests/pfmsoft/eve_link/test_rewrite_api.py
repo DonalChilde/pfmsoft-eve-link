@@ -12,7 +12,13 @@ from pfmsoft.eve_link.configuration import (
     LoggingSettings,
     SchedulerSettings,
 )
-from pfmsoft.eve_link.models import EsiFailure, EsiInvalid, EsiRequest, EsiSuccess
+from pfmsoft.eve_link.models import (
+    EsiAuthorization,
+    EsiFailure,
+    EsiInvalid,
+    EsiRequest,
+    EsiSuccess,
+)
 from pfmsoft.eve_link.pagination import PaginationError
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 from pfmsoft.eve_link.schema.operation_index import build_operation_index
@@ -66,6 +72,18 @@ class _MemoryCache:
         self.values.pop(key, None)
 
 
+class _FakeAuth:
+    def __init__(self, token: str | None = "secret-token") -> None:
+        self.token = token
+        self.calls: list[tuple[str, int]] = []
+
+    async def lookup_token(
+        self, *, credential_name: str, character_id: int
+    ) -> str | None:
+        self.calls.append((credential_name, character_id))
+        return self.token
+
+
 def test_run_accepts_request_and_records_effective_settings_snapshot(
     tmp_path: Path,
 ) -> None:
@@ -91,6 +109,72 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
         assert transport.requests[0].url.endswith("/GetStatus")
         assert job.progress.accepted == 1
         assert job.progress.completed == 1
+
+    asyncio.run(scenario())
+
+
+def test_authorized_run_adds_bearer_header_without_result_token(tmp_path: Path) -> None:
+    """Authorized runtime headers contain the token but public results do not."""
+
+    async def scenario() -> None:
+        transport = _FakeTransport()
+        auth = _FakeAuth("secret-token")
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            auth=auth,
+        )
+        submitted = EsiRequest(
+            operation_id="GetStatus",
+            authorization=EsiAuthorization(
+                credential_name="eve-link",
+                character_id=42,
+            ),
+        )
+
+        job = eve_link.run(submitted)
+        results = [result async for result in job.results()]
+
+        assert auth.calls == [("eve-link", 42)]
+        assert transport.requests[-1].headers["Authorization"] == "Bearer secret-token"
+        serialized = str(results)
+        assert "secret-token" not in serialized
+        assert results[0].request["authorization"]["character_id"] == 42
+
+    asyncio.run(scenario())
+
+
+def test_authorized_run_requires_backend(tmp_path: Path) -> None:
+    """Missing authentication backend produces an auth result, not transport work."""
+
+    async def scenario() -> None:
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+        )
+        job = eve_link.run(
+            EsiRequest(
+                operation_id="GetStatus",
+                authorization=EsiAuthorization(
+                    credential_name="eve-link",
+                    character_id=42,
+                ),
+            )
+        )
+        results = [result async for result in job.results()]
+
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.code == "auth_error"
+        assert transport.requests == []
 
     asyncio.run(scenario())
 

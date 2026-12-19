@@ -9,6 +9,7 @@ from typing import Any, Self
 
 import msgspec
 
+from pfmsoft.eve_link.auth import AuthBackendError
 from pfmsoft.eve_link.configuration import EveLinkSettings
 from pfmsoft.eve_link.errors import EveLinkJobError
 from pfmsoft.eve_link.http import CacheBackendError
@@ -315,6 +316,53 @@ class EveLink:
                 url=f"https://esi.evetech.net/latest/{operation_id}",
             )
             cache_key = f"eve-link:http:GET:{http_request.url}"
+
+        if (
+            not isinstance(request.authorization, msgspec.UnsetType)
+            and request.authorization is not None
+        ):
+            if self._auth is None:
+                return EsiResult(
+                    input_index=input_index,
+                    request=msgspec.to_builtins(request),
+                    result=EsiFailure(
+                        error=EsiError(
+                            code="auth_error",
+                            message="No authentication backend is configured",
+                        )
+                    ),
+                )
+            try:
+                token = await self._auth.lookup_token(
+                    credential_name=request.authorization.credential_name,
+                    character_id=request.authorization.character_id,
+                )
+            except Exception as error:
+                code = (
+                    "auth_error"
+                    if isinstance(error, AuthBackendError)
+                    else "auth_error"
+                )
+                return EsiResult(
+                    input_index=input_index,
+                    request=msgspec.to_builtins(request),
+                    result=EsiFailure(
+                        error=EsiError(
+                            code=code,
+                            message=str(error) or error.__class__.__name__,
+                        )
+                    ),
+                )
+            http_request = HttpRequest(
+                method=http_request.method,
+                url=http_request.url,
+                headers={
+                    **http_request.headers,
+                    "Authorization": f"Bearer {token}",
+                },
+                query=http_request.query,
+                body=http_request.body,
+            )
         received_at = datetime.now(UTC)
         started = asyncio.get_running_loop().time()
         try:

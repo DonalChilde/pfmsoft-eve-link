@@ -41,6 +41,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     immutable operation indexes for repeated requests.
   - `schema_provider.py` initializes from cached schemas and refreshes advertised
     compatibility dates through the protocol HTTP transport.
+  - `auth.py` adapts eve-auth 0.5.0 payload lookup to the async authentication
+    protocol without exposing tokens in public results.
   - `snippets/` contains externally maintained code snippets. Do not edit files in
     this package without explicit permission.
   - `models.py` contains in-progress rewrite request and result models.

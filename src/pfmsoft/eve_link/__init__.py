@@ -19,6 +19,7 @@ __license__ = "MIT"
 
 
 from pfmsoft.eve_link.api import EveLink
+from pfmsoft.eve_link.auth import AuthBackendError, EveAuthManagerAdapter
 from pfmsoft.eve_link.configuration import EveLinkSettings
 from pfmsoft.eve_link.errors import EveLinkError, EveLinkJobError
 from pfmsoft.eve_link.esi_link import EsiLink, SimpleRequests
@@ -95,6 +96,8 @@ __all__ = [
     "CacheBackend",
     "AuthBackend",
     "PaginationBackend",
+    "AuthBackendError",
+    "EveAuthManagerAdapter",
     "RuntimeHttpRequest",
     "build_runtime_http_request",
     "SchemaSelection",

@@ -2351,6 +2351,8 @@ rewrite remain to be implemented.
   CLI and API invocations using the same compatible cache, including cooldowns and
   explicit storage errors.
 - [ ] Integrate eve-auth-manager dev adapter.
+- [x] Add eve-auth 0.5.0 protocol adapter for async token lookup and normalized
+  authentication failures.
 - [ ] Record any missing eve-auth behavior separately for its next refactor cycle.
 - [ ] Implement cancellation and progress snapshots.
 - [ ] Add performance and cache-failure logging with safe request identifiers.
