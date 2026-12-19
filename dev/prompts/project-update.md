@@ -2374,6 +2374,8 @@ rewrite remain to be implemented.
 - [ ] Add cache hit/miss, expiry, and explicit timeout and storage-failure tests.
 - [ ] Guard concurrent cache publication with atomic version checks, including 304
   revalidation, expiry or deletion, and replacements from another process.
+- [x] Add versioned cached HTTP entries and compare-and-set/delete publication
+  primitives for stale-worker detection.
 - [x] Add initial HTTP 304 revalidation wrapper for ETag/Last-Modified, typed cache
   entries, refreshed retention metadata, and no-store/non-cacheable removal.
 - [ ] Add 304 revalidation tests for ETag, Last-Modified, combined conditional headers,

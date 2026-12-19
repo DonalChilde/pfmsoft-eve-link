@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -32,6 +33,7 @@ class CachedHttpResponse(msgspec.Struct, kw_only=True, frozen=True):
     received_at: datetime
     expires_at: datetime | None = None
     page_count: int | None = None
+    version: str | None = None
 
 
 class DiskCacheBackend:
@@ -116,6 +118,72 @@ class DiskCacheBackend:
         except Exception as error:
             raise CacheBackendError(
                 f"Unable to write cache key '{key}': {error}"
+            ) from error
+
+    async def set_if_version(
+        self,
+        key: str,
+        value: object,
+        *,
+        expected_version: str | None,
+    ) -> bool:
+        """Set a cache entry only if its current version matches."""
+
+        def compare_and_set() -> bool:
+            try:
+                current = self._cache.get(key, None)
+            except Exception as error:
+                raise CacheBackendError(
+                    f"Unable to compare cache key '{key}': {error}"
+                ) from error
+            current_version = None
+            if isinstance(current, bytes):
+                try:
+                    decoded = self._decode(current)
+                    if isinstance(decoded, CachedHttpResponse):
+                        current_version = decoded.version
+                except CacheBackendError:
+                    raise
+            if current_version != expected_version:
+                return False
+            encoded = self._encode(value)
+            self._cache.set(key, encoded, expire=self._expire_seconds)
+            return True
+
+        try:
+            return await asyncio.to_thread(compare_and_set)
+        except CacheBackendError:
+            raise
+        except Exception as error:
+            raise CacheBackendError(
+                f"Unable to publish cache key '{key}': {error}"
+            ) from error
+
+    async def delete_if_version(
+        self,
+        key: str,
+        *,
+        expected_version: str | None,
+    ) -> bool:
+        """Delete a cache entry only if its version matches."""
+
+        def compare_and_delete() -> bool:
+            current = self._cache.get(key, None)
+            current_version = None
+            if isinstance(current, bytes):
+                decoded = self._decode(current)
+                if isinstance(decoded, CachedHttpResponse):
+                    current_version = decoded.version
+            if current_version != expected_version:
+                return False
+            self._cache.delete(key)
+            return True
+
+        try:
+            return await asyncio.to_thread(compare_and_delete)
+        except Exception as error:
+            raise CacheBackendError(
+                f"Unable to remove cache key '{key}': {error}"
             ) from error
 
     async def close(self) -> None:
@@ -333,7 +401,10 @@ class RevalidatingHttpCache:
                 .get("cache-control", "")
                 .split(",")
             }:
-                await self._cache.delete(key)
+                await self._cache.delete_if_version(
+                    key,
+                    expected_version=entry.version,
+                )
                 return HttpResponse(
                     status=entry.status,
                     data=entry.data,
@@ -343,7 +414,10 @@ class RevalidatingHttpCache:
                     page_count=entry.page_count,
                 )
             if not cacheable:
-                await self._cache.delete(key)
+                await self._cache.delete_if_version(
+                    key,
+                    expected_version=entry.version,
+                )
                 return HttpResponse(
                     status=entry.status,
                     data=entry.data,
@@ -359,8 +433,17 @@ class RevalidatingHttpCache:
                 received_at=received_at,
                 expires_at=expires_at,
                 page_count=entry.page_count,
+                version=str(uuid.uuid4()),
             )
-            await self._cache.set(key, refreshed)
+            published = await self._cache.set_if_version(
+                key,
+                refreshed,
+                expected_version=entry.version,
+            )
+            if not published:
+                raise CacheBackendError(
+                    f"Cache entry changed while revalidating '{key}'"
+                )
             return HttpResponse(
                 status=refreshed.status,
                 data=refreshed.data,
@@ -389,8 +472,15 @@ class RevalidatingHttpCache:
                 received_at=received_at,
                 expires_at=expires_at,
                 page_count=response.page_count,
+                version=str(uuid.uuid4()),
             )
-            await self._cache.set(key, refreshed)
+            published = await self._cache.set_if_version(
+                key,
+                refreshed,
+                expected_version=entry.version if entry is not None else None,
+            )
+            if not published:
+                raise CacheBackendError(f"Cache entry changed while refreshing '{key}'")
             return HttpResponse(
                 status=response.status,
                 data=response.data,
@@ -400,7 +490,10 @@ class RevalidatingHttpCache:
                 page_count=response.page_count,
             )
         if response.status in range(200, 300) and entry is not None:
-            await self._cache.delete(key)
+            await self._cache.delete_if_version(
+                key,
+                expected_version=entry.version,
+            )
         return HttpResponse(
             status=response.status,
             data=response.data,

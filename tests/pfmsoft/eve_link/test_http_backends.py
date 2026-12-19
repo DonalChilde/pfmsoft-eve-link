@@ -37,6 +37,47 @@ def test_disk_cache_round_trips_typed_cached_response(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_disk_cache_set_if_version_rejects_replacement(tmp_path: Path) -> None:
+    """A changed entry version prevents stale in-flight publication."""
+
+    async def scenario() -> None:
+        cache = DiskCacheBackend(directory=tmp_path / "race")
+        old = CachedHttpResponse(
+            status=200,
+            headers={"etag": '"old"'},
+            data={"old": True},
+            received_at=datetime.now(UTC),
+            version="old-version",
+        )
+        replacement = CachedHttpResponse(
+            status=200,
+            headers={"etag": '"new"'},
+            data={"new": True},
+            received_at=datetime.now(UTC),
+            version="new-version",
+        )
+        await cache.set("esi:status", old)
+        await cache.set("esi:status", replacement)
+        stale = CachedHttpResponse(
+            status=200,
+            headers={"etag": '"stale"'},
+            data={"stale": True},
+            received_at=datetime.now(UTC),
+            version="stale-version",
+        )
+
+        published = await cache.set_if_version(
+            "esi:status",
+            stale,
+            expected_version="old-version",
+        )
+        assert published is False
+        assert (await cache.get("esi:status")).version == "new-version"
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
 def test_http_adapter_send_uses_async_client(monkeypatch, tmp_path: Path) -> None:
     """The production transport adapter disables redirects and closes its client."""
     sent: list[tuple[str, str]] = []
@@ -208,6 +249,38 @@ class _MemoryCache:
     async def delete(self, key: str) -> None:
         self.deleted.append(key)
         self.values.pop(key, None)
+
+    async def set_if_version(
+        self,
+        key: str,
+        value: object,
+        *,
+        expected_version: str | None,
+    ) -> bool:
+        current = self.values.get(key)
+        current_version = (
+            current.version if isinstance(current, CachedHttpResponse) else None
+        )
+        if current_version != expected_version:
+            return False
+        self.values[key] = value
+        return True
+
+    async def delete_if_version(
+        self,
+        key: str,
+        *,
+        expected_version: str | None,
+    ) -> bool:
+        current = self.values.get(key)
+        current_version = (
+            current.version if isinstance(current, CachedHttpResponse) else None
+        )
+        if current_version != expected_version:
+            return False
+        self.deleted.append(key)
+        self.values.pop(key, None)
+        return True
 
     async def close(self) -> None:
         self.closed = True
