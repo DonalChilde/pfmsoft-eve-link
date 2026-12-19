@@ -1,8 +1,8 @@
-"""eve-esi-link package.
+"""eve-link package.
 
-CLI and library interface for working with EVE Online ESI.
+CLI and rewrite library interface for working with EVE Online ESI.
 
-For library usage, EsiLink is the primary entrypoint.
+For library usage, EveLink is the primary entry point.
 """
 
 from importlib.metadata import version

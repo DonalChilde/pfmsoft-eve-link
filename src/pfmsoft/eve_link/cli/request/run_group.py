@@ -178,7 +178,7 @@ def make_requests(
             typer.echo(f"Unable to write result: {error}", err=True)
             raise typer.Exit(code=1) from error
         if not quiet:
-            typer.echo(f"EsiLink result written to {file_out}", err=True)
+            typer.echo(f"EveLink result written to {file_out}", err=True)
 
     has_failure = any(
         isinstance(item.result, (EsiFailure, EsiInvalid)) for item in results

@@ -70,7 +70,7 @@ class _FakeSchemaManager:
 
 @pytest.fixture
 def settings(tmp_path: Path) -> EveLinkSettings:
-    """Build EsiLink settings rooted in the pytest temp directory."""
+    """Build EveLink settings rooted in the pytest temp directory."""
     return EveLinkSettings(
         application_directory=tmp_path / "app",
         scheduler=SchedulerSettings(),

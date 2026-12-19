@@ -109,16 +109,10 @@ current interface will be retained.
 
 The current package exports [src/pfmsoft/eve_link/__init__.py](../../../src/pfmsoft/eve_link/__init__.py):
 
-- `EsiLink` for async request execution;
-- `SimpleRequests` for one-off or short-lived request execution;
-- `EsiRequest`, `EsiRequestGroup`, `EsiResponse`, `EsiResponseGroup`,
-  `FailedEsiResponse`, and `EsiSchema`;
-- `EsiLinkSettings` and `get_settings`;
+- `EveLink` for async facade execution;
+- rewrite `EsiRequest`, `EsiResult`, `EsiSuccess`, `EsiFailure`, and `EsiError`;
+- `EveLinkJob` and `ProgressSnapshot`;
 - `SchemaCacheManager`.
-
-The CLI resolves an `EsiLinkSettings` object at startup and places it and nested
-dependency settings in the Typer context. `SimpleRequests` accepts the settings object
-and uses it to construct the request executor and schema cache manager.
 
 Current API behavior includes:
 
@@ -135,10 +129,10 @@ Current API behavior includes:
 - latest-schema lookup and schema update refresh.
 
 The primary implementation and data-flow entry points are
-[src/pfmsoft/eve_link/esi_link.py](../../../src/pfmsoft/eve_link/esi_link.py),
-[src/pfmsoft/eve_link/esi_request/models.py](../../../src/pfmsoft/eve_link/esi_request/models.py),
-[src/pfmsoft/eve_link/esi_request/runtime_builder.py](../../../src/pfmsoft/eve_link/esi_request/runtime_builder.py),
-and [src/pfmsoft/eve_link/esi_request/validate.py](../../../src/pfmsoft/eve_link/esi_request/validate.py).
+[src/pfmsoft/eve_link/api.py](../../../src/pfmsoft/eve_link/api.py),
+[src/pfmsoft/eve_link/models.py](../../../src/pfmsoft/eve_link/models.py),
+[src/pfmsoft/eve_link/request_runtime.py](../../../src/pfmsoft/eve_link/request_runtime.py),
+and [src/pfmsoft/eve_link/schema/request_parameters.py](../../../src/pfmsoft/eve_link/schema/request_parameters.py).
 
 ### CLI
 
@@ -273,14 +267,11 @@ path/query/header parameters, `request_body`, `auth_character_id`, and
 }
 ```
 
-The library returns `EsiResponse` or `FailedEsiResponse`, each containing the
-original `esi_request`, an `esi_runtime_request`, and a backend response or failure.
-An `EsiResponseGroup` contains separate `successful_responses` and `failed_responses`
-objects keyed by request UUID, plus the group's name and description. The normal
-single-request CLI output is only the successful response data; `--debug` emits the
-full response. Group CLI output emits the full response group. See
-[models.py](../../../src/pfmsoft/eve_link/esi_request/models.py) and
-[run.py](../../../src/pfmsoft/eve_link/cli/request/run.py).
+The rewrite library returns correlated `EsiResult` records containing the submitted
+request copy and a success, failure, valid, or invalid result. `EveLinkJob` exposes
+streamed results, progress snapshots, cancellation, and closure. See
+[models.py](../../../src/pfmsoft/eve_link/models.py) and
+[api.py](../../../src/pfmsoft/eve_link/api.py).
 
 ### Planned request and response shapes
 
@@ -2196,7 +2187,7 @@ The implementation can initially follow this module split:
 
 - `eve_link/api.py` - public facades and application workflows;
 - `eve_link/models.py` - public msgspec request, response, and progress types;
-- `eve_link/settings.py` - env-file and TOML settings resolution;
+- `eve_link/configuration.py` - env-file and TOML settings resolution;
 - `eve_link/snippets/` - provenance-tracked reusable configuration and identity
   helpers, with application-specific validation and error translation at callers;
 - `eve_link/schema/` - schema loading, indexing, fetching, validation metadata;
