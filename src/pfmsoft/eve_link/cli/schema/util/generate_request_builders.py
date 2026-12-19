@@ -1,16 +1,13 @@
 """Generate Python request builder modules from an ESI schema."""
 
+import json
+import sys
 from pathlib import Path
 from typing import Annotated
 
 import typer
-from pfmsoft.eve_snippets import json_io
-from rich.console import Console
 
-from pfmsoft.eve_link.cli.helpers import (
-    get_eve_link_settings_from_context,
-    get_stdin,
-)
+from pfmsoft.eve_link.cli.helpers import get_eve_link_settings_from_context
 from pfmsoft.eve_link.esi_link import SimpleRequests
 from pfmsoft.eve_link.request_builder import generate_request_builders
 from pfmsoft.eve_link.schema.helpers.schema_files import (
@@ -77,32 +74,29 @@ def generate_request_builders_command(
     ] = False,
 ) -> None:
     """Generate Python request builder functions from an ESI schema package."""
-    if quiet:
-        messenger = Console(stderr=True, quiet=True)
-    else:
-        messenger = Console(stderr=True)
     settings = get_eve_link_settings_from_context(ctx)
     simple_requests = SimpleRequests(settings=settings)
 
     if file_in == Path("-"):
-        input_data = get_stdin()
+        input_data = sys.stdin.read()
         try:
-            schema_dict = json_io.json_loads(input_data)
+            schema_dict = json.loads(input_data)
         except Exception as e:
-            messenger.print(f"[red]Error: Failed to parse JSON input - {e}[/red]")
+            typer.echo(f"Failed to parse JSON input - {e}", err=True)
             raise typer.Exit(code=1) from e
         try:
             esi_schema = load_esi_schema(schema_dict)
         except Exception as e:
-            messenger.print(
-                f"[red]Error: Failed to load schema from JSON input - {e}[/red]"
+            typer.echo(
+                f"Failed to load schema from JSON input - {e}",
+                err=True,
             )
             raise typer.Exit(code=1) from e
     elif file_in is not None:
         try:
             esi_schema = load_esi_schema_from_file(file_path=file_in)
         except Exception as e:
-            messenger.print(f"[red]Error: Failed to read input file - {e}[/red]")
+            typer.echo(f"Failed to read input file - {e}", err=True)
             raise typer.Exit(code=1) from e
     else:
         esi_schema = simple_requests.get_schema(compatibility_date=compatibility_date)
@@ -112,9 +106,7 @@ def generate_request_builders_command(
         package_name=package_name,
     )
     if directory_out == Path("-"):
-        messenger.print(
-            "[red]Error: Package output requires a directory path for --to.[/red]"
-        )
+        typer.echo("Package output requires a directory path for --to.", err=True)
         raise typer.Exit(code=1)
 
     package_root = directory_out
@@ -142,7 +134,8 @@ def generate_request_builders_command(
             output_file = package_root / relative_path
             output_file.write_text(source, encoding="utf-8")
     except Exception as e:
-        messenger.print(f"[red]Error: Failed to save output package - {e}[/red]")
+        typer.echo(f"Failed to save output package - {e}", err=True)
         raise typer.Exit(code=1) from e
 
-    messenger.print(f"[green]Request builders saved to {package_root}[/green]")
+    if not quiet:
+        typer.echo(f"Request builders saved to {package_root}", err=True)

@@ -2384,6 +2384,9 @@ rewrite remain to be implemented.
 - [x] Replace schema cache list, clear, update, and doc CLI dependencies on
   eve-snippets with stdlib/SchemaProvider/SchemaCacheManager implementations.
 - [ ] Rebuild validation, samples, and schema documentation utilities.
+- [x] Replace schema fetch, changelog, compatibility-date, docs, and request-builder
+  utility eve-snippets dependencies with stdlib/protocol implementations where
+  applicable.
 - [x] Replace UUID and samples utilities with stdlib-only rewrite implementations.
 - [ ] Add CLI tests for exit codes and output destinations.
 

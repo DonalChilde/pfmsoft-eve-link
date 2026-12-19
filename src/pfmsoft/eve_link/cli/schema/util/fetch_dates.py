@@ -1,16 +1,15 @@
 """Fetch the available ESI schema compatibility dates."""
 
+import asyncio
+import json
+import tempfile
 from pathlib import Path
 from typing import Annotated
 
 import typer
-from pfmsoft.eve_snippets import json_io, save_text_file
-from pfmsoft.eve_snippets.httpx2.http_session_factory import client_manager
-from rich.console import Console
-from rich.json import JSON
 
-from pfmsoft.eve_link.schema.helpers.fetch import fetch_compatibility_dates
-from pfmsoft.eve_link.settings import USER_AGENT
+from pfmsoft.eve_link.http import HttpTransportAdapter
+from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -64,25 +63,43 @@ def fetch_esi_compatibility_dates(
 
     Returns the list as a JSON array of date strings.
     """
-    if quiet:
-        messenger = Console(stderr=True, quiet=True)
-    else:
-        messenger = Console(stderr=True)
-    with client_manager(user_agent=USER_AGENT) as session:
-        try:
-            dates_data = fetch_compatibility_dates(session)
-        except Exception as e:
-            messenger.print(
-                f"[red]Error: Failed to fetch compatibility dates - {e}[/red]"
-            )
-            raise typer.Exit(code=1) from e
+    transport = HttpTransportAdapter(
+        timeout_seconds=60,
+        user_agent="eve-link",
+    )
 
-    output_data = json_io.json_dumps(dates_data, indent=indent)
+    async def fetch() -> HttpResponse:
+        try:
+            return await transport.send(
+                HttpRequest(
+                    method="GET",
+                    url="https://esi.evetech.net/meta/compatibility-dates",
+                )
+            )
+        finally:
+            await transport.close()
+
+    try:
+        response = asyncio.run(fetch())
+    except Exception as error:
+        typer.echo(f"Failed to fetch compatibility dates - {error}", err=True)
+        raise typer.Exit(code=1) from error
+    if response.status != 200:
+        typer.echo(
+            f"Compatibility-date fetch returned HTTP {response.status}",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    if not isinstance(response.data, dict):
+        typer.echo("Compatibility-date response is not JSON", err=True)
+        raise typer.Exit(code=1)
+    output_data = json.dumps(
+        response.data,
+        ensure_ascii=False,
+        indent=indent,
+    )
     if file_out == Path("-"):
-        if plain:
-            print(output_data)
-        else:
-            messenger.print(JSON(output_data))
+        typer.echo(output_data)
         raise typer.Exit()
     # Save to file with default naming if directory is provided
     if file_out.suffix == ".json":
@@ -90,10 +107,25 @@ def fetch_esi_compatibility_dates(
     else:
         default_file_name = "compatibility_dates.json"
         file_path = file_out / default_file_name
-    output_path = save_text_file(
-        text=output_data,
-        directory=file_path.parent,
-        filename=file_path.name,
-        overwrite=overwrite,
-    )
-    messenger.print(f"[green]Compatibility dates saved to {output_path}[/green]")
+    if file_path.exists() and not overwrite:
+        typer.echo(f"Refusing to overwrite existing output: {file_path}", err=True)
+        raise typer.Exit(code=1)
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=file_path.parent,
+            prefix=f".{file_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            temporary_file.write(output_data)
+        temporary_path.replace(file_path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+    if not quiet:
+        typer.echo(f"Compatibility dates saved to {file_path}", err=True)

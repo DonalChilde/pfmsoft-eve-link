@@ -1,19 +1,18 @@
 """Fetch the ESI schema for a given date and save it to a file."""
 
+import asyncio
+import json
+import tempfile
 from pathlib import Path
 from typing import Annotated
 
 import typer
-from pfmsoft.eve_snippets import json_io, save_text_file
-from pfmsoft.eve_snippets.eve.eve_dates import previous_downtime
-from pfmsoft.eve_snippets.httpx2.http_session_factory import client_manager
-from rich.console import Console
-from rich.json import JSON
 
-from pfmsoft.eve_link.schema.helpers.fetch import TimestampedSchemaRoot, fetch_schema
+from pfmsoft.eve_link.http import HttpTransportAdapter
+from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 from pfmsoft.eve_link.schema.helpers.io_format import SchemaIOFormat
 from pfmsoft.eve_link.schema.models import EsiSchema
-from pfmsoft.eve_link.settings import USER_AGENT
+from pfmsoft.eve_link.snippets.eve_downtime import latest_schema_date
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -28,7 +27,7 @@ def fetch_esi_schema(
             help="The date for which to fetch the ESI schema in YYYY-MM-DD format. "
             "Defaults to the previous downtime date, which will fetch the most recent schema.",
         ),
-    ] = previous_downtime().format("YYYY-MM-DD"),
+    ] = latest_schema_date(),
     file_out: Annotated[
         Path,
         typer.Option(
@@ -85,33 +84,48 @@ def fetch_esi_schema(
 
     If the date is in the future, an error will be raised.
     """
-    if quiet:
-        messenger = Console(stderr=True, quiet=True)
-    else:
-        messenger = Console(stderr=True)
-    with client_manager(user_agent=USER_AGENT) as session:
+    transport = HttpTransportAdapter(
+        timeout_seconds=60,
+        user_agent="eve-link",
+    )
+
+    async def fetch() -> HttpResponse:
         try:
-            schema_data = fetch_schema(session, schema_as_of=date)
-        except Exception as e:
-            messenger.print(f"[red]Error: Failed to fetch schema - {e}[/red]")
-            raise typer.Exit(code=1) from e
-    match format:
-        case SchemaIOFormat.UNALTERED:
-            output_data = json_io.json_dumps(schema_data.schema, indent=indent)
-        case SchemaIOFormat.TIMESTAMPED:
-            output_data = TimestampedSchemaRoot(root=schema_data).model_dump_json(
-                indent=indent
+            return await transport.send(
+                HttpRequest(
+                    method="GET",
+                    url="https://esi.evetech.net/meta/openapi.json",
+                    headers={"X-Compatibility-Date": date},
+                )
             )
-        case SchemaIOFormat.ESI_SCHEMA:
-            esi_echema = EsiSchema.from_raw_schema(
-                raw_schema=schema_data.schema, timestamp=schema_data.timestamp
-            )
-            output_data = esi_echema.serialize(indent=indent)
+        finally:
+            await transport.close()
+
+    try:
+        response = asyncio.run(fetch())
+    except Exception as error:
+        typer.echo(f"Failed to fetch schema - {error}", err=True)
+        raise typer.Exit(code=1) from error
+    if response.status != 200:
+        typer.echo(f"Schema fetch returned HTTP {response.status}", err=True)
+        raise typer.Exit(code=1)
+    if not isinstance(response.data, dict):
+        typer.echo("Schema response is not JSON", err=True)
+        raise typer.Exit(code=1)
+    raw_schema = response.data
+    if format == SchemaIOFormat.UNALTERED:
+        output_data = json.dumps(raw_schema, ensure_ascii=False, indent=indent)
+    elif format == SchemaIOFormat.TIMESTAMPED:
+        output_data = json.dumps(
+            {"schema": raw_schema, "timestamp": None},
+            ensure_ascii=False,
+            indent=indent,
+        )
+    else:
+        esi_schema = EsiSchema.from_raw_schema(raw_schema=raw_schema)
+        output_data = esi_schema.serialize(indent=indent)
     if file_out == Path("-"):
-        if plain:
-            print(output_data)
-        else:
-            messenger.print(JSON(output_data, indent=indent))
+        typer.echo(output_data)
         raise typer.Exit()
     # If file_out ends in .json, use file_out for file_path.
     # If file_out is a directory, use a default file name that includes the schema
@@ -119,13 +133,28 @@ def fetch_esi_schema(
     if file_out.suffix == ".json":
         file_path = file_out
     else:
-        schema_compat_date = schema_data.schema["info"]["version"]
+        schema_compat_date = raw_schema["info"]["version"]
         default_file_name = f"schema_{schema_compat_date}_{format.value}.json"
         file_path = file_out / default_file_name
-    output_path = save_text_file(
-        text=output_data,
-        directory=file_path.parent,
-        filename=file_path.name,
-        overwrite=overwrite,
-    )
-    messenger.print(f"[green]Schema saved to {output_path}[/green]")
+    if file_path.exists() and not overwrite:
+        typer.echo(f"Refusing to overwrite existing output: {file_path}", err=True)
+        raise typer.Exit(code=1)
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=file_path.parent,
+            prefix=f".{file_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            temporary_file.write(output_data)
+        temporary_path.replace(file_path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+    if not quiet:
+        typer.echo(f"Schema saved to {file_path}", err=True)

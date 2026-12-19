@@ -59,13 +59,18 @@ def update_cache(
         timeout_seconds=60,
         user_agent="eve-link",
     )
+
+    async def refresh() -> tuple[str, ...]:
+        try:
+            return await provider.refresh(transport)
+        finally:
+            await transport.close()
+
     try:
-        asyncio.run(provider.refresh(transport))
+        asyncio.run(refresh())
     except Exception as error:
         typer.echo(f"Unable to refresh schema cache: {error}", err=True)
         raise typer.Exit(code=1) from error
-    finally:
-        asyncio.run(transport.close())
 
     updated_entries = manager.list_entries()
     report = _build_update_report(current_entries, updated_entries)

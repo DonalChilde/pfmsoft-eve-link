@@ -1,18 +1,15 @@
 """Fetch the ESI schema for a given date and save it to a file."""
 
+import asyncio
+import json
+import tempfile
 from pathlib import Path
 from typing import Annotated
 
 import typer
-from pfmsoft.eve_snippets import json_io, save_text_file
-from pfmsoft.eve_snippets.httpx2.http_session_factory import client_manager
-from rich.console import Console
-from rich.json import JSON
 
-from pfmsoft.eve_link.schema.helpers.fetch import (
-    fetch_schema_changelog as fetch_changelog,
-)
-from pfmsoft.eve_link.settings import USER_AGENT
+from pfmsoft.eve_link.http import HttpTransportAdapter
+from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -59,30 +56,63 @@ def fetch_schema_changelog(
     ] = False,
 ):
     """Fetch the ESI schema changelog."""
-    if quiet:
-        messenger = Console(stderr=True, quiet=True)
-    else:
-        messenger = Console(stderr=True)
     if indent == -1:
         indent = None
-    with client_manager(user_agent=USER_AGENT) as session:
+    transport = HttpTransportAdapter(
+        timeout_seconds=60,
+        user_agent="eve-link",
+    )
+
+    async def fetch() -> HttpResponse:
         try:
-            schema_changelog = fetch_changelog(session)
-        except Exception as e:
-            messenger.print(f"[red]Error: Failed to fetch schema - {e}[/red]")
-            raise typer.Exit(code=1) from e
+            return await transport.send(
+                HttpRequest(
+                    method="GET",
+                    url="https://esi.evetech.net/meta/changelog",
+                )
+            )
+        finally:
+            await transport.close()
+
+    try:
+        response = asyncio.run(fetch())
+    except Exception as error:
+        typer.echo(f"Failed to fetch schema changelog - {error}", err=True)
+        raise typer.Exit(code=1) from error
+    if response.status != 200:
+        typer.echo(
+            f"Schema changelog fetch returned HTTP {response.status}",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    output_data = json.dumps(
+        response.data,
+        ensure_ascii=False,
+        indent=indent,
+    )
 
     if file_out == Path("-"):
-        if plain:
-            print(json_io.json_dumps(schema_changelog, indent=indent))
-        else:
-            messenger.print(JSON.from_data(schema_changelog, indent=indent))
+        typer.echo(output_data)
         raise typer.Exit()
-
-    output_path = save_text_file(
-        text=json_io.json_dumps(schema_changelog, indent=indent),
-        directory=file_out.parent,
-        filename=file_out.name,
-        overwrite=overwrite,
-    )
-    messenger.print(f"[green]Schema saved to {output_path}[/green]")
+    if file_out.exists() and not overwrite:
+        typer.echo(f"Refusing to overwrite existing output: {file_out}", err=True)
+        raise typer.Exit(code=1)
+    file_out.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=file_out.parent,
+            prefix=f".{file_out.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            temporary_file.write(output_data)
+        temporary_path.replace(file_out)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+    if not quiet:
+        typer.echo(f"Schema changelog saved to {file_out}", err=True)
