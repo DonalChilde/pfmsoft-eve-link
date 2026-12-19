@@ -88,6 +88,8 @@ class OperationIdentity:
     path: str
     parameters: tuple[ParameterMetadata, ...] = ()
     pagination: PaginationMetadata = "undetermined"
+    request_body_required: bool = False
+    request_body_schema: Mapping[str, FrozenJson] | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -136,6 +138,10 @@ class _Operation(msgspec.Struct):
     operation_id: str = msgspec.field(name="operationId")
     parameters: list[object] | msgspec.UnsetType = msgspec.UNSET
     responses: dict[str, object] | msgspec.UnsetType = msgspec.UNSET
+    request_body: dict[str, object] | msgspec.UnsetType = msgspec.field(
+        name="requestBody",
+        default=msgspec.UNSET,
+    )
 
 
 class _PathItem(msgspec.Struct):
@@ -289,6 +295,29 @@ def _pagination(
     return "x-pages"
 
 
+def _request_body_schema(
+    root: object,
+    request_body: Mapping[str, object],
+) -> Mapping[str, FrozenJson] | None:
+    try:
+        resolved = resolve_reference_object(root, value=request_body)
+    except SchemaReferenceError:
+        return None
+    content = resolved.get("content")
+    if not isinstance(content, Mapping):
+        raise SchemaIndexError("Invalid request body content")
+    media = content.get("application/json")
+    if media is None:
+        return None
+    if not isinstance(media, Mapping) or "schema" not in media:
+        raise SchemaIndexError("Invalid application/json request body schema")
+    return _freeze_schema(
+        cast(
+            Mapping[str, object], resolve_reference_object(root, value=media["schema"])
+        )
+    )
+
+
 def build_operation_index(schema: object) -> OperationIndex:
     """Extract operation identities and parameters from an OpenAPI 3 schema.
 
@@ -340,6 +369,16 @@ def build_operation_index(schema: object) -> OperationIndex:
                 path=path,
                 parameters=tuple(parameters.values()),
                 pagination=_pagination(snapshot, operation.responses),
+                request_body_required=(
+                    False
+                    if isinstance(operation.request_body, msgspec.UnsetType)
+                    else bool(operation.request_body.get("required", False))
+                ),
+                request_body_schema=(
+                    None
+                    if isinstance(operation.request_body, msgspec.UnsetType)
+                    else _request_body_schema(snapshot, operation.request_body)
+                ),
             )
     return OperationIndex(
         compatibility_date=document.info.version,

@@ -362,3 +362,87 @@ def test_x_pages_supports_openapi_31() -> None:
         validate_request_parameters(EsiRequest(operation_id="GetItems"), index=index)
         == []
     )
+
+
+def _body_index(
+    *,
+    required: bool,
+    schema: dict[str, object],
+) -> OperationIndex:
+    return build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/names": {
+                    "post": {
+                        "operationId": "PostNames",
+                        "requestBody": {
+                            "required": required,
+                            "content": {
+                                "application/json": {
+                                    "schema": schema,
+                                }
+                            },
+                        },
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+
+
+def test_required_json_body_must_be_supplied() -> None:
+    """A required request body is missing until request_body is present."""
+    index = _body_index(
+        required=True, schema={"type": "array", "items": {"type": "integer"}}
+    )
+
+    errors = validate_request_parameters(
+        EsiRequest(operation_id="PostNames"),
+        index=index,
+    )
+
+    assert [error.message for error in errors] == ["Missing required request body"]
+
+
+def test_optional_json_body_allows_omitted_or_null() -> None:
+    """Omitted and null bodies are valid for an optional request body."""
+    index = _body_index(required=False, schema={"type": "object"})
+
+    assert (
+        validate_request_parameters(
+            EsiRequest(operation_id="PostNames"),
+            index=index,
+        )
+        == []
+    )
+    assert (
+        validate_request_parameters(
+            EsiRequest(operation_id="PostNames", request_body=None),
+            index=index,
+        )
+        == []
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ([1, False], "Invalid request body"),
+        ("names", "Invalid request body"),
+    ],
+)
+def test_json_body_schema_is_validated(body: object, message: str) -> None:
+    """Array and primitive bodies follow the operation requestBody schema."""
+    index = _body_index(
+        required=True, schema={"type": "array", "items": {"type": "integer"}}
+    )
+
+    errors = validate_request_parameters(
+        EsiRequest(operation_id="PostNames", request_body=body),
+        index=index,
+    )
+
+    assert [error.message for error in errors] == [message]

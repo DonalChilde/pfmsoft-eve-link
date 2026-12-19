@@ -1,5 +1,6 @@
 """Validate submitted parameter maps against a selected schema snapshot."""
 
+from collections.abc import Mapping
 from typing import cast
 
 import msgspec
@@ -164,4 +165,43 @@ def validate_request_parameters(
                 managed_page=managed_page,
             )
         )
+    if operation.request_body_required:
+        if (
+            isinstance(request.request_body, msgspec.UnsetType)
+            or request.request_body is None
+        ):
+            errors.append(_error("Missing required request body"))
+    if (
+        not isinstance(request.request_body, msgspec.UnsetType)
+        and request.request_body is not None
+        and operation.request_body_schema is not None
+    ):
+        body_schema = operation.request_body_schema
+        body_type = body_schema.get("type")
+        if body_type == "array" and not isinstance(request.request_body, list):
+            errors.append(_error("Invalid request body"))
+        elif body_type == "array" and isinstance(request.request_body, list):
+            items = body_schema.get("items")
+            if isinstance(items, Mapping) and items.get("type") == "integer":
+                if any(
+                    not isinstance(item, int) or isinstance(item, bool)
+                    for item in request.request_body
+                ):
+                    errors.append(_error("Invalid request body"))
+        elif body_type == "object" and not isinstance(request.request_body, dict):
+            errors.append(_error("Invalid request body"))
+        elif body_type == "string" and not isinstance(request.request_body, str):
+            errors.append(_error("Invalid request body"))
+        elif body_type == "integer" and (
+            not isinstance(request.request_body, int)
+            or isinstance(request.request_body, bool)
+        ):
+            errors.append(_error("Invalid request body"))
+        elif body_type == "number" and (
+            not isinstance(request.request_body, (int, float))
+            or isinstance(request.request_body, bool)
+        ):
+            errors.append(_error("Invalid request body"))
+        elif body_type == "boolean" and not isinstance(request.request_body, bool):
+            errors.append(_error("Invalid request body"))
     return errors

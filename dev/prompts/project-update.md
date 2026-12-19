@@ -2355,6 +2355,8 @@ rewrite remain to be implemented.
 - [ ] Require confirmation and a non-destructive backup before resetting only the
   current app's configuration; support `--force` without skipping the backup.
 - [ ] Implement strict JSON decode and encode boundaries.
+- [x] Add requestBody required/omitted/null and base array/primitive/object
+  validation to the rewrite parameter validator.
 - [ ] Rebuild typed schema operation indexes.
 - [x] Add schema parameter validation and runtime URL/query construction to EveLink.run()
   when a selected OperationIndex is supplied.
