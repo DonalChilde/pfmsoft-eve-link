@@ -126,6 +126,129 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
     asyncio.run(scenario())
 
 
+def test_evelink_schema_clear_accepts_exact_date(tmp_path: Path) -> None:
+    """Schema clear removes only the selected compatibility date."""
+
+    async def scenario() -> None:
+        provider = SchemaProvider(cache_directory=tmp_path / "schemas")
+        provider.save_raw_schema(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "servers": [{"url": "https://esi.evetech.net"}],
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_SchemaTransport(),
+            schema_provider=provider,
+        )
+
+        deleted = await eve_link.schema.clear(compatibility_date="2026-11-19")
+        assert deleted == 1
+        assert await eve_link.schema.check() is False
+
+        with pytest.raises(ValueError, match="exactly one"):
+            await eve_link.schema.clear()
+
+    asyncio.run(scenario())
+
+
+def test_evelink_schema_export_formats(tmp_path: Path) -> None:
+    """Schema export supports raw, dereferenced, and both formats."""
+
+    async def scenario() -> None:
+        provider = SchemaProvider(cache_directory=tmp_path / "schemas")
+        provider.save_raw_schema(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "servers": [{"url": "https://esi.evetech.net"}],
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            schema_provider=provider,
+        )
+
+        raw = await eve_link.schema.export(
+            compatibility_date="2026-11-19",
+            output_format="raw",
+        )
+        both = await eve_link.schema.export(
+            compatibility_date="latest",
+            output_format="both",
+        )
+        assert raw["compatibility_date"] == "2026-11-19"
+        assert "raw" in raw
+        assert set(both) >= {"raw", "dereferenced"}
+
+    asyncio.run(scenario())
+
+
+def test_evelink_schema_doc_and_changelog(tmp_path: Path) -> None:
+    """Schema doc and changelog operations use public methods."""
+
+    async def scenario() -> None:
+        provider = SchemaProvider(cache_directory=tmp_path / "schemas")
+        provider.save_raw_schema(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "servers": [{"url": "https://esi.evetech.net"}],
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_SchemaTransport(),
+            schema_provider=provider,
+        )
+
+        doc = await eve_link.schema.doc(compatibility_date="2026-11-19")
+        changelog = await eve_link.schema.changelog()
+        assert "GetStatus" in doc
+        assert changelog == {}
+
+    asyncio.run(scenario())
+
+
 def test_close_preserves_undelivered_results_until_explicit_close(
     tmp_path: Path,
 ) -> None:

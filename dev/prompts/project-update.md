@@ -2176,7 +2176,7 @@ is authoritative for later rewrite work until a phase updates the implementation
   inputs and returns `EsiValid`/`EsiInvalid` validation results without transport,
   cache, or authentication execution.
 - **Implemented:** `EveLink.schema.list(...)`, `EveLink.schema.check(...)`,
-  `EveLink.schema.refresh(...)`, and `EveLink.schema.export(...)` with
+  `EveLink.schema.refresh(...)`, `EveLink.schema.clear(...)`, and `EveLink.schema.export(...)` with
   raw/dereferenced/both shape selection and unavailable-date errors.
 - **Implemented partially:** `EveLink.schema.doc(...)` and
   `EveLink.schema.changelog(...)` exist, but Markdown export and changelog

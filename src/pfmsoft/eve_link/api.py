@@ -89,6 +89,29 @@ class EveLinkSchema:
         selection = await eve_link.initialize_schemas()
         return selection
 
+    async def clear(
+        self,
+        *,
+        compatibility_date: str | None = None,
+        all_dates: bool = False,
+    ) -> int:
+        """Clear one compatibility date or all cached schemas."""
+        eve_link = self._eve_link
+        eve_link._bind_loop()
+        if eve_link._schema_provider is None:
+            raise RuntimeError("No schema provider is configured")
+        if (compatibility_date is not None) == all_dates:
+            raise ValueError("Provide exactly one of compatibility_date or all_dates")
+        manager = eve_link._schema_provider._manager
+        if all_dates:
+            deleted = manager.clear_all()
+        else:
+            deleted = manager.clear_date(
+                compatibility_date=compatibility_date  # type: ignore[arg-type]
+            )
+        eve_link._schema_selection = None
+        return deleted
+
     async def export(
         self,
         *,
@@ -135,7 +158,19 @@ class EveLinkSchema:
             raise ValueError(str(error)) from error
         from pfmsoft.eve_link.schema.models import EsiSchema
 
-        schema = EsiSchema(dereferenced_schema=dict(index.schema_document))
+        def thaw(value: object) -> object:
+            if isinstance(value, dict):
+                return {key: thaw(item) for key, item in value.items()}
+            if isinstance(value, Mapping):
+                return {key: thaw(item) for key, item in value.items()}
+            if isinstance(value, tuple):
+                return [thaw(item) for item in value]
+            return value
+
+        dereferenced = thaw(dict(index.schema_document))
+        if not isinstance(dereferenced, dict):
+            raise ValueError("Schema document could not be converted for documentation")
+        schema = EsiSchema(dereferenced_schema=dereferenced)
         from pfmsoft.eve_link.schema.schema_report import (
             generate_esi_schema_markdown_report,
         )
