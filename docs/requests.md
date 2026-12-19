@@ -228,15 +228,7 @@ An EsiRequestGroup has one or more requests inside:
 Note the use of a header parameter to get a response in another language.
 The default request language is English, `en`.
 
-Also note the presence of the UUIDs in the json. Because there is more than one request in a group, there has to be a way to tell them part - they have to have a unique name.
-
-Uuids can be generated on the command line, and then copy/pasted into the json.
-
-```bash
-eve-link uuid --qty 5
-```
-
-produces
+Rewrite requests use input-index correlation instead of UUID-keyed groups.
 
 ```bash
 [

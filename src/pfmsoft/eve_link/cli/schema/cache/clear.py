@@ -39,12 +39,6 @@ def clear_cache(
 
     Exactly one of --date or --all must be provided.
 
-    Examples:
-        Clear schema for a specific date:
-            eve-link schema cache clear --date 2026-06-09
-
-        Clear all cached schemas:
-            eve-link schema cache clear --all
     """
     # ctx is an invisible typer context parameter — not documented in help.
     if date is None and not all_dates:

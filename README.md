@@ -32,8 +32,8 @@ Beta. Core functions available.
 ## Quick Start
 ```bash
 # Use the appropriate command format for your  install
-eve-link schema cache update
-eve-link schema generate-doc --to ./schema-docs/
+eve-link schema refresh
+eve-link schema doc --date 2026-11-19 --to ./schema-docs/
 eve-link samples --to ./sample-requests/
 eve-link run --from ./sample-requests/status.request.json
 ```

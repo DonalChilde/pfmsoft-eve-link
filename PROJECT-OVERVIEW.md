@@ -45,9 +45,6 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     protocol without exposing tokens in public results.
   - `api.py` provides EveLinkJob cancellation, progress snapshots, one-active-stream
     enforcement, and explicit close behavior for queued results.
-  - `cli/rewrite.py` provides an isolated rewrite JSON/JSONL run adapter. It remains
-    available as `eve-link rewrite run` alongside the replaced legacy `eve-link run`
-    command for migration testing.
   - `snippets/` contains externally maintained code snippets. Do not edit files in
     this package without explicit permission.
   - `models.py` contains in-progress rewrite request and result models.
@@ -83,10 +80,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     eve-auth configuration and `reset` for eve-link configuration only. The root
     callback bypasses legacy initialization for these commands.
 - `src/pfmsoft/eve_link/cli/request/` contains single/group execution, validation,
-  sample generation, and request UUID commands. UUID and samples use stdlib-only
-  rewrite implementations; schema utilities remain legacy migration targets.
-  The `run`, `run-group`, and `validate` commands use rewrite result envelopes;
-  remaining utilities are legacy and await migration.
+  and sample generation. `run` and `validate` use rewrite result envelopes; the
+  legacy `run-group` and `uuid` commands are not registered.
 - `src/pfmsoft/eve_link/cli/schema/` contains schema cache management, fetching,
   documentation generation, and request-builder utilities.
   Cache list/clear/update/doc commands use rewrite-owned stdlib/provider adapters.
@@ -147,11 +142,11 @@ Common CLI workflows include:
 ```bash
 eve-link run --from ./status.request.json
 cat ./status.request.json | eve-link run
-eve-link run-group --from ./languages.request-group.json
-eve-link schema cache update
-eve-link schema cache list
-eve-link schema util fetch
-eve-link schema util generate-doc --to ./schema-docs/
+eve-link validate --from ./status.request.json
+eve-link schema refresh
+eve-link schema list
+eve-link schema export --date 2026-11-19 --to ./schema.json
+eve-link schema doc --date 2026-11-19 --to ./schema-docs/
 eve-link samples --to ./sample-requests/
 eve-link auth-manager --help
 ```

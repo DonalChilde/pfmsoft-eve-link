@@ -1,17 +1,17 @@
 """Main entry point for the Eve ESI Link CLI application."""
 
 import logging
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Annotated
 
 import typer
 from pfmsoft.eve_auth_manager.cli import app as auth_manager_app
 from pfmsoft.eve_auth_manager.settings import SETTINGS_KEY as AUTH_MANAGER_SETTINGS_KEY
-from rich.console import Console
 
 from pfmsoft.eve_link import __app_name__, __version__
 from pfmsoft.eve_link.cli import app as main_app
-from pfmsoft.eve_link.cli.helpers import get_eve_link_settings_from_context
 from pfmsoft.eve_link.configuration import (
     SETTINGS_KEY,
     initialize_nested_configuration,
@@ -50,7 +50,7 @@ def default_options(
         The resolved EveLinkSettings object is stored in ctx.obj under
         the eve-link-settings key.
     """
-    if ctx.invoked_subcommand in {"config", "rewrite"}:
+    if ctx.invoked_subcommand in {"config", "version"}:
         ctx.obj = {}
         return
 
@@ -86,11 +86,13 @@ app = typer.Typer(
 @app.command()
 def version(ctx: typer.Context) -> None:
     """Display the application version and exit."""
-    settings = get_eve_link_settings_from_context(ctx)
-    console = Console(stderr=True)
-    console.print(f"{__app_name__} v{__version__}")
-    console.print(f"Settings:")
-    console.print(settings)
+    del ctx
+    typer.echo(f"{__app_name__} v{__version__}")
+    try:
+        eve_auth_version = package_version("pfmsoft-eve-auth-manager")
+    except PackageNotFoundError:
+        eve_auth_version = "not-installed"
+    typer.echo(f"eve-auth v{eve_auth_version}")
 
 
 app.add_typer(main_app)

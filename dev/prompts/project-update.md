@@ -143,20 +143,15 @@ The installed `eve-link` command is registered in
 - `eve-link auth-manager ...`, supplied by pfmsoft-eve-auth-manager;
 - request commands:
   - `eve-link run`;
-  - `eve-link run-group`;
   - `eve-link validate`;
   - `eve-link samples`;
-  - `eve-link uuid`;
 - schema commands:
-  - `eve-link schema cache list`;
-  - `eve-link schema cache update`;
-  - `eve-link schema cache clear`;
-  - `eve-link schema cache doc`;
-  - `eve-link schema util fetch`;
-  - `eve-link schema util fetch-dates`;
-  - `eve-link schema util fetch-changelog`;
-  - `eve-link schema util generate-doc`;
-  - `eve-link schema util generate-request-builders`.
+  - `eve-link schema list`;
+  - `eve-link schema check`;
+  - `eve-link schema refresh`;
+  - `eve-link schema export`;
+  - `eve-link schema doc`;
+  - `eve-link schema changelog`.
 
 Current CLI behavior includes JSON and stdin/stdout handling, `--to` and `--from`
 file options, optional Rich or plain JSON output, schema file or compatibility-date
@@ -2358,13 +2353,13 @@ rewrite remain to be implemented.
 - [ ] Rewrite CLI command definitions as API adapters.
 - [x] Replace legacy `eve-link run` execution with EveLink.run(); preserve
   stdin/stdout/file and overwrite options and rewrite result envelopes.
-- [x] Replace `eve-link validate` and `eve-link run-group` execution with
-  EveLink/rewritemodel validation and collection adapters.
+- [x] Replace `eve-link validate` execution with EveLink/rewritemodel validation.
+  Legacy `run-group` and UUID-keyed group execution are removed.
 - [x] Add an isolated rewrite run adapter with JSON/JSONL stdout and stderr
   progress/error policy.
-- [x] Register the rewrite CLI group as `eve-link rewrite`, while retaining the
-  legacy `eve-link run` command during migration.
-- [ ] Implement the approved nested command names.
+- [x] Remove the duplicate `eve-link rewrite` CLI group.
+- [x] Implement the approved direct command names:
+  `run`, `validate`, `samples`, `config`, `schema`, and `auth-manager`.
 - [ ] Preserve useful stdin/stdout, file, plain, and quiet behavior.
 - [ ] Add the application-directory override, input-format detection, JSON
   indentation, schema export, cached changelog, and dereferenced-schema

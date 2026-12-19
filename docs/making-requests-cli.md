@@ -28,9 +28,10 @@ For a single EsiRequest, the --debug flag will output the complete EsiResonse|Fa
 eve-link run --from ./status.request.json --debug --indent 2
 ```
 
-EsiRequestGroup operates the same way, except that the output is always the complete EsiResponseGroup object. The expectation is, that group requests will normally be post processed by the user, so no assumptions are made about desired output format.
+Multiple requests use a JSON array. EveLink.run returns one correlated
+rewrite result record per request in input order.
 
-An example EsiRequestGroup
+An example batch
 ```bash
-eve-link run-group --from ./languages.request-group.json --indent 2
+eve-link run --from ./languages.request-array.json --indent 2
 ```

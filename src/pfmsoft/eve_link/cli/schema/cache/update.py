@@ -40,12 +40,8 @@ def update_cache(
     With --all, fetches schemas for every available compatibility date from ESI.
     Existing entries for a date are replaced.
 
-    Examples:
-        Cache schema for a specific date:
-            eve-link schema cache update --date 2026-06-09
-
-        Cache all available schemas:
-            eve-link schema cache update --all
+    Example:
+        eve-link schema refresh
     """
     # ctx is an invisible typer context parameter — not documented in help.
     settings = get_eve_link_settings_from_context(ctx)

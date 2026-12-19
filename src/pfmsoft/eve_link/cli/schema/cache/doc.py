@@ -65,13 +65,10 @@ def doc_cache(
 
     Examples:
         Print docs to stdout:
-            eve-link schema cache doc --date 2026-06-09
+            eve-link schema doc --date 2026-06-09
 
-        Save docs to a directory (auto-named):
-            eve-link schema cache doc --date 2026-06-09 --to ./docs/
-
-        Save docs to a specific file:
-            eve-link schema cache doc --date 2026-06-09 --to ./docs/esi.md
+        Save docs to a file:
+            eve-link schema doc --date 2026-06-09 --to ./docs/esi.md
     """
     # ctx is an invisible typer context parameter — not documented in help.
     settings = get_eve_link_settings_from_context(ctx)
