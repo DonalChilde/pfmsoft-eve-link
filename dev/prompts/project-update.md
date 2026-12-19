@@ -154,9 +154,10 @@ The installed `eve-link` command is registered in
   - `eve-link schema changelog`.
 
 Current CLI behavior includes JSON and stdin/stdout handling, `--to` and `--from`
-file options, optional Rich or plain JSON output, schema file or compatibility-date
-selection, indentation and overwrite controls, request UUID generation, sample
-exports, validation-only execution, schema cache reports, and Markdown schema output.
+file options, plain JSON output, compatibility-date and schema-file CLI options,
+indentation and overwrite controls, sample exports, validation-only execution,
+schema cache reports, and Markdown schema output. UUID generation and separate
+legacy `run-group` and nested `schema cache`/`schema util` commands are removed.
 
 ### Rewrite CLI requirements
 
@@ -2154,6 +2155,56 @@ EveLink.schema.changelog(...)
 
 Additional schema-loading, internal model, and protocol names should fit the pfmsoft
 family conventions and be chosen before implementation.
+
+### Public API and CLI implementation comparison
+
+This status block distinguishes implemented behavior from planned architecture. It
+is authoritative for later rewrite work until a phase updates the implementation.
+
+#### Public API
+
+- **Implemented:** `EveLink`, `EveLinkSettings`, `EsiRequest`, `EsiResult`,
+  `EsiSuccess`, `EsiFailure`, `EsiError`, `EsiValid`, `EsiInvalid`,
+  `EveLinkJobError`, `ProgressSnapshot`, `EveLinkJob`, HTTP/cache/auth/pagination
+  protocols, schema selection/pinning, and settings snapshots.
+- **Implemented partially:** `EveLink.run(...)` accepts one request or a collection
+  and single/async-stream forms, but the output queue is unbounded and the current
+  cancellation path only guarantees a cancelled record for the in-flight request
+  rather than every accepted unfinished request. Invocation-level error state,
+  bounded backpressure, and reservation cleanup remain incomplete.
+- **Missing:** `EveLink.validate(...)`, `EveLink.schema.list(...)`,
+  `EveLink.schema.check(...)`, `EveLink.schema.refresh(...)`,
+  `EveLink.schema.export(...)`, `EveLink.schema.doc(...)`, and
+  `EveLink.schema.changelog(...)`.
+- **Mismatch to remove or supersede:** `EsiSchema` is still exported for legacy
+  schema cache/reporting code. It is not the rewrite public request/result model
+  and should not be documented as `EveLink.schema` functionality.
+- **Missing lifecycle:** no explicit job state enum, no bounded result queue,
+  no full stream-resumption contract, no complete cancelled-result set, and no
+  complete Ctrl-C cleanup test. Event-loop binding and one-active-result-consumer
+  rejection are implemented.
+
+#### CLI
+
+- **Implemented:** direct `eve-link run`, `eve-link validate`, `eve-link samples`,
+  `eve-link config init/reset`, direct `eve-link schema list/check/refresh/doc/
+  export/changelog`, and `eve-link version` without settings output.
+- **Implemented partially:** `run` supports stdin/stdout, `--from/--to`,
+  `--indent`, `--overwrite`, `--quiet`, and one request object. It does not yet
+  detect `--input-format`, expose `--output-format`, execute JSON arrays or JSONL
+  collections, or implement `--debug` as a rewrite envelope policy.
+- **Missing/partial:** `validate` supports JSON and basic JSONL input and JSONL
+  output, but lacks `--from` file-format detection, `--to`, complete JSON array
+  handling, and a public `EveLink.validate(...)` backend.
+- **Missing:** `run` collection behavior, input/result correlation for batch CLI,
+  output-format inference, `--input-format`, complete Ctrl-C status 130 handling,
+  and Rich terminal progress.
+- **Implemented directly:** `schema` commands replace the removed nested
+  `eve-link schema cache` and `eve-link schema util` groups. `schema export`
+  is date-specific and does not yet implement `--all`, both raw/dereferenced
+  formats, or multi-file stdout refusal.
+- **Removed:** `eve-link run-group`, `eve-link uuid`, `eve-link rewrite`,
+  `eve-link schema cache`, and `eve-link schema util`.
 
 ## Diskcache-Oxide Planning Details
 

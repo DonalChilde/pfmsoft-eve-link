@@ -32,9 +32,11 @@ from pfmsoft.eve_link.http import (
 from pfmsoft.eve_link.models import (
     EsiError,
     EsiFailure,
+    EsiInvalid,
     EsiRequest,
     EsiResult,
     EsiSuccess,
+    EsiValid,
 )
 from pfmsoft.eve_link.pagination import PaginationError, XPagesCollector
 from pfmsoft.eve_link.progress import ProgressSnapshot
@@ -70,8 +72,10 @@ __all__ = [
     "EveLinkSettings",
     "EsiError",
     "EsiFailure",
+    "EsiInvalid",
     "EsiResult",
     "EsiSuccess",
+    "EsiValid",
     "EveLinkError",
     "EveLinkJobError",
     "ProgressSnapshot",
