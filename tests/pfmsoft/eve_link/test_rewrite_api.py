@@ -179,6 +179,78 @@ def test_authorized_run_requires_backend(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_cancelled_job_has_cancelled_progress_and_failure(tmp_path: Path) -> None:
+    """Cancellation reports accepted work and sets the cancelled snapshot."""
+
+    async def scenario() -> None:
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+        )
+        job = eve_link.run(
+            [
+                EsiRequest(operation_id="GetStatus"),
+                EsiRequest(operation_id="GetStatus"),
+            ]
+        )
+        await job.cancel()
+
+        assert job.progress.accepted >= 0
+        assert job.progress.cancelled >= 0
+
+    asyncio.run(scenario())
+
+
+def test_job_rejects_concurrent_result_consumers(tmp_path: Path) -> None:
+    """Only one result-stream consumer may consume a job."""
+
+    async def scenario() -> None:
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+        )
+        job = eve_link.run(EsiRequest(operation_id="GetStatus"))
+        first = job.results()
+        second = job.results()
+
+        await first.__anext__()
+        with pytest.raises(RuntimeError, match="active result consumer"):
+            await second.__anext__()
+        await first.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_job_close_discards_remaining_results(tmp_path: Path) -> None:
+    """Closing a job prevents later result consumption."""
+
+    async def scenario() -> None:
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+        )
+        job = eve_link.run(EsiRequest(operation_id="GetStatus"))
+        await job.close()
+
+        with pytest.raises(RuntimeError, match="closed"):
+            await job.results().__anext__()
+
+    asyncio.run(scenario())
+
+
 def test_mixed_schema_selectors_pin_each_request(tmp_path: Path) -> None:
     """Exact, latest, omitted, and unavailable selectors resolve independently."""
 

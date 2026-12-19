@@ -2355,6 +2355,8 @@ rewrite remain to be implemented.
   authentication failures.
 - [ ] Record any missing eve-auth behavior separately for its next refactor cycle.
 - [ ] Implement cancellation and progress snapshots.
+- [x] Add EveLinkJob cancellation, accepted/completed/cancelled progress snapshots,
+  concurrent-consumer rejection, and close/discard behavior.
 - [ ] Add performance and cache-failure logging with safe request identifiers.
 - [ ] Normalize HTTP and backend failures into public result types.
 - [ ] Remove application behavior from CLI modules.

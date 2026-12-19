@@ -74,6 +74,11 @@ class EveLinkJob:
     async def close(self) -> None:
         """Cancel and close the job, discarding any remaining queued results."""
         await self.cancel()
+        while not self._queue.empty():
+            try:
+                self._queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
         self._closed = True
 
     async def results(self) -> AsyncIterator[EsiResult]:
@@ -207,6 +212,8 @@ class EveLink:
     ) -> None:
         accepted = 0
         completed = 0
+        in_flight_request: object | None = None
+        in_flight_index: int | None = None
         try:
             if isinstance(input_value, (EsiRequest, Mapping)):
                 source = (input_value,)
@@ -220,7 +227,11 @@ class EveLink:
                 async for submitted in iterator:
                     input_index = accepted
                     accepted += 1
+                    in_flight_request = submitted
+                    in_flight_index = input_index
                     result = await self._execute_one(submitted, input_index)
+                    in_flight_request = None
+                    in_flight_index = None
                     await queue.put(result)
                     completed += 1
                     job._progress = ProgressSnapshot(
@@ -230,13 +241,37 @@ class EveLink:
                 for submitted in source:
                     input_index = accepted
                     accepted += 1
+                    in_flight_request = submitted
+                    in_flight_index = input_index
                     result = await self._execute_one(submitted, input_index)
+                    in_flight_request = None
+                    in_flight_index = None
                     await queue.put(result)
                     completed += 1
                     job._progress = ProgressSnapshot(
                         accepted=accepted, completed=completed
                     )
         except asyncio.CancelledError:
+            if in_flight_index is not None:
+                request_value: dict[str, object] | None = None
+                if isinstance(in_flight_request, Mapping):
+                    request_value = dict(in_flight_request)
+                elif isinstance(in_flight_request, EsiRequest):
+                    request_value = msgspec.to_builtins(in_flight_request)
+                await queue.put(
+                    EsiResult(
+                        input_index=in_flight_index,
+                        request=request_value,
+                        result=EsiFailure(
+                            error=EsiError(code="cancelled", message="cancelled")
+                        ),
+                    )
+                )
+                job._progress = ProgressSnapshot(
+                    accepted=accepted,
+                    completed=completed,
+                    cancelled=1,
+                )
             return
         except Exception as error:
             job_error = EsiError(
