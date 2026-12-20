@@ -1,5 +1,6 @@
 """Schema CLI command group."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
@@ -12,8 +13,25 @@ app = typer.Typer(
     help="Commands for fetching and working with ESI schemas.",
 )
 
+from pfmsoft.eve_link.api import EveLink
 from pfmsoft.eve_link.cli.helpers import get_eve_link_settings_from_context
+from pfmsoft.eve_link.http import HttpTransportAdapter
 from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
+from pfmsoft.eve_link.schema_provider import SchemaProvider
+from pfmsoft.eve_link.user_agent import build_eve_link_user_agent
+
+
+def _facade(ctx: typer.Context) -> EveLink:
+    settings = get_eve_link_settings_from_context(ctx)
+    transport = HttpTransportAdapter(user_agent=build_eve_link_user_agent())
+    return EveLink(
+        settings=settings,
+        transport=transport,
+        schema_provider=SchemaProvider(
+            cache_directory=settings.application_directory / "schema_cache"
+        ),
+        transport_owned=True,
+    )
 
 
 @app.command("list")
@@ -26,15 +44,17 @@ def list_cache(
 ) -> None:
     """List compatibility dates in the local schema cache."""
     del plain
-    settings = get_eve_link_settings_from_context(ctx)
-    manager = SchemaCacheManager(
-        cache_directory=settings.application_directory / "schema_cache"
-    )
-    entries = manager.list_entries()
+    facade = _facade(ctx)
+
+    async def list_dates() -> tuple[str, ...]:
+        async with facade:
+            return await facade.schema.list()
+
+    dates = asyncio.run(list_dates())
     typer.echo("| Compatibility Date | Fetched At |")
     typer.echo("|---|---|")
-    for entry in entries:
-        typer.echo(f"| {entry.compatibility_date} | {entry.timestamp or ''} |")
+    for date in dates:
+        typer.echo(f"| {date} | |")
 
 
 @app.command("check")
@@ -44,11 +64,21 @@ def check_cache(ctx: typer.Context) -> None:
     manager = SchemaCacheManager(
         cache_directory=settings.application_directory / "schema_cache"
     )
-    entries = manager.list_entries()
-    if not entries:
+    facade = _facade(ctx)
+
+    async def dates_check() -> tuple[str, ...]:
+        async with facade:
+            return await facade.schema.list()
+
+    dates = asyncio.run(dates_check())
+    if not dates:
         typer.echo("No cached ESI schemas are available.", err=True)
         raise typer.Exit(code=1)
-    typer.echo(f"Cached ESI schemas: {len(entries)}")
+    typer.echo(f"Cached ESI schemas: {len(dates)}")
+    settings = get_eve_link_settings_from_context(ctx)
+    manager = SchemaCacheManager(
+        cache_directory=settings.application_directory / "schema_cache"
+    )
     checked_at = manager.compatibility_dates_checked_at()
     if checked_at is None:
         typer.echo(
@@ -72,10 +102,21 @@ def refresh_cache(
         typer.Option("--quiet", help="Suppress status output."),
     ] = False,
 ) -> None:
-    """Refresh all missing compatibility-date schemas."""
-    from .cache.update import update_cache
+    """Refresh the complete compatible schema and changelog set."""
+    facade = _facade(ctx)
 
-    update_cache(ctx=ctx, plain=False, quiet=quiet)
+    async def refresh() -> tuple[str, ...]:
+        async with facade:
+            selection = await facade.schema.refresh()
+            return selection.available_dates
+
+    try:
+        dates = asyncio.run(refresh())
+    except Exception as error:
+        typer.echo(f"Unable to refresh schema cache: {error}", err=True)
+        raise typer.Exit(code=1) from error
+    if not quiet:
+        typer.echo(f"Refreshed cached schemas: {', '.join(dates)}", err=True)
 
 
 @app.command("doc")
@@ -103,16 +144,43 @@ def document_cache(
     ] = False,
 ) -> None:
     """Generate Markdown documentation from a cached schema."""
-    from .cache.doc import doc_cache
+    del plain
+    facade = _facade(ctx)
 
-    doc_cache(
-        ctx=ctx,
-        compatibility_date=compatibility_date,
-        file_out=file_out,
-        overwrite=overwrite,
-        plain=plain,
-        quiet=quiet,
-    )
+    async def document() -> str:
+        async with facade:
+            return await facade.schema.doc(compatibility_date=compatibility_date)
+
+    try:
+        content = asyncio.run(document())
+    except Exception as error:
+        typer.echo(f"Unable to generate schema documentation: {error}", err=True)
+        raise typer.Exit(code=1) from error
+    if file_out == Path("-"):
+        typer.echo(content)
+        return
+    if file_out.exists() and not overwrite:
+        typer.echo(f"Refusing to overwrite existing output: {file_out}", err=True)
+        raise typer.Exit(code=1)
+    file_out.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=file_out.parent,
+            prefix=f".{file_out.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            temporary_file.write(content)
+        temporary_path.replace(file_out)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+    if not quiet:
+        typer.echo(f"Schema documentation saved to {file_out}", err=True)
 
 
 @app.command("changelog")
@@ -141,12 +209,14 @@ def fetch_changelog(
 ) -> None:
     """Read the changelog from the current cached schema publication."""
     del plain
-    settings = get_eve_link_settings_from_context(ctx)
-    manager = SchemaCacheManager(
-        cache_directory=settings.application_directory / "schema_cache"
-    )
+    facade = _facade(ctx)
+
+    async def read_changelog() -> object:
+        async with facade:
+            return await facade.schema.changelog()
+
     try:
-        changelog = manager.load_changelog()
+        changelog = asyncio.run(read_changelog())
     except Exception as error:
         typer.echo(f"Unable to load cached schema changelog: {error}", err=True)
         raise typer.Exit(code=1) from error
@@ -223,47 +293,44 @@ def export_schema(
     if all_dates == (compatibility_date is not None):
         typer.echo("Provide exactly one of --date or --all.", err=True)
         raise typer.Exit(code=1)
-    settings = get_eve_link_settings_from_context(ctx)
-    manager = SchemaCacheManager(
-        cache_directory=settings.application_directory / "schema_cache"
-    )
-    entries = manager.list_entries()
     if all_dates:
         if file_out == Path("-") or file_out.suffix == ".json":
             typer.echo("--all requires --to as a destination directory.", err=True)
             raise typer.Exit(code=1)
-        dates = [entry.compatibility_date for entry in entries]
     else:
         assert compatibility_date is not None
-        if compatibility_date == "latest":
-            if not entries:
-                typer.echo("No cached ESI schemas are available.", err=True)
-                raise typer.Exit(code=1)
-            compatibility_date = entries[-1].compatibility_date
-        dates = [compatibility_date]
+    facade = _facade(ctx)
 
-    for date in dates:
-        try:
-            schema = manager.load(compatibility_date=date)
-        except Exception as error:
-            typer.echo(f"Unable to load schema {date}: {error}", err=True)
-            raise typer.Exit(code=1) from error
-        if selected_format in {"raw", "both"} and schema.raw_schema is None:
-            typer.echo(
-                f"Schema {date} has no preserved raw document; refresh it first.",
-                err=True,
+    async def exports() -> list[tuple[str, object]]:
+        async with facade:
+            dates = (
+                list(await facade.schema.list()) if all_dates else [compatibility_date]
             )
-            raise typer.Exit(code=1)
-        payload: object
-        if selected_format == "raw":
-            payload = schema.raw_schema
-        elif selected_format == "dereferenced":
-            payload = schema.dereferenced_schema
-        else:
-            payload = {
-                "raw": schema.raw_schema,
-                "dereferenced": schema.dereferenced_schema,
-            }
+            output: list[tuple[str, object]] = []
+            for date in dates:
+                result = await facade.schema.export(
+                    compatibility_date=date,
+                    output_format=selected_format,
+                )
+                resolved_date = str(result["compatibility_date"])
+                if selected_format == "raw":
+                    payload = result["raw"]
+                elif selected_format == "dereferenced":
+                    payload = result["dereferenced"]
+                else:
+                    payload = {
+                        "raw": result["raw"],
+                        "dereferenced": result["dereferenced"],
+                    }
+                output.append((resolved_date, payload))
+            return output
+
+    try:
+        exported = asyncio.run(exports())
+    except Exception as error:
+        typer.echo(f"Unable to export cached schema: {error}", err=True)
+        raise typer.Exit(code=1) from error
+    for date, payload in exported:
         content = json.dumps(payload, ensure_ascii=False, indent=indent)
         if file_out == Path("-"):
             typer.echo(content)

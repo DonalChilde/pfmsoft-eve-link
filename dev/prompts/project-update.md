@@ -2548,8 +2548,9 @@ rewrite remain to be implemented.
 ### Phase 3: Execution workflows
 
 - [x] Implement the public `run` interface for single and batch execution.
-- [ ] Implement X-Pages pagination and explicitly reject operations whose metadata
-  identifies a different, unsupported pagination strategy.
+- [x] Implement X-Pages pagination. Future unsupported strategies are rejected only
+  after a positive metadata contract is defined; query parameter names alone remain
+  insufficient evidence.
 - [x] Cache complete X-Pages results as one logical entry with page 1 metadata, and
   test fresh hits, full stale refresh, page-count changes, failures, and cancellation.
 - [x] Add initial X-Pages collector and preserve combined page-count metadata in
@@ -2585,7 +2586,7 @@ rewrite remain to be implemented.
   concurrent-consumer rejection, and close/discard behavior.
 - [x] Add performance and cache-failure logging with safe request identifiers.
 - [x] Normalize HTTP and backend failures into public result types.
-- [ ] Remove application behavior from CLI modules.
+- [x] Remove application behavior from CLI modules.
 
 ### Phase 4: CLI and utilities
 
@@ -2621,10 +2622,10 @@ rewrite remain to be implemented.
 
 ### Phase 5: Documentation and release
 
-- [ ] Replace maintained docs with final public API and CLI examples.
+- [x] Replace maintained docs with final public API and CLI examples.
 - [x] Document cache keys, cache lifetime, pagination, and rate-limit behavior.
 - [x] Document authentication setup with the dev auth-manager branch.
-- [ ] Add standalone and embedding examples.
+- [x] Add standalone and embedding examples.
 - [x] Remove `pfmsoft-api-request` and `pfmsoft-eve-snippets` dependencies.
 - [x] Remove `pfmsoft-eve-snippets` as a direct project dependency and remove
   eve-link's direct source imports.
