@@ -1,6 +1,8 @@
 """Tests for rewrite validate CLI adapter."""
 
+import asyncio
 import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
@@ -14,7 +16,13 @@ from pfmsoft.eve_link.configuration import (
     LoggingSettings,
     SchedulerSettings,
 )
+from pfmsoft.eve_link.models import EsiResult
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
+from pfmsoft.eve_link.request_decoding import (
+    DecodedRequest,
+    InvalidRequestRecord,
+    decode_request_record,
+)
 from pfmsoft.eve_link.schema_provider import SchemaProvider
 
 runner = CliRunner()
@@ -222,3 +230,61 @@ def test_validate_accepts_jsonl_and_rejects_mutual_selectors(
     )
     assert conflict.exit_code != 0
     assert "--schema and --date" in conflict.stderr
+
+
+def test_validate_reads_jsonl_on_demand(
+    cli_settings: EveLinkSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validation writes a result before awaiting the next input record."""
+    first_written = False
+    original_write = validate_command.ResultWriter.write
+
+    def observe_write(writer: validate_command.ResultWriter, result: EsiResult) -> None:
+        nonlocal first_written
+        original_write(writer, result)
+        first_written = True
+
+    async def records(_: Path) -> AsyncIterator[DecodedRequest | InvalidRequestRecord]:
+        yield decode_request_record('{"operation_id":"GetStatus"}')
+        await asyncio.sleep(0)
+        if not first_written:
+            raise RuntimeError("input read ahead of output")
+        yield decode_request_record('{"operation_id":"GetStatus"}')
+
+    monkeypatch.setattr(validate_command.ResultWriter, "write", observe_write)
+    monkeypatch.setattr(
+        validate_command, "stream_jsonl_requests", records, raising=False
+    )
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "jsonl"],
+        input="unused",
+        obj={SETTINGS_KEY: cli_settings},
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert len(json.loads(result.stdout)) == 2
+
+
+def test_validate_publishes_completed_results_after_input_failure(
+    tmp_path: Path, cli_settings: EveLinkSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A later source failure retains completed results and exits nonzero."""
+    destination = tmp_path / "results.json"
+
+    async def records(_: Path) -> AsyncIterator[DecodedRequest | InvalidRequestRecord]:
+        yield decode_request_record('{"operation_id":"GetStatus"}')
+        raise OSError("input unavailable")
+
+    monkeypatch.setattr(validate_command, "stream_jsonl_requests", records)
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "jsonl", "--to", str(destination)],
+        obj={SETTINGS_KEY: cli_settings},
+    )
+
+    assert result.exit_code == 1
+    assert "input unavailable" in result.stderr
+    records_out = json.loads(destination.read_text(encoding="utf-8"))
+    assert len(records_out) == 1
+    assert records_out[0]["result"]["status"] == "valid"

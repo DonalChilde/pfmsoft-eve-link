@@ -1,6 +1,7 @@
 """Rewrite validate command adapter."""
 
 import asyncio
+from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -15,8 +16,10 @@ from pfmsoft.eve_link.cli.helpers import (
 )
 from pfmsoft.eve_link.cli.request.input import parse_requests as _parse_requests
 from pfmsoft.eve_link.cli.request.input import read_input as _read_input
+from pfmsoft.eve_link.cli.request.input import stream_jsonl_requests
 from pfmsoft.eve_link.cli.request.output import ResultWriter
 from pfmsoft.eve_link.cli.request.services import select_cli_schemas
+from pfmsoft.eve_link.errors import EveLinkJobError
 from pfmsoft.eve_link.http import HttpTransportAdapter
 from pfmsoft.eve_link.models import EsiFailure, EsiInvalid
 
@@ -71,15 +74,22 @@ def validate_requests(
     except (OSError, ValueError) as error:
         typer.echo(f"Unable to prepare output: {error}", err=True)
         raise typer.Exit(code=1) from error
-    try:
-        requests, is_batch = _parse_requests(
-            _read_input(file_in),
-            input_format=input_format,
-            file_in=file_in,
-        )
-    except (OSError, ValueError) as error:
-        typer.echo(f"Unable to read request input: {error}", err=True)
-        raise typer.Exit(code=1) from error
+    stream_jsonl = input_format == "jsonl" or (
+        input_format is None and file_in.suffix.lower() == ".jsonl"
+    )
+    if stream_jsonl:
+        requests = stream_jsonl_requests(file_in)
+        is_batch = True
+    else:
+        try:
+            requests, is_batch = _parse_requests(
+                _read_input(file_in),
+                input_format=input_format,
+                file_in=file_in,
+            )
+        except (OSError, ValueError) as error:
+            typer.echo(f"Unable to read request input: {error}", err=True)
+            raise typer.Exit(code=1) from error
 
     selected_output_format = output_format
     if selected_output_format is None:
@@ -87,7 +97,9 @@ def validate_requests(
             "jsonl" if file_out.suffix.lower() == ".jsonl" else "json"
         )
 
-    async def execute(writer: ResultWriter) -> tuple[int, bool]:
+    async def execute(
+        writer: ResultWriter,
+    ) -> tuple[int, bool, EveLinkJobError | None]:
         settings = get_eve_link_settings_from_context(ctx)
         transport = HttpTransportAdapter(
             user_agent=f"eve-link/{__version__} (https://github.com/DonalChilde/pfmsoft-eve-link)"
@@ -106,16 +118,27 @@ def validate_requests(
             ) as eve_link:
                 job = eve_link.validate(requests)
                 valid_count = 0
+                result_count = 0
                 has_failure = False
                 async with job:
-                    async for result in job.results():
-                        writer.write(result)
-                        failed = isinstance(result.result, (EsiFailure, EsiInvalid))
-                        has_failure |= failed
-                        valid_count += not failed
-                return valid_count, has_failure
+                    try:
+                        async for result in job.results():
+                            writer.write(result)
+                            result_count += 1
+                            failed = isinstance(result.result, (EsiFailure, EsiInvalid))
+                            has_failure |= failed
+                            valid_count += not failed
+                    except EveLinkJobError as error:
+                        if not result_count:
+                            raise
+                        return valid_count, True, error
+                return valid_count, has_failure, None
         finally:
-            await transport.close()
+            try:
+                if isinstance(requests, AsyncGenerator):
+                    await requests.aclose()
+            finally:
+                await transport.close()
 
     try:
         with output_stream(
@@ -127,11 +150,14 @@ def validate_requests(
                 is_batch=is_batch,
                 indent=indent,
             )
-            valid_count, has_failure = asyncio.run(execute(writer))
+            valid_count, has_failure, job_error = asyncio.run(execute(writer))
             writer.finish()
     except Exception as error:
         typer.echo(f"Unable to validate requests: {error}", err=True)
         raise typer.Exit(code=1) from error
+    if job_error is not None:
+        typer.echo(f"Unable to validate requests: {job_error}", err=True)
+        raise typer.Exit(code=1)
 
     if not quiet:
         typer.echo(

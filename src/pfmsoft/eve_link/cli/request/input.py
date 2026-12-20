@@ -1,11 +1,16 @@
 """Decode buffered CLI request input with its original document shape."""
 
 import asyncio
+import os
+import stat
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing, nullcontext
+from io import UnsupportedOperation
 from pathlib import Path
-from typing import Literal
+from typing import BinaryIO, Literal
 
+from pfmsoft.eve_link.blocking import run_blocking
 from pfmsoft.eve_link.json_input import JsonDocumentStart, decode_json_document
 from pfmsoft.eve_link.request_decoding import (
     DecodedRequest,
@@ -15,6 +20,47 @@ from pfmsoft.eve_link.request_decoding import (
 
 type InputFormat = Literal["json", "jsonl"]
 type RequestRecord = DecodedRequest | InvalidRequestRecord
+
+
+async def _read_chunks(stream: BinaryIO) -> AsyncGenerator[bytes]:
+    try:
+        descriptor = stream.fileno()
+    except OSError, UnsupportedOperation:
+        descriptor = None
+
+    mode = os.fstat(descriptor).st_mode if descriptor is not None else None
+    use_reader = (
+        descriptor is not None
+        and mode is not None
+        and (stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode) or os.isatty(descriptor))
+    )
+    while True:
+        if use_reader and descriptor is not None:
+            ready = asyncio.Event()
+            loop = asyncio.get_running_loop()
+            loop.add_reader(descriptor, ready.set)
+            try:
+                await ready.wait()
+            finally:
+                loop.remove_reader(descriptor)
+            chunk = os.read(descriptor, 65536)
+        else:
+            chunk = await run_blocking("Reading request input", stream.read, 65536)
+        if not chunk:
+            break
+        yield chunk
+
+
+async def stream_jsonl_requests(file_in: Path) -> AsyncGenerator[RequestRecord]:
+    """Decode JSONL input on demand, closing files opened by this function."""
+    source = (
+        nullcontext(sys.stdin.buffer) if file_in == Path("-") else file_in.open("rb")
+    )
+    with source as stream:
+        async with aclosing(_read_chunks(stream)) as chunks:
+            async with aclosing(decode_jsonl_records(chunks)) as records:
+                async for record in records:
+                    yield record
 
 
 def read_input(file_in: Path) -> bytes:
