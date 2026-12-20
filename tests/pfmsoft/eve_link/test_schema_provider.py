@@ -148,3 +148,50 @@ def test_refresh_refetches_complete_advertised_set(tmp_path: Path) -> None:
         if request.url.endswith("openapi.json")
     ]
     assert len(schema_requests) == 1
+
+
+def test_older_concurrent_refresh_cannot_replace_newer_publication(
+    tmp_path: Path,
+) -> None:
+    """A slow candidate is rejected after a newer refresh claims publication."""
+    cache_directory = tmp_path / "schemas"
+    first = SchemaProvider(cache_directory=cache_directory)
+    second = SchemaProvider(cache_directory=cache_directory)
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+
+    class DateTransport(_Transport):
+        def __init__(self, date: str, *, paused: bool = False) -> None:
+            super().__init__(
+                {
+                    "https://esi.evetech.net/meta/compatibility-dates": (
+                        HttpResponse(
+                            status=200,
+                            data={"compatibility_dates": [date]},
+                            headers={},
+                        )
+                    )
+                }
+            )
+            self.date = date
+            self.paused = paused
+
+        async def send(self, request: HttpRequest) -> HttpResponse:
+            if self.paused and request.url.endswith("openapi.json"):
+                first_started.set()
+                await release_first.wait()
+            return await super().send(request)
+
+    async def scenario() -> None:
+        first_task = asyncio.create_task(
+            first.refresh(DateTransport("2026-10-21", paused=True))
+        )
+        await first_started.wait()
+        await second.refresh(DateTransport("2026-11-19"))
+        release_first.set()
+        with pytest.raises(SchemaProviderError, match="superseded"):
+            await first_task
+
+    asyncio.run(scenario())
+    selection = asyncio.run(first.initialize())
+    assert selection.available_dates == ("2026-11-19",)

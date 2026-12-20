@@ -61,6 +61,7 @@ class SchemaProvider:
 
     async def refresh(self, transport: HttpTransport) -> tuple[str, ...]:
         """Stage every advertised schema and publish one coherent cache set."""
+        publication_claim = self._manager.begin_refresh()
         dates_response = await transport.send(
             HttpRequest(
                 method="GET",
@@ -125,7 +126,14 @@ class SchemaProvider:
                     raise SchemaProviderError(
                         f"Unable to stage schema {compatibility_date}: {error}"
                     ) from error
-            self._manager.publish_directory(staged_directory)
+            try:
+                self._manager.publish_directory(
+                    staged_directory, claim=publication_claim
+                )
+            except ValueError as error:
+                raise SchemaProviderError(
+                    f"Schema refresh was superseded: {error}"
+                ) from error
         except Exception:
             if staged_directory.exists():
                 shutil.rmtree(staged_directory)

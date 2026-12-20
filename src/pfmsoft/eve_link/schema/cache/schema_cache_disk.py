@@ -159,7 +159,23 @@ class SchemaCacheManager:
             else:
                 raise OSError("schema cache locking is unsupported on this platform")
 
-    def publish_directory(self, staged_directory: Path) -> None:
+    def begin_refresh(self) -> int:
+        """Claim a monotonically newer staged schema publication."""
+        claim_path = self._cache_directory.parent / (
+            f".{self._cache_directory.name}.refresh"
+        )
+        with self._lock(exclusive=True):
+            try:
+                claim = int(claim_path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                claim = 0
+            except ValueError as error:
+                raise ValueError("Invalid schema refresh claim") from error
+            claim += 1
+            claim_path.write_text(str(claim), encoding="utf-8")
+            return claim
+
+    def publish_directory(self, staged_directory: Path, *, claim: int) -> None:
         """Atomically replace the coherent cache set behind a shared lock."""
         staged_directory = staged_directory.resolve()
         live_directory = self._cache_directory.resolve()
@@ -169,6 +185,15 @@ class SchemaCacheManager:
             f".{live_directory.name}.backup-{uuid.uuid4()}"
         )
         with self._lock(exclusive=True):
+            claim_path = self._cache_directory.parent / (
+                f".{self._cache_directory.name}.refresh"
+            )
+            try:
+                current_claim = int(claim_path.read_text(encoding="utf-8"))
+            except (FileNotFoundError, ValueError) as error:
+                raise ValueError("Invalid schema refresh claim") from error
+            if current_claim != claim:
+                raise ValueError("Schema refresh was superseded by newer work")
             had_live = live_directory.exists()
             if had_live:
                 os.replace(live_directory, backup_directory)
