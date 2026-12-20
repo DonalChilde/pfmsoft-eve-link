@@ -2252,8 +2252,9 @@ Verified implemented and tested:
   reservations check this and the route cooldown atomically; the built-in X-Pages
   collector reserves each page, retry, and consistency recheck, while uncoordinated
   custom paginators retain one reservation per collection;
-- X-Pages consistency restarts use the same randomized backoff as ordinary
-  retries; page fetching remains sequential pending shared scheduler coordination;
+- X-Pages consistency restarts use the same randomized backoff as ordinary retries.
+  Later pages fetch in bounded concurrent batches, preserve ascending aggregate
+  order, and cancel outstanding tasks after a page failure;
 - network sends share one facade's configured in-flight semaphore and paced start
   interval. A cancelled reservation is released if pacing ends before the send;
 - schema operation indexes retain declared rate-limit groups, capacities, and raw

@@ -121,7 +121,13 @@ class XPagesCollector:
                 raise PaginationError("X-Pages page 1 did not contain a JSON array")
             combined = list(cast(list[object], first_data))
             mismatch: str | None = None
-            for page_number in range(2, page_count + 1):
+
+            async def fetch_checked(
+                page_number: int,
+                *,
+                expected_count: int = page_count,
+                expected_modified: datetime = last_modified,
+            ) -> tuple[list[object] | None, str | None]:
                 page = await fetch(page_number)
                 other_count, other_modified = _page_metadata(page, page=page_number)
                 page_data: object = page.data
@@ -129,14 +135,44 @@ class XPagesCollector:
                     raise PaginationError(
                         f"X-Pages page {page_number} did not contain a JSON array"
                     )
-                if (other_count, other_modified) != (page_count, last_modified):
-                    mismatch = (
-                        f"page {page_number} metadata differs from page 1 "
-                        f"(X-Pages {other_count} vs {page_count}; "
-                        f"Last-Modified {other_modified} vs {last_modified})"
+                if (other_count, other_modified) != (
+                    expected_count,
+                    expected_modified,
+                ):
+                    return (
+                        None,
+                        (
+                            f"page {page_number} metadata differs from page 1 "
+                            f"(X-Pages {other_count} vs {expected_count}; "
+                            f"Last-Modified {other_modified} vs {expected_modified})"
+                        ),
                     )
+                return cast(list[object], page_data), None
+
+            page_numbers = range(2, page_count + 1)
+            for chunk_start in range(0, len(page_numbers), self._max_in_flight):
+                numbers = tuple(
+                    page_numbers[chunk_start : chunk_start + self._max_in_flight]
+                )
+                tasks = {
+                    page_number: asyncio.create_task(fetch_checked(page_number))
+                    for page_number in numbers
+                }
+                try:
+                    await asyncio.gather(*tasks.values())
+                except BaseException:
+                    for task in tasks.values():
+                        task.cancel()
+                    await asyncio.gather(*tasks.values(), return_exceptions=True)
+                    raise
+                for page_number in numbers:
+                    page_data, mismatch = tasks[page_number].result()
+                    if mismatch is not None:
+                        break
+                    assert page_data is not None
+                    combined.extend(page_data)
+                if mismatch is not None:
                     break
-                combined.extend(cast(list[object], page_data))
 
             if mismatch is None:
                 recheck = await fetch(1)

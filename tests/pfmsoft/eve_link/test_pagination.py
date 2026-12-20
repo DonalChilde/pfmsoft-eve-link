@@ -127,6 +127,91 @@ class _PageTransport:
         return None
 
 
+def test_x_pages_fetches_bounded_batches_and_preserves_order() -> None:
+    """Later pages run concurrently but aggregate in ascending page order."""
+
+    async def scenario() -> None:
+        class OrderedTransport(_PageTransport):
+            def __init__(self) -> None:
+                super().__init__()
+                self.active = 0
+                self.maximum = 0
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                page = int(request.query["page"])
+                if page == 1:
+                    return HttpResponse(
+                        status=200,
+                        data=[1],
+                        headers={
+                            "x-pages": "4",
+                            "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                        },
+                    )
+                self.active += 1
+                self.maximum = max(self.maximum, self.active)
+                await asyncio.sleep((5 - page) * 0.01)
+                self.active -= 1
+                return HttpResponse(
+                    status=200,
+                    data=[page],
+                    headers={
+                        "x-pages": "4",
+                        "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                    },
+                )
+
+        transport = OrderedTransport()
+        response = await XPagesCollector(transport=transport, max_in_flight=2).collect(
+            HttpRequest(method="GET", url="https://example.test/")
+        )
+
+        assert transport.maximum == 2
+        assert response.data == [1, 2, 3, 4]
+
+    asyncio.run(scenario())
+
+
+def test_page_failure_cancels_outstanding_page_tasks() -> None:
+    """A page failure stops the in-flight batch and later chunks."""
+
+    async def scenario() -> None:
+        third_started = asyncio.Event()
+        third_cancelled = asyncio.Event()
+
+        class FailingTransport(_PageTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                page = int(request.query["page"])
+                if page == 1:
+                    return HttpResponse(
+                        status=200,
+                        data=[1],
+                        headers={
+                            "x-pages": "4",
+                            "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                        },
+                    )
+                if page == 2:
+                    await third_started.wait()
+                    return HttpResponse(status=503, data=None, headers={})
+                if page == 3:
+                    third_started.set()
+                    try:
+                        await asyncio.Event().wait()
+                    except asyncio.CancelledError:
+                        third_cancelled.set()
+                        raise
+                raise AssertionError("page 4 should not be scheduled")
+
+        with pytest.raises(PaginationError, match="page 2"):
+            await XPagesCollector(
+                transport=FailingTransport(), max_in_flight=2
+            ).collect(HttpRequest(method="GET", url="https://example.test/"))
+        assert third_cancelled.is_set()
+
+    asyncio.run(scenario())
+
+
 def test_monolith_page_response_is_preserved_for_coordinator() -> None:
     """A recognized 520 page is not reduced to a generic pagination failure."""
 
