@@ -14,17 +14,39 @@
 
 ### Whats Changed in UNRELEASED
 
-_Overview of the changes_
+The rewrite now provides a protocol-based Python API and command-line workflow for
+validated, cached, paginated, authenticated, and rate-limited ESI requests.
 
 ### Added
 
+- Added the `EveLink` API, request/result models, jobs, progress snapshots, and
+  cancellable single, batch, and async-stream execution.
+- Added persistent response caching, schema selection, X-Pages collection,
+  conditional revalidation, bounded concurrency, and paced request starts.
+- Added shared floating-window rate admission, cooldowns, response-header
+  reconciliation, Monolith throttling handling, and authenticated bucket identity.
+- Added cache-backed schema refresh, export, documentation, and changelog commands.
+
 ### Changed
+
+- Replaced legacy Pydantic and direct transport dependencies with msgspec models,
+  protocol adapters, httpx2, and diskcache-oxide.
+- Rebuilt `run`, `validate`, `samples`, `config`, and schema commands around the
+  rewrite API with JSON/JSONL streaming and atomic file publication.
+- Partitioned authenticated cache entries by credential and character and preserve
+  original OpenAPI documents alongside dereferenced schemas.
 
 ### Deprecated
 
 ### Removed
 
+- Removed legacy `run-group`, UUID group, duplicate rewrite, and nested schema CLI
+  command surfaces.
+
 ### Fixed
+
+- Fixed cancellation, backpressure, pagination consistency, cache publication,
+  request deadline, and out-of-order batch result handling.
 
 ### Security
 

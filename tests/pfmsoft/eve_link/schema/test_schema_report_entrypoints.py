@@ -47,12 +47,14 @@ def test_schema_report_main_writes_file(tmp_path: Path) -> None:
     file_out = tmp_path / "schema_report.md"
     _write_schema_json(file_in)
 
-    code = schema_report.main([
-        "--from",
-        str(file_in),
-        "--to",
-        str(file_out),
-    ])
+    code = schema_report.main(
+        [
+            "--from",
+            str(file_in),
+            "--to",
+            str(file_out),
+        ]
+    )
 
     assert code == 0
     assert file_out.exists()

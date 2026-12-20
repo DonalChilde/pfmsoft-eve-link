@@ -20,7 +20,12 @@ __license__ = "MIT"
 
 from pfmsoft.eve_link.api import EveLink, EveLinkSchema
 from pfmsoft.eve_link.auth import AuthBackendError, EveAuthManagerAdapter
-from pfmsoft.eve_link.configuration import SETTINGS_KEY, EveLinkSettings, get_settings
+from pfmsoft.eve_link.configuration import (
+    SETTINGS_KEY,
+    EveLinkSettings,
+    get_settings,
+    initialize_configuration,
+)
 from pfmsoft.eve_link.errors import EveLinkError, EveLinkJobError
 from pfmsoft.eve_link.http import (
     CacheBackendError,
@@ -76,6 +81,7 @@ __all__ = [
     "EsiSchema",
     "EveLinkSettings",
     "get_settings",
+    "initialize_configuration",
     "SETTINGS_KEY",
     "SchemaCacheManager",
     "EveLink",

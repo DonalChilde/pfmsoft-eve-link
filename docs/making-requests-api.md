@@ -32,7 +32,46 @@ avoid modifying them while the job runs. Unsized and async inputs have an unknow
 total (`None`) until successfully exhausted. Cancellation or an input failure may
 leave the total unknown. The final snapshot remains available after the job ends.
 
-The example below uses the legacy API and has not yet been updated for the rewrite.
+## Standalone rewrite example
+
+The maintained [rewrite_status.py](../examples/rewrite_status.py) example creates
+the protocol backends, initializes schema storage, and runs a request through the
+public facade:
+
+```python
+settings = initialize_configuration()
+transport = HttpTransportAdapter(user_agent=build_eve_link_user_agent())
+cache = DiskCacheBackend(directory=settings.application_directory / "http_cache")
+provider = SchemaProvider(
+    cache_directory=settings.application_directory / "schema_cache"
+)
+rate_limit = PersistentRateLimitState(
+    directory=settings.application_directory / "rate_limit"
+)
+async with EveLink(
+    settings=settings,
+    transport=transport,
+    cache=cache,
+    paginator=XPagesCollector(transport=transport),
+    rate_limit=rate_limit,
+    schema_provider=provider,
+    transport_owned=True,
+    cache_owned=True,
+) as eve_link:
+    job = eve_link.run(EsiRequest(operation_id="GetStatus"))
+    results = [result async for result in job.results()]
+```
+
+For embedding, construct the facade once, pass your validated host identity chain
+to `build_eve_link_user_agent`, and reuse the same facade on one event-loop thread.
+Supply protocol-compatible transports, caches, rate state, and authentication
+adapters; eve-link owns only resources marked by `transport_owned` and
+`cache_owned`.
+
+## Historical legacy example
+
+The following code describes the pre-rewrite API and is retained only for migration
+reference.
 
 An example of using the API to make a request. This script can be found in the /examples directory, market_orders_env.py
 

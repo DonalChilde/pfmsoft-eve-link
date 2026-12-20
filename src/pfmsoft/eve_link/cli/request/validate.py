@@ -108,9 +108,7 @@ def validate_requests(
                 indent=indent,
             )
             settings = get_eve_link_settings_from_context(ctx)
-            transport = HttpTransportAdapter(
-                user_agent=build_eve_link_user_agent()
-            )
+            transport = HttpTransportAdapter(user_agent=build_eve_link_user_agent())
             try:
                 selection = await select_cli_schemas(
                     settings=settings,

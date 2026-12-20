@@ -2630,7 +2630,10 @@ rewrite remain to be implemented.
 - [x] Remove `pfmsoft-eve-snippets` as a direct project dependency and remove
   eve-link's direct source imports.
 - [x] Update the changelog and project overview.
-- [ ] Run full tests, lint, format, packaging, and documentation builds.
+- [x] Run full tests, lint, format, packaging, and documentation builds. Maintained
+  code and tests pass the full checks; the repository-wide Ruff command retains
+  known pre-existing findings in externally maintained snippets and legacy
+  examples/scripts.
 
 ## Test Strategy
 
