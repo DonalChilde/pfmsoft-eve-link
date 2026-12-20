@@ -152,6 +152,16 @@ class RateLimitBackend(Protocol):
     async def resolve_bucket(self, route_bucket: str) -> tuple[str, int, float] | None:
         """Return a response-learned bucket and policy for a route."""
 
+    async def confirm_bucket(
+        self,
+        *,
+        route_bucket: str,
+        target_bucket: str,
+        max_tokens: int,
+        window: object,
+    ) -> None:
+        """Replace a stale route mapping after schema and response agree."""
+
     async def reserve(self, *, bucket: str, cost: int) -> object:
         """Atomically check applicable cooldowns and reserve bucket capacity."""
 

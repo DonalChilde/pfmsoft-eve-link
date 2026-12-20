@@ -837,6 +837,40 @@ class PersistentRateLimitState:
             )
         return value[0], value[1], float(value[2])
 
+    async def confirm_bucket(
+        self,
+        *,
+        route_bucket: str,
+        target_bucket: str,
+        max_tokens: int,
+        window: object,
+    ) -> None:
+        """Replace a route's stale assignment after schema/response agreement."""
+        if type(max_tokens) is not int or max_tokens <= 0:
+            raise RateLimitStateError("Invalid confirmed bucket limit")
+        if not isinstance(window, timedelta) or window <= timedelta(0):
+            raise RateLimitStateError("Invalid confirmed bucket window")
+        window_seconds = window.total_seconds()
+        await self.configure_bucket(
+            bucket=target_bucket,
+            max_tokens=max_tokens,
+            window=window,
+        )
+
+        def confirm_sync() -> None:
+            with self._cache.transact():
+                self._cache.set(
+                    f"eve-link:rate-limit:route:{route_bucket}",
+                    (target_bucket, max_tokens, window_seconds),
+                )
+
+        try:
+            await run_blocking("confirming rate-limit route", confirm_sync)
+        except Exception as error:
+            raise RateLimitStateError(
+                f"Unable to confirm rate-limit route '{route_bucket}': {error}"
+            ) from error
+
     async def set_cooldown(
         self,
         *,

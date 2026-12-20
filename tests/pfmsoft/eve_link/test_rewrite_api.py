@@ -93,6 +93,16 @@ class _FakeRateLimit:
     async def resolve_bucket(self, route_bucket: str) -> tuple[str, int, float] | None:
         return None
 
+    async def confirm_bucket(
+        self,
+        *,
+        route_bucket: str,
+        target_bucket: str,
+        max_tokens: int,
+        window: object,
+    ) -> None:
+        return None
+
     async def release(
         self,
         reservation: object,
@@ -1563,6 +1573,90 @@ def test_conflicting_schema_and_observed_groups_are_both_reserved(
             ("esi:group:observed:public", 5),
         ]
         assert len(rate_limit.released) == 2
+
+    asyncio.run(scenario())
+
+
+def test_matching_response_retires_stale_route_group(tmp_path: Path) -> None:
+    """Schema/response agreement removes the conflicting group from new sends."""
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/status/": {
+                    "get": {
+                        "operationId": "GetStatus",
+                        "x-rate-limit": {
+                            "group": "schema",
+                            "max-tokens": 600,
+                            "window-size": "15m",
+                        },
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+
+    async def scenario() -> None:
+        class ConfirmingRateLimit(_FakeRateLimit):
+            def __init__(self) -> None:
+                super().__init__()
+                self.target = "esi:group:observed:public"
+
+            async def resolve_bucket(
+                self, route_bucket: str
+            ) -> tuple[str, int, float] | None:
+                return (
+                    self.target,
+                    600,
+                    timedelta(minutes=15).total_seconds(),
+                )
+
+            async def confirm_bucket(
+                self,
+                *,
+                route_bucket: str,
+                target_bucket: str,
+                max_tokens: int,
+                window: object,
+            ) -> None:
+                self.target = target_bucket
+
+        class MatchingTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=200,
+                    data={"ok": True},
+                    headers={
+                        "X-Ratelimit-Group": "schema",
+                        "X-Ratelimit-Limit": "600/15m",
+                    },
+                )
+
+        rate_limit = ConfirmingRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=MatchingTransport(),
+            rate_limit=rate_limit,
+            schema_index=index,
+        )
+        request = EsiRequest(operation_id="GetStatus")
+        for _ in range(2):
+            result = [result async for result in eve_link.run(request).results()][0]
+            assert isinstance(result.result, EsiSuccess)
+
+        assert rate_limit.reserved == [
+            ("esi:group:schema:public", 5),
+            ("esi:group:observed:public", 5),
+            ("esi:group:schema:public", 5),
+        ]
 
     asyncio.run(scenario())
 

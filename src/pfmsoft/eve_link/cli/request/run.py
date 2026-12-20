@@ -133,6 +133,21 @@ class _LazyCliRateLimit:
     async def resolve_bucket(self, route_bucket: str) -> tuple[str, int, float] | None:
         return await self._get_state().resolve_bucket(route_bucket)
 
+    async def confirm_bucket(
+        self,
+        *,
+        route_bucket: str,
+        target_bucket: str,
+        max_tokens: int,
+        window: object,
+    ) -> None:
+        await self._get_state().confirm_bucket(
+            route_bucket=route_bucket,
+            target_bucket=target_bucket,
+            max_tokens=max_tokens,
+            window=window,
+        )
+
     async def release(
         self,
         reservation: object,

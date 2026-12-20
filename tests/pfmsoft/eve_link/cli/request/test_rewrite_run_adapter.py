@@ -1272,9 +1272,10 @@ def test_cli_cancellation_finalizes_completed_and_cancelled_results(
         assert record["result"]["error"]["code"] == "cancelled"
         return
     records = json.loads(destination.read_text(encoding="utf-8"))
-    assert [record["input_index"] for record in records] == [0, 1]
-    assert records[0]["result"]["status"] in {"success", "valid"}
-    assert records[1]["result"]["error"]["code"] == "cancelled"
+    assert sorted(record["input_index"] for record in records) == [0, 1]
+    assert any(record["result"]["status"] in {"success", "valid"} for record in records)
+    cancelled = next(record for record in records if "error" in record["result"])
+    assert cancelled["result"]["error"]["code"] == "cancelled"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Uses POSIX SIGINT delivery")

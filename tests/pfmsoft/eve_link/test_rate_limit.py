@@ -221,6 +221,35 @@ def test_learned_policy_cannot_expand_existing_group_capacity(tmp_path: Path) ->
     asyncio.run(scenario())
 
 
+def test_confirmed_route_replaces_stale_group_assignment(tmp_path: Path) -> None:
+    """A fresh schema/response agreement updates future route admission."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        old = await state.reserve(bucket="esi:public:GetStatus", cost=5)
+        assert await state.release(
+            old,
+            used=2,
+            target_bucket="esi:group:old:public",
+            max_tokens=10,
+            window=timedelta(minutes=15),
+        )
+        await state.confirm_bucket(
+            route_bucket="esi:public:GetStatus",
+            target_bucket="esi:group:new:public",
+            max_tokens=10,
+            window=timedelta(minutes=15),
+        )
+        assert await state.resolve_bucket("esi:public:GetStatus") == (
+            "esi:group:new:public",
+            10,
+            900.0,
+        )
+        await state.close()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize(
     ("max_tokens", "window"),
     [

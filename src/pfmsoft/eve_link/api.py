@@ -1653,6 +1653,7 @@ class EveLink:
         started = asyncio.get_running_loop().time()
         fenced_cache = cache if isinstance(cache, FencedCacheBackend) else None
         generation: str | None = None
+        route_bucket: str | None = None
         try:
             cached: object | None = None
             response: HttpResponse | None = None
@@ -1992,6 +1993,46 @@ class EveLink:
                 ),
             )
 
+        if (
+            self._rate_limit is not None
+            and route_bucket is not None
+            and selected_index is not None
+        ):
+            metadata = selected_index.operations[operation_id].rate_limit
+            observation = _response_rate_limit(response)
+            if (
+                metadata is not None
+                and observation is not None
+                and observation[0] == metadata.group
+            ):
+                identity = (
+                    f"character:{authorization.character_id}"
+                    if isinstance(authorization, EsiAuthorization)
+                    else "public"
+                )
+                try:
+                    await self._rate_limit.confirm_bucket(
+                        route_bucket=route_bucket,
+                        target_bucket=(f"esi:group:{metadata.group}:{identity}"),
+                        max_tokens=metadata.max_tokens,
+                        window=metadata.window_duration,
+                    )
+                except Exception as error:
+                    return EsiResult(
+                        input_index=input_index,
+                        request=safe_request,
+                        result=EsiFailure(
+                            error=EsiError(
+                                code="rate_limit_error",
+                                message=(
+                                    "Authenticated request backend failed"
+                                    if authorized
+                                    else str(error) or error.__class__.__name__
+                                ),
+                            )
+                        ),
+                    )
+
         if response.status in (429, 420) or (
             response.status == 520 and response.monolith_retry_after is not None
         ):
@@ -2062,6 +2103,10 @@ class EveLink:
                             message="HTTP 420 error limit response",
                         )
                     ]
+            safe_error = redact_server_error(
+                response.data,
+                sensitive_values=(token,) if token is not None else (),
+            )
             return EsiResult(
                 input_index=input_index,
                 request=safe_request,
@@ -2070,14 +2115,7 @@ class EveLink:
                         code="rate_limit_error",
                         message=message,
                         http_status=response.status,
-                        server_error=(
-                            safe_error := redact_server_error(
-                                response.data,
-                                sensitive_values=(
-                                    (token,) if token is not None else ()
-                                ),
-                            )
-                        )
+                        server_error=safe_error
                         if safe_error is not None
                         else msgspec.UNSET,
                     )
