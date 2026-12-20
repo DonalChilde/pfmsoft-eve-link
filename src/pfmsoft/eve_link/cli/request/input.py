@@ -5,13 +5,14 @@ import os
 import stat
 import sys
 from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import aclosing, nullcontext
+from contextlib import aclosing, asynccontextmanager, nullcontext
 from io import UnsupportedOperation
 from pathlib import Path
 from typing import BinaryIO, Literal
 
 from pfmsoft.eve_link.blocking import run_blocking
 from pfmsoft.eve_link.json_input import (
+    JsonDocumentError,
     JsonDocumentEvent,
     JsonDocumentStart,
     decode_json_document,
@@ -79,6 +80,32 @@ async def stream_json_document(file_in: Path) -> AsyncGenerator[JsonDocumentEven
         async with aclosing(decode_json_document(chunks)) as events:
             async for event in events:
                 yield event
+
+
+@asynccontextmanager
+async def open_json_requests(
+    events: AsyncGenerator[JsonDocumentEvent],
+) -> AsyncGenerator[tuple[bool, AsyncGenerator[RequestRecord]]]:
+    """Expose the input shape and a closable stream of framed request records."""
+    async with aclosing(events):
+        try:
+            start = await anext(events)
+        except (JsonDocumentError, OSError) as error:
+            raise ValueError(f"Unable to read request input: {error}") from error
+        if not isinstance(start, JsonDocumentStart):
+            raise ValueError("JSON document did not provide its input shape")
+
+        async def records() -> AsyncGenerator[RequestRecord]:
+            try:
+                async for event in events:
+                    if isinstance(event, JsonDocumentStart):
+                        raise ValueError("JSON document provided multiple input shapes")
+                    yield event
+            except (JsonDocumentError, OSError) as error:
+                raise ValueError(f"Unable to read request input: {error}") from error
+
+        async with aclosing(records()) as source:
+            yield start.is_batch, source
 
 
 def read_input(file_in: Path) -> bytes:

@@ -2218,8 +2218,9 @@ Verified implemented and tested:
 - facade run and validation jobs accept decoded records, preserving safe submitted
   objects and reporting record errors without stopping subsequent requests;
 - CLI run and validate use strict JSON/JSONL decoding, preserve single versus batch
-  JSON output shape, and continue after invalid JSONL records; both commands stream
-  explicit or `.jsonl` input, while other input remains buffered;
+  JSON output shape, and continue after invalid JSONL records; validation streams
+  selected or extension-identified JSON and JSONL input, and execution streams
+  selected or `.jsonl` input, while other input remains buffered;
 - CLI run and validate stream completed results to stdout or privately staged files,
   cancel jobs on output errors, and publish finalized files atomically;
 - streamed execution updates progress per result; both commands report result

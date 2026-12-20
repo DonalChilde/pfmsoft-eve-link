@@ -624,7 +624,7 @@ def test_cli_reports_malformed_json_document_before_execution(
     result = runner.invoke(
         command,
         ["--quiet", "--input-format", "json"],
-        input='[{"operation_id":"GetStatus"},',
+        input="[,",
     )
 
     assert result.exit_code == 1

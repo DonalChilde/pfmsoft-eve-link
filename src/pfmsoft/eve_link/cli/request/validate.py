@@ -2,8 +2,9 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
+from contextlib import AsyncExitStack, aclosing
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TextIO
 
 import typer
 
@@ -14,9 +15,13 @@ from pfmsoft.eve_link.cli.helpers import (
     get_eve_link_settings_from_context,
     output_stream,
 )
+from pfmsoft.eve_link.cli.request.input import (
+    open_json_requests,
+    stream_json_document,
+    stream_jsonl_requests,
+)
 from pfmsoft.eve_link.cli.request.input import parse_requests as _parse_requests
 from pfmsoft.eve_link.cli.request.input import read_input as _read_input
-from pfmsoft.eve_link.cli.request.input import stream_jsonl_requests
 from pfmsoft.eve_link.cli.request.output import (
     ResultWriter,
     report_warnings,
@@ -84,9 +89,15 @@ def validate_requests(
     stream_jsonl = input_format == "jsonl" or (
         input_format is None and file_in.suffix.lower() == ".jsonl"
     )
+    stream_json = input_format == "json" or (
+        input_format is None and file_in.suffix.lower() == ".json"
+    )
     if stream_jsonl:
         requests = stream_jsonl_requests(file_in)
         is_batch = True
+    elif stream_json:
+        requests = None
+        is_batch = False
     else:
         try:
             requests, is_batch = _parse_requests(
@@ -99,61 +110,70 @@ def validate_requests(
             raise typer.Exit(code=1) from error
 
     async def execute(
-        writer: ResultWriter,
+        stream: TextIO,
     ) -> tuple[int, bool, EveLinkJobError | None]:
-        settings = get_eve_link_settings_from_context(ctx)
-        transport = HttpTransportAdapter(
-            user_agent=f"eve-link/{__version__} (https://github.com/DonalChilde/pfmsoft-eve-link)"
-        )
-        try:
-            selection = await select_cli_schemas(
-                settings=settings,
-                transport=transport,
-                schema_file=schema_file,
-                compatibility_date=compatibility_date,
+        async with AsyncExitStack() as stack:
+            if requests is None:
+                batch, source = await stack.enter_async_context(
+                    open_json_requests(stream_json_document(file_in))
+                )
+            else:
+                batch, source = is_batch, requests
+                if isinstance(source, AsyncGenerator):
+                    await stack.enter_async_context(aclosing(source))
+            writer = ResultWriter(
+                stream=stream,
+                output_format=selected_output_format,
+                is_batch=batch,
+                indent=indent,
             )
-            async with EveLink(
-                settings=settings,
-                transport=transport,
-                schema_selection=selection,
-            ) as eve_link:
-                job = eve_link.validate(requests)
-                valid_count = 0
-                result_count = 0
-                has_failure = False
-                async with job:
-                    try:
-                        async for result in job.results():
-                            writer.write(result)
-                            report_warnings(result)
-                            result_count += 1
-                            failed = isinstance(result.result, (EsiFailure, EsiInvalid))
-                            has_failure |= failed
-                            valid_count += not failed
-                    except EveLinkJobError as error:
-                        if not result_count:
-                            raise
-                        return valid_count, True, error
-                return valid_count, has_failure, None
-        finally:
+            settings = get_eve_link_settings_from_context(ctx)
+            transport = HttpTransportAdapter(
+                user_agent=f"eve-link/{__version__} (https://github.com/DonalChilde/pfmsoft-eve-link)"
+            )
             try:
-                if isinstance(requests, AsyncGenerator):
-                    await requests.aclose()
+                selection = await select_cli_schemas(
+                    settings=settings,
+                    transport=transport,
+                    schema_file=schema_file,
+                    compatibility_date=compatibility_date,
+                )
+                async with EveLink(
+                    settings=settings,
+                    transport=transport,
+                    schema_selection=selection,
+                ) as eve_link:
+                    job = eve_link.validate(source)
+                    valid_count = 0
+                    result_count = 0
+                    has_failure = False
+                    job_error: EveLinkJobError | None = None
+                    async with job:
+                        try:
+                            async for result in job.results():
+                                writer.write(result)
+                                report_warnings(result)
+                                result_count += 1
+                                failed = isinstance(
+                                    result.result, (EsiFailure, EsiInvalid)
+                                )
+                                has_failure |= failed
+                                valid_count += not failed
+                        except EveLinkJobError as error:
+                            if not result_count:
+                                raise
+                            has_failure = True
+                            job_error = error
             finally:
                 await transport.close()
+            writer.finish()
+            return valid_count, has_failure, job_error
 
     try:
         with output_stream(
             source=file_in, destination=file_out, overwrite=overwrite
         ) as stream:
-            writer = ResultWriter(
-                stream=stream,
-                output_format=selected_output_format,
-                is_batch=is_batch,
-                indent=indent,
-            )
-            valid_count, has_failure, job_error = asyncio.run(execute(writer))
-            writer.finish()
+            valid_count, has_failure, job_error = asyncio.run(execute(stream))
     except Exception as error:
         typer.echo(f"Unable to validate requests: {error}", err=True)
         raise typer.Exit(code=1) from error

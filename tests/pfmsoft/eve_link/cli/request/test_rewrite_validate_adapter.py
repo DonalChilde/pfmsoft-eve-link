@@ -16,6 +16,7 @@ from pfmsoft.eve_link.configuration import (
     LoggingSettings,
     SchedulerSettings,
 )
+from pfmsoft.eve_link.json_input import JsonDocumentEvent, JsonDocumentStart
 from pfmsoft.eve_link.models import EsiResult
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 from pfmsoft.eve_link.request_decoding import (
@@ -288,3 +289,71 @@ def test_validate_publishes_completed_results_after_input_failure(
     records_out = json.loads(destination.read_text(encoding="utf-8"))
     assert len(records_out) == 1
     assert records_out[0]["result"]["status"] == "valid"
+
+
+def test_validate_reads_json_document_on_demand(
+    cli_settings: EveLinkSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A completed JSON array item is written before requesting the next item."""
+    first_written = False
+    original_write = validate_command.ResultWriter.write
+
+    def observe_write(writer: validate_command.ResultWriter, result: EsiResult) -> None:
+        nonlocal first_written
+        original_write(writer, result)
+        first_written = True
+
+    async def events(_: Path) -> AsyncIterator[JsonDocumentEvent]:
+        yield JsonDocumentStart(is_batch=True)
+        yield decode_request_record('{"operation_id":"GetStatus"}')
+        await asyncio.sleep(0)
+        if not first_written:
+            raise RuntimeError("input read ahead of output")
+        yield decode_request_record('{"operation_id":"GetStatus"}')
+
+    monkeypatch.setattr(validate_command.ResultWriter, "write", observe_write)
+    monkeypatch.setattr(validate_command, "stream_json_document", events, raising=False)
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "json"],
+        input="unused",
+        obj={SETTINGS_KEY: cli_settings},
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert len(json.loads(result.stdout)) == 2
+
+
+def test_validate_publishes_completed_results_after_malformed_json(
+    tmp_path: Path, cli_settings: EveLinkSettings
+) -> None:
+    """A late JSON document error is nonzero but retains completed results."""
+    destination = tmp_path / "results.json"
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "json", "--to", str(destination)],
+        input='[{"operation_id":"GetStatus"},]',
+        obj={SETTINGS_KEY: cli_settings},
+    )
+
+    assert result.exit_code == 1
+    assert "input" in result.stderr.lower()
+    records_out = json.loads(destination.read_text(encoding="utf-8"))
+    assert len(records_out) == 1
+    assert records_out[0]["result"]["status"] == "valid"
+
+
+def test_validate_reports_trailing_data_after_single_object(
+    cli_settings: EveLinkSettings,
+) -> None:
+    """A complete object followed by invalid data remains an invocation failure."""
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "json"],
+        input='{"operation_id":"GetStatus"} trailing',
+        obj={SETTINGS_KEY: cli_settings},
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["result"]["status"] == "valid"
+    assert "input" in result.stderr.lower()
