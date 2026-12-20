@@ -12,6 +12,15 @@ class PaginationError(EveLinkError):
     """Report an incomplete or invalid paginated HTTP result."""
 
 
+class PaginationRateLimit(PaginationError):
+    """Preserve a rate-limited page response for the request coordinator."""
+
+    def __init__(self, response: HttpResponse) -> None:
+        """Record the response without publishing any partial collection."""
+        self.response = response
+        super().__init__(f"X-Pages collection received HTTP {response.status}")
+
+
 class _PageTransport(Protocol):
     async def send(self, request: HttpRequest) -> HttpResponse: ...
 
@@ -75,6 +84,8 @@ class XPagesCollector:
                     body=request.body,
                 )
             )
+            if response.status in (420, 429):
+                raise PaginationRateLimit(response)
             if response.status != 200:
                 raise PaginationError(
                     f"X-Pages collection failed on page {page} "

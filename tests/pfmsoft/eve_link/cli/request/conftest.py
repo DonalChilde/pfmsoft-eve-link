@@ -1,5 +1,6 @@
 """Shared request CLI settings and cached schema."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -38,3 +39,34 @@ def cli_settings(tmp_path: Path) -> EveLinkSettings:
         }
     )
     return settings
+
+
+@pytest.fixture
+def paged_schema(tmp_path: Path) -> Path:
+    """Provide an X-Pages schema for CLI pagination tests."""
+    path = tmp_path / "paged.json"
+    path.write_text(
+        json.dumps(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/orders/": {
+                        "get": {
+                            "operationId": "GetOrders",
+                            "parameters": [
+                                {
+                                    "name": "page",
+                                    "in": "query",
+                                    "schema": {"type": "integer"},
+                                }
+                            ],
+                            "responses": {"200": {"headers": {"X-Pages": {}}}},
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path

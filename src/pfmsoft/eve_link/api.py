@@ -29,7 +29,7 @@ from pfmsoft.eve_link.models import (
     EsiValid,
     EsiWarning,
 )
-from pfmsoft.eve_link.pagination import PaginationError
+from pfmsoft.eve_link.pagination import PaginationError, PaginationRateLimit
 from pfmsoft.eve_link.progress import ProgressSnapshot
 from pfmsoft.eve_link.protocols import (
     AuthBackend,
@@ -1014,6 +1014,8 @@ class EveLink:
                         bucket=bucket,
                         job=job,
                     )
+        except PaginationRateLimit as error:
+            response = error.response
         except Exception as error:
             if isinstance(error, CacheBackendError):
                 code = "cache_error"

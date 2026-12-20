@@ -192,36 +192,11 @@ def test_run_reports_missing_auth_manager_settings(
 
 
 def test_run_collects_declared_x_pages(
-    tmp_path: Path,
+    paged_schema: Path,
     request_services: _NetworkTransport,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Paginated requests return the complete collection, not page one."""
-    schema = tmp_path / "paged.json"
-    schema.write_text(
-        json.dumps(
-            {
-                "openapi": "3.1.0",
-                "info": {"version": "2026-11-19"},
-                "paths": {
-                    "/orders/": {
-                        "get": {
-                            "operationId": "GetOrders",
-                            "parameters": [
-                                {
-                                    "name": "page",
-                                    "in": "query",
-                                    "schema": {"type": "integer"},
-                                }
-                            ],
-                            "responses": {"200": {"headers": {"X-Pages": {}}}},
-                        }
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
 
     async def pages(request: HttpRequest) -> HttpResponse:
         request_services.requests.append(request)
@@ -237,13 +212,53 @@ def test_run_collects_declared_x_pages(
     monkeypatch.setattr(request_services, "send", pages)
     result = runner.invoke(
         app,
-        ["--quiet", "--schema", str(schema)],
+        ["--quiet", "--schema", str(paged_schema)],
         input='{"operation_id":"GetOrders"}',
     )
 
     assert result.exit_code == 0, result.stderr
     assert json.loads(result.stdout)["result"]["data"] == [1, 2]
     assert [request.query["page"] for request in request_services.requests] == [1, 2, 1]
+
+
+@pytest.mark.parametrize("status", [420, 429])
+@pytest.mark.parametrize("failure_page", [1, 2])
+def test_paginated_rate_limit_persists_cooldown(
+    paged_schema: Path,
+    request_services: _NetworkTransport,
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    failure_page: int,
+) -> None:
+    """A rate-limited page prevents further sends in another invocation."""
+
+    async def limited(request: HttpRequest) -> HttpResponse:
+        request_services.requests.append(request)
+        if request.query["page"] != failure_page:
+            return HttpResponse(
+                status=200,
+                data=[1],
+                headers={
+                    "x-pages": "2",
+                    "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                },
+            )
+        return HttpResponse(
+            status=status,
+            data={"error": "limited"},
+            retry_after=datetime.now(UTC) + timedelta(seconds=30),
+        )
+
+    monkeypatch.setattr(request_services, "send", limited)
+    options = ["--quiet", "--schema", str(paged_schema)]
+    first = runner.invoke(app, options, input='{"operation_id":"GetOrders"}')
+    second = runner.invoke(app, options, input='{"operation_id":"GetOrders"}')
+
+    assert first.exit_code == 1
+    assert second.exit_code == 1
+    assert len(request_services.requests) == failure_page
+    assert json.loads(first.stdout)["result"]["error"]["http_status"] == status
+    assert json.loads(second.stdout)["result"]["error"]["code"] == "rate_limit_error"
 
 
 def test_run_closes_transport_when_schema_is_invalid(
