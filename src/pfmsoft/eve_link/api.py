@@ -15,6 +15,7 @@ from pfmsoft.eve_link.errors import EveLinkError, EveLinkJobError
 from pfmsoft.eve_link.http import (
     CacheBackendError,
     CachedHttpResponse,
+    HttpBackendError,
     evaluate_http_cache_policy,
 )
 from pfmsoft.eve_link.models import (
@@ -1099,7 +1100,14 @@ class EveLink:
                             if authorized
                             else str(error) or error.__class__.__name__
                         ),
+                        http_status=error.http_status
+                        if isinstance(error, HttpBackendError)
+                        and error.http_status is not None
+                        else msgspec.UNSET,
                         server_error=None if code == "http_error" else msgspec.UNSET,
+                        outcome_unknown=True
+                        if job is not None and job._outcome_unknown
+                        else msgspec.UNSET,
                     )
                 ),
             )

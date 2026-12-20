@@ -21,6 +21,11 @@ from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 class HttpBackendError(EveLinkError):
     """Report an HTTP transport or response decoding failure."""
 
+    def __init__(self, message: str, *, http_status: int | None = None) -> None:
+        """Retain a received response status when processing the response fails."""
+        super().__init__(message)
+        self.http_status = http_status
+
 
 class CacheBackendError(EveLinkError):
     """Report an explicit disk-cache storage failure."""
@@ -367,7 +372,8 @@ class HttpTransportAdapter:
         if 300 <= response.status_code < 400 and response.status_code != 304:
             raise HttpBackendError(
                 f"Redirect response {response.status_code} from {request.url} "
-                "was not followed"
+                "was not followed",
+                http_status=response.status_code,
             )
         if response.status_code in (204, 304):
             data: object = None
@@ -376,7 +382,8 @@ class HttpTransportAdapter:
                 data = response.json()
             except Exception as error:
                 raise HttpBackendError(
-                    f"Unable to decode JSON response from {request.url}: {error}"
+                    f"Unable to decode JSON response from {request.url}: {error}",
+                    http_status=response.status_code,
                 ) from error
         return HttpResponse(
             status=response.status_code,

@@ -640,6 +640,7 @@ def test_http_adapter_reports_redirect_and_bodyless_response(
         except HttpBackendError as error:
             assert "302" in str(error)
             assert "not followed" in str(error)
+            assert error.http_status == 302
         else:
             raise AssertionError("302 redirect was not reported")
         bodyless = await transport.send(
@@ -647,6 +648,42 @@ def test_http_adapter_reports_redirect_and_bodyless_response(
         )
         assert bodyless.status == 204
         assert bodyless.data is None
+        await transport.close()
+
+    asyncio.run(scenario())
+
+
+def test_http_adapter_preserves_status_for_malformed_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Malformed response bodies still retain the received HTTP status."""
+
+    class _FakeResponse:
+        status_code = 201
+        headers: dict[str, str] = {}
+
+        def json(self) -> object:
+            raise ValueError("not JSON")
+
+    class _FakeAsyncClient:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        async def request(self, method: str, url: str, **kwargs: object) -> object:
+            return _FakeResponse()
+
+        async def aclose(self) -> None:
+            pass
+
+    monkeypatch.setattr("pfmsoft.eve_link.http.AsyncClient", _FakeAsyncClient)
+
+    async def scenario() -> None:
+        transport = HttpTransportAdapter(user_agent="test")
+        with pytest.raises(HttpBackendError) as caught:
+            await transport.send(
+                HttpRequest(method="POST", url="https://esi.evetech.net/status")
+            )
+        assert caught.value.http_status == 201
         await transport.close()
 
     asyncio.run(scenario())

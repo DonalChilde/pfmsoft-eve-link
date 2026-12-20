@@ -2213,6 +2213,8 @@ Verified implemented and tested:
   malformed header maps, in both validation and execution results;
 - cancelled sent mutations report an unknown outcome; reservations for attempts
   that might have been sent are retained until their deadline;
+- transport failures after a potentially sent mutation report an unknown outcome
+  and preserve any HTTP status received before response processing failed;
 
 Verified package state:
 

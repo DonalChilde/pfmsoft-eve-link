@@ -15,6 +15,7 @@ from pfmsoft.eve_link.configuration import (
     SchedulerSettings,
 )
 from pfmsoft.eve_link.errors import EveLinkJobError
+from pfmsoft.eve_link.http import HttpBackendError
 from pfmsoft.eve_link.models import (
     EsiAuthorization,
     EsiFailure,
@@ -1594,6 +1595,58 @@ def test_state_changing_requests_do_not_use_response_cache(tmp_path: Path) -> No
         assert len(results) == 2
         assert len(transport.requests) == 2
         assert not cache.values
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("status", [None, 201, 302])
+def test_state_change_transport_failure_retains_outcome_information(
+    tmp_path: Path, status: int | None
+) -> None:
+    """A post-send error preserves a known status and reports uncertain outcome."""
+
+    async def scenario() -> None:
+        class FailingTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                raise HttpBackendError("response failed", http_status=status)
+
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/status": {
+                        "post": {
+                            "operationId": "PostStatus",
+                            "responses": {"201": {"description": "created"}},
+                        }
+                    }
+                },
+            }
+        )
+        transport = FailingTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            schema_index=index,
+        )
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="PostStatus")
+            ).results()
+        ]
+        assert len(transport.requests) == 1
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.outcome_unknown is True
+        assert results[0].result.error.http_status == (
+            status if status is not None else msgspec.UNSET
+        )
 
     asyncio.run(scenario())
 
