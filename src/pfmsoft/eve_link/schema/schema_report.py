@@ -180,6 +180,10 @@ def _build_summary_rows(operation: SchemaOperation) -> list[SummaryRowContext]:
             value="Yes" if operation.is_authentication_required else "No",
         ),
         SummaryRowContext(
+            field_name="Pagination Scheme",
+            value=operation.pagination_scheme,
+        ),
+        SummaryRowContext(
             field_name="Compatibility Date",
             value=compatibility_date,
         ),

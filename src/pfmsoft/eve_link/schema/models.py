@@ -7,7 +7,7 @@ operation lookup by operationId and helper metadata used by validation and docs.
 from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Self, TypedDict, cast
+from typing import Any, Literal, Self, TypedDict, cast
 
 from whenever import Instant
 
@@ -123,12 +123,39 @@ class SchemaOperation:
         )
 
     @property
+    def pagination_scheme(self) -> Literal["x-pages", "cursor", "from_id", "none"]:
+        """Identify the documented pagination mechanism for the operation."""
+        explicit = self.operation_schema.get("x-pagination")
+        explicit_schemes = {
+            "cursor": "cursor",
+            "from-id": "from_id",
+            "from_id": "from_id",
+        }
+        if explicit is not None and explicit not in explicit_schemes:
+            raise ValueError(
+                f"Operation {self.operation_id} has unsupported x-pagination "
+                f"value {explicit!r}"
+            )
+
+        response = self.operation_schema.get("responses", {}).get("200", {})
+        headers = response.get("headers", {})
+        has_x_pages = any(str(name).casefold() == "x-pages" for name in headers)
+        if explicit is not None and has_x_pages:
+            raise ValueError(
+                f"Operation {self.operation_id} has conflicting pagination metadata"
+            )
+        if explicit is not None:
+            return explicit_schemes[explicit]
+        if has_x_pages:
+            return "x-pages"
+        if any(param.get("name") == "from_id" for param in self.query_parameters):
+            return "from_id"
+        return "none"
+
+    @property
     def is_paged(self) -> bool:
-        """Determine if the operation is paged based on the presence of pagination-related parameters."""
-        for param in self.query_parameters:
-            if param.get("name") in {"page"}:
-                return True
-        return False
+        """Determine whether the operation declares a supported pagination scheme."""
+        return self.pagination_scheme != "none"
 
     @property
     def is_cached(self) -> bool:
