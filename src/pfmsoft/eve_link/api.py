@@ -51,6 +51,12 @@ from pfmsoft.eve_link.schema_selection import SchemaSelection, SchemaSelectionEr
 _END = object()
 
 
+def _raise_if_cancelling() -> None:
+    task = asyncio.current_task()
+    if task is not None and task.cancelling():
+        raise asyncio.CancelledError
+
+
 def _cancelled_request(submitted: object) -> dict[str, object] | None:
     if isinstance(submitted, EsiRequest):
         value = msgspec.to_builtins(submitted)
@@ -352,6 +358,8 @@ class EveLink:
         self._schema_index = schema_index
         self._schema_selection = schema_selection
         self._schema_provider = schema_provider
+        self._schema_init_task: asyncio.Task[SchemaSelection] | None = None
+        self._schema_init_waiters = 0
         self._transport_owned = transport_owned
         self._cache_owned = cache_owned
         if type(result_queue_size) is not int or result_queue_size <= 0:
@@ -373,19 +381,57 @@ class EveLink:
         return loop
 
     async def initialize_schemas(self) -> SchemaSelection:
-        """Initialize pinned schema selection from cache or refresh first use."""
-        if self._closed:
-            raise RuntimeError("EveLink facade is closed")
-        self._bind_loop()
-        if self._schema_selection is not None:
-            return self._schema_selection
-        if self._schema_provider is None:
+        """Share first-use initialization among concurrent callers."""
+        loop = self._bind_loop()
+        while True:
+            if self._closed:
+                raise RuntimeError("EveLink facade is closed")
+            if self._schema_selection is not None:
+                return self._schema_selection
+            if self._schema_provider is None:
+                raise RuntimeError("No schema provider is configured")
+            task = self._schema_init_task
+            if task is not None and task.cancelling():
+                await asyncio.shield(asyncio.gather(task, return_exceptions=True))
+                continue
+            if task is None:
+                task = loop.create_task(self._initialize_schemas_once())
+                self._schema_init_task = task
+                task.add_done_callback(self._schema_initialization_done)
+            self._schema_init_waiters += 1
+            try:
+                return await asyncio.shield(task)
+            finally:
+                self._schema_init_waiters -= 1
+                if self._schema_init_waiters == 0:
+                    if not task.done():
+                        task.cancel()
+                        await asyncio.shield(
+                            asyncio.gather(task, return_exceptions=True)
+                        )
+                    if self._schema_init_task is task and task.done():
+                        self._schema_init_task = None
+
+    def _schema_initialization_done(self, task: asyncio.Task[SchemaSelection]) -> None:
+        if self._schema_init_task is task and self._schema_init_waiters == 0:
+            self._schema_init_task = None
+            if not task.cancelled():
+                task.exception()
+
+    async def _initialize_schemas_once(self) -> SchemaSelection:
+        provider = self._schema_provider
+        if provider is None:
             raise RuntimeError("No schema provider is configured")
         try:
-            selection = await self._schema_provider.initialize()
+            selection = await provider.initialize()
         except SchemaCacheEmptyError:
-            await self._schema_provider.refresh(self._transport)
-            selection = await self._schema_provider.initialize()
+            _raise_if_cancelling()
+            await provider.refresh(self._transport)
+            _raise_if_cancelling()
+            selection = await provider.initialize()
+        _raise_if_cancelling()
+        if self._schema_selection is not None:
+            return self._schema_selection
         self._schema_selection = selection
         return selection
 
@@ -1241,6 +1287,10 @@ class EveLink:
             return
         self._closed = True
         await asyncio.gather(*(job.cancel() for job in self._jobs))
+        if self._schema_init_task is not None:
+            if not self._schema_init_task.cancelling():
+                self._schema_init_task.cancel()
+            await asyncio.gather(self._schema_init_task, return_exceptions=True)
         if self._transport_owned:
             await self._transport.close()
         if self._cache_owned and self._cache is not None:

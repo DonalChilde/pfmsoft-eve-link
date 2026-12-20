@@ -2150,6 +2150,233 @@ def test_facade_does_not_refresh_after_schema_storage_failure(
     asyncio.run(scenario())
 
 
+def test_schema_initialization_is_shared_between_waiters(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelling one waiter does not abort initialization needed by another."""
+
+    async def scenario() -> None:
+        provider = SchemaProvider(cache_directory=tmp_path / "schemas")
+        started = asyncio.Event()
+        finish = asyncio.Event()
+        calls = 0
+        selection = SchemaSelection(
+            available_dates=("2026-11-19",), loader=lambda _: {}
+        )
+
+        async def initialize() -> SchemaSelection:
+            nonlocal calls
+            calls += 1
+            started.set()
+            await finish.wait()
+            return selection
+
+        monkeypatch.setattr(provider, "initialize", initialize)
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            schema_provider=provider,
+        )
+        first = asyncio.create_task(eve_link.initialize_schemas())
+        await started.wait()
+        second = asyncio.create_task(eve_link.initialize_schemas())
+        await asyncio.sleep(0)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        finish.set()
+
+        assert await second is selection
+        assert calls == 1
+
+    asyncio.run(scenario())
+
+
+def test_schema_initialization_restarts_after_last_waiter_leaves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new waiter waits for abandoned initialization cleanup before retrying."""
+
+    async def scenario() -> None:
+        provider = SchemaProvider(cache_directory=tmp_path / "schemas")
+        started = asyncio.Event()
+        cancelling = asyncio.Event()
+        finish_cleanup = asyncio.Event()
+        calls = 0
+        selection = SchemaSelection(
+            available_dates=("2026-11-19",), loader=lambda _: {}
+        )
+
+        async def initialize() -> SchemaSelection:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                try:
+                    started.set()
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cancelling.set()
+                    await finish_cleanup.wait()
+                    raise
+            return selection
+
+        monkeypatch.setattr(provider, "initialize", initialize)
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            schema_provider=provider,
+        )
+        first = asyncio.create_task(eve_link.initialize_schemas())
+        await started.wait()
+        first.cancel()
+        await cancelling.wait()
+        second = asyncio.create_task(eve_link.initialize_schemas())
+        await asyncio.sleep(0)
+        calls_during_cleanup = calls
+        finish_cleanup.set()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert await second is selection
+        assert calls_during_cleanup == 1
+        assert calls == 2
+
+    asyncio.run(scenario())
+
+
+def test_failed_shared_schema_initialization_can_be_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All waiters see failure, and a later attempt can succeed."""
+
+    async def scenario() -> None:
+        provider = SchemaProvider(cache_directory=tmp_path / "schemas")
+        started = asyncio.Event()
+        finish = asyncio.Event()
+        calls = 0
+        selection = SchemaSelection(
+            available_dates=("2026-11-19",), loader=lambda _: {}
+        )
+
+        async def initialize() -> SchemaSelection:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                started.set()
+                await finish.wait()
+                raise OSError("schema unavailable")
+            return selection
+
+        monkeypatch.setattr(provider, "initialize", initialize)
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            schema_provider=provider,
+        )
+        first = asyncio.create_task(eve_link.initialize_schemas())
+        await started.wait()
+        second = asyncio.create_task(eve_link.initialize_schemas())
+        await asyncio.sleep(0)
+        finish.set()
+        for waiter in (first, second):
+            with pytest.raises(OSError, match="schema unavailable"):
+                await waiter
+        assert calls == 1
+        assert await eve_link.initialize_schemas() is selection
+        assert calls == 2
+
+    asyncio.run(scenario())
+
+
+def test_abandoned_initialization_cannot_publish_after_suppressed_cancellation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A provider that finishes after cancellation cannot publish its selection."""
+
+    async def scenario() -> None:
+        provider = SchemaProvider(cache_directory=tmp_path / "schemas")
+        started = asyncio.Event()
+        selection = SchemaSelection(
+            available_dates=("2026-11-19",), loader=lambda _: {}
+        )
+
+        async def initialize() -> SchemaSelection:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                return selection
+            return selection
+
+        monkeypatch.setattr(provider, "initialize", initialize)
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            schema_provider=provider,
+        )
+        waiter = asyncio.create_task(eve_link.initialize_schemas())
+        await started.wait()
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        assert eve_link._schema_selection is None
+
+    asyncio.run(scenario())
+
+
+def test_schema_initialization_does_not_replace_newer_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A completed refresh is not overwritten by an older initialization."""
+
+    async def scenario() -> None:
+        provider = SchemaProvider(cache_directory=tmp_path / "schemas")
+        started = asyncio.Event()
+        finish = asyncio.Event()
+        old = SchemaSelection(available_dates=("2026-11-19",), loader=lambda _: {})
+        new = SchemaSelection(available_dates=("2026-12-10",), loader=lambda _: {})
+
+        async def initialize() -> SchemaSelection:
+            started.set()
+            await finish.wait()
+            return old
+
+        monkeypatch.setattr(provider, "initialize", initialize)
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            schema_provider=provider,
+        )
+        waiter = asyncio.create_task(eve_link.initialize_schemas())
+        await started.wait()
+        eve_link._schema_selection = new
+        finish.set()
+
+        assert await waiter is new
+        assert await eve_link.initialize_schemas() is new
+
+    asyncio.run(scenario())
+
+
 def test_run_stream_accepts_async_iterable(tmp_path: Path) -> None:
     """Single and streamed collection inputs use the same public workflow."""
 

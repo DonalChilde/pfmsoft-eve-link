@@ -2186,6 +2186,9 @@ Verified implemented and tested:
 - compatibility-date selection and explicit cached/live schema initialization;
 - selected schema snapshots are reused within a selection instance; each job pins
   its latest snapshot before reading input, while explicit dates resolve per request;
+- concurrent first-use initialization on one facade shares a task, with waiter-aware
+  cancellation and retry after failure; atomic cross-process schema-set publication
+  and complete staged refresh remain unfinished;
 - diskcache-oxide HTTP/rate-limit adapters and transactional versioned cache
   publication; invalidation generation fences are not yet integrated with writes;
 - facade cache hits now require verifiable freshness; no-store responses are not
