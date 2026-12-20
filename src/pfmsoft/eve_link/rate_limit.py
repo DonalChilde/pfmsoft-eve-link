@@ -83,8 +83,7 @@ class PersistentRateLimitState:
     ) -> None:
         """Open one persistent state handle with a finite, positive timeout."""
         if (
-            isinstance(attempt_timeout_seconds, bool)
-            or not isinstance(attempt_timeout_seconds, (int, float))
+            type(attempt_timeout_seconds) not in (int, float)
             or (
                 isinstance(attempt_timeout_seconds, float)
                 and not math.isfinite(attempt_timeout_seconds)
@@ -94,11 +93,12 @@ class PersistentRateLimitState:
             raise RateLimitStateError("Attempt timeout must be finite and positive")
         try:
             attempt_timeout = timedelta(seconds=attempt_timeout_seconds)
-            datetime.now(UTC) + attempt_timeout
         except OverflowError as error:
             raise RateLimitStateError("Attempt timeout is out of range") from error
         if attempt_timeout <= timedelta(0):
             raise RateLimitStateError("Attempt timeout is too short to represent")
+        if attempt_timeout > datetime.max.replace(tzinfo=UTC) - datetime.now(UTC):
+            raise RateLimitStateError("Attempt timeout is out of range")
         path = Path(directory)
         path.mkdir(parents=True, exist_ok=True)
         self._attempt_timeout = attempt_timeout
@@ -124,7 +124,7 @@ class PersistentRateLimitState:
         cost: int,
     ) -> RateLimitReservation:
         """Persist a reservation and return its restart-safe deadline."""
-        if isinstance(cost, bool) or not isinstance(cost, int) or cost <= 0:
+        if type(cost) is not int or cost <= 0:
             raise RateLimitStateError(
                 "Rate-limit reservation cost must be a positive integer"
             )
