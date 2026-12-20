@@ -2187,12 +2187,13 @@ Verified implemented and tested:
 - selected schema snapshots are reused within a selection instance; each job pins
   its latest snapshot before reading input, while explicit dates resolve per request;
 - concurrent first-use initialization on one facade shares a task, with waiter-aware
-  cancellation and retry after failure; atomic cross-process schema-set publication
-  and complete staged refresh remain unfinished;
+  cancellation and retry after failure; complete schema/changelog sets are staged
+  and published under a shared lock with stale-refresh fencing;
 - diskcache-oxide HTTP/rate-limit adapters and transactional versioned cache
   publication; the HTTP adapter supports durable target-generation fences and
   atomic indexed invalidation; the facade uses these with compatible caches and
-  retries GETs after publication conflicts, while CLI cache wiring remains pending;
+  retries GETs after publication conflicts; CLI `run` opens the persistent response
+  cache for public and credential-partitioned authenticated GETs;
 - facade cache hits require verifiable freshness; no-store responses are not
   retained, and fenced backends revalidate stale single responses with validators
   while paginated responses refresh in full; unrepresentable freshness values
@@ -2210,12 +2211,13 @@ Verified implemented and tested:
 - recognized `ConStopSpamming` and `MailStopSpamming` 520 responses are parsed
   without evaluation, fail without generic 5xx retries, and persist the reported
   Monolith cooldown; paginated 520 responses remain available to the coordinator;
-- HTTP transport enforces a total network deadline per attempt; incorporating the
-  final reservation write into that same deadline remains unfinished;
+- HTTP transport enforces the remaining persisted reservation deadline across
+  pacing and network I/O; definitely unsent reservations are released and possibly
+  sent reservations remain retained;
 - cache, rate-limit, and authentication worker calls finish before cancellation
   cleanup completes, including repeated cancellation; failures are reported without
-  exposing backend exception text. Submission is not yet globally bounded, and
-  reservations cancelled before send are conservatively retained;
+  exposing backend exception text. Batch and stream submission is bounded by the
+  configured scheduler, and reservations cancelled before send are released;
 - JSON/JSONL parsing components, sample generation, direct schema commands,
   configuration init/reset, and rewrite result envelopes;
 - facade run and validation jobs accept decoded records, preserving safe submitted
@@ -2250,8 +2252,8 @@ Verified implemented and tested:
 - CLI `run` sends HTTP requests using the selected schema, obtains authorized
   tokens from nested eve-auth settings, and collects declared X-Pages responses;
   persistent cooldowns apply to ordinary and paginated requests; eligible public
-  responses use a persistent HTTP cache, while authenticated caching, full per-page
-  accounting, and shared rate admission remain incomplete;
+  responses use a persistent HTTP cache with credential/character partitions, while
+  shared rate admission accounts for each page, retry, and consistency recheck;
 - valid 420 error-limit resets apply a shared global cooldown; persistent
   reservations check this and the route cooldown atomically; the built-in X-Pages
   collector reserves each page, retry, and consistency recheck, while uncoordinated
@@ -2266,8 +2268,9 @@ Verified implemented and tested:
 - schema operation indexes retain declared rate-limit groups, capacities, and raw
   window specifications and reject structurally invalid declared metadata;
   documented minute/hour windows can be interpreted on demand and schema-selected
-  public groups now enforce persistent floating-window capacity with five-percent
-  headroom. The facade reserves the worst-case five-token cost and reconciles the
+  public and authenticated groups enforce persistent floating-window capacity with
+  five-percent headroom. The facade reserves the worst-case five-token cost and
+  reconciles the
   documented status-class cost or valid reported token use after each received
   response. Server-reported remaining capacity and response-learned groups are
   retained across requests; known 429 cooldowns apply to both route and learned
@@ -2295,16 +2298,13 @@ Verified package state:
 Remaining implementation priorities:
 
 - [x] strict duplicate-key/Unicode decoding in both CLI input paths;
-- [ ] complete async-stream/bounded backpressure and job cancellation cleanup;
+- [x] complete async-stream/bounded backpressure and job cancellation cleanup;
   bounded queued results and sanitized cancellation records survive cancellation,
   with sent mutation outcomes and uncertain reservations tracked conservatively;
 - cache authenticated GETs under stable credential and character identity;
   verify cached authorization locally without serving a revoked partition;
-- complete known-token redaction so authenticated HTTP error details can be
-  included safely; they are currently omitted rather than exposing tokens;
-- complete rate-limit waits, server-observed remaining-token caps, multiple
-  applicable groups, authenticated identity discovery, and uncertain-usage
-  reconciliation against the persistent ledger;
+- use response observations and schema publication fences to retire stale group
+  assignments after agreement; existing stale-group usage remains until expiry;
 - complete multi-batch CLI output and Ctrl-C broken-pipe integration tests;
 - complete rate-limit admission and per-page accounting for CLI `run`;
 - complete streamed CLI invocation-error and cancellation cleanup, including
@@ -2313,7 +2313,7 @@ Remaining implementation priorities:
   freshness metadata diagnostics remain incomplete;
 - complete unsupported-pagination detection, bounded concurrency, per-page rate
   limiting, and restart backoff;
-- full request-body schema validation and complete response redaction;
+- extend request-body validation beyond the supported fail-closed OpenAPI subset;
 - cross-process schema/HTTP/rate-limit atomic publication benchmarks.
 
 ### Public API and CLI implementation comparison
@@ -2465,7 +2465,7 @@ rewrite remain to be implemented.
 
 ### Phase 1: Core models and schema
 
-- [ ] Add msgspec request, response, error, progress, and cache-entry models.
+- [x] Add msgspec request, response, error, progress, and cache-entry models.
 - [x] Add initial EveLink facade, job, progress, error, and HTTP/cache/auth protocol
   boundaries with a fake-transport single-request slice.
 - [x] Add initial diskcache-oxide cache and httpx2 transport adapters.
@@ -2476,63 +2476,63 @@ rewrite remain to be implemented.
 - [ ] Reuse and adapt the provenance-tracked TOML configuration snippet for loading,
   backup, initialization, replacement, and reset; preserve the stronger atomic
   no-clobber initialization and conflict-safe reset requirements.
-- [ ] Expose the approved scheduler limits and logging verbosity in TOML while
+- [x] Expose the approved scheduler limits and logging verbosity in TOML while
   retaining the agreed fixed cache-retention and retry policies.
-- [ ] Provide the commented default `config.toml` template and initialize it when
+- [x] Provide the commented default `config.toml` template and initialize it when
   missing for the CLI and library default-configuration path, without overwriting
   an existing file or initializing when a caller supplies settings explicitly.
-- [ ] Provide configuration-only setup and factory reset; coordinate nested
+- [x] Provide configuration-only setup and factory reset; coordinate nested
   configuration through the owning app after its corresponding refactor.
 - [ ] Complete integration only after an eve-auth version provides its own
   side-effect-free settings resolution and configuration initialization.
-- [ ] Require confirmation and a non-destructive backup before resetting only the
+- [x] Require confirmation and a non-destructive backup before resetting only the
   current app's configuration; support `--force` without skipping the backup.
 - [x] Implement strict JSON decode and encode boundaries.
 - [x] Add recursive server-error JSON redaction for authorization-like keys,
   preserve JSON null/nested objects, and return None for non-JSON values.
 - [x] Add requestBody required/omitted/null and base array/primitive/object
   validation to the rewrite parameter validator.
-- [ ] Rebuild typed schema operation indexes.
+- [x] Rebuild typed schema operation indexes.
 - [x] Add schema parameter validation and runtime URL/query construction to EveLink.run()
   when a selected OperationIndex is supplied.
 - [x] Extend runtime construction to carry schema-validated caller headers and
   JSON request bodies, with runtime-managed headers excluded from caller header maps.
-- [ ] Define schema-derived pagination and rate-limit metadata.
-- [ ] Add compatibility-date and latest-schema public operations.
-- [ ] Resolve each request's schema selector and retain its resolved date for the
+- [x] Define schema-derived pagination and rate-limit metadata.
+- [x] Add compatibility-date and latest-schema public operations.
+- [x] Resolve each request's schema selector and retain its resolved date for the
   logical request, including pages, retries, and cache keys.
 - [x] Add exact/latest compatibility-date resolution and per-facade pinned
   operation-index reuse.
-- [ ] Cache every valid schema and refresh the entire valid set when advertised dates
+- [x] Cache every valid schema and refresh the entire valid set when advertised dates
   change, respecting ESI caching and reporting incomplete refreshes.
 - [x] Add initial protocol-based schema provider for cached initialization, live
   compatibility-date refresh, and missing-date schema downloads.
-- [ ] Expose manual date checks and schema refreshes, and report stale or missing
+- [x] Expose manual date checks and schema refreshes, and report stale or missing
   successful date checks in the CLI.
-- [ ] Test valid and invalid request JSON, unknown fields, and missing operation metadata.
+- [x] Test valid and invalid request JSON, unknown fields, and missing operation metadata.
 
 ### Phase 2: HTTP and cache
 
-- [ ] Define HTTP, cache, auth, and progress protocols.
-- [ ] Implement the async HTTP transport.
+- [x] Define HTTP, cache, auth, and progress protocols.
+- [x] Implement the async HTTP transport.
 - [x] Add initial httpx2 transport adapter with redirects disabled and a 60-second
   timeout.
-- [ ] Enforce the fixed per-attempt total HTTP deadline and persist corresponding
+- [x] Enforce the fixed per-attempt total HTTP deadline and persist corresponding
   restart-safe reservation deadlines.
-- [ ] Identify eve-link in ESI User-Agent headers, with optional embedding-host
+- [x] Identify eve-link in ESI User-Agent headers, with optional embedding-host
   information and consistent schema-fetch identification.
-- [ ] Reuse the provenance-tracked User-Agent identity-chain snippet, retaining
+- [x] Reuse the provenance-tracked User-Agent identity-chain snippet, retaining
   validated host identity and appending eve-link's identity for every ESI request.
 - [ ] Record the matching User-Agent mechanism and nested host propagation for the
   next eve-auth refactor.
-- [ ] Implement diskcache-oxide cache storage and string cache keys.
+- [x] Implement diskcache-oxide cache storage and string cache keys.
 - [x] Add initial diskcache-oxide cache adapter with no size eviction, bounded
   lock timeout, 30-day default entry expiry, and explicit storage exceptions.
-- [ ] Disable HTTP cache size-based eviction, including when reopening an existing
+- [x] Disable HTTP cache size-based eviction, including when reopening an existing
   cache, while retaining 30-day expiry and surfacing storage failures.
-- [ ] Add cache response `msgspec.Struct` serialization.
+- [x] Add cache response `msgspec.Struct` serialization.
 - [ ] Add cache hit/miss, expiry, and explicit timeout and storage-failure tests.
-- [ ] Guard concurrent cache publication with atomic version checks, including 304
+- [x] Guard concurrent cache publication with atomic version checks, including 304
   revalidation, expiry or deletion, and replacements from another process.
 - [x] Add versioned cached HTTP entries and compare-and-set/delete publication
   primitives for stale-worker detection.
@@ -2547,10 +2547,10 @@ rewrite remain to be implemented.
 
 ### Phase 3: Execution workflows
 
-- [ ] Implement the public `run` interface for single and batch execution.
+- [x] Implement the public `run` interface for single and batch execution.
 - [ ] Implement X-Pages pagination and explicitly reject operations whose metadata
   identifies a different, unsupported pagination strategy.
-- [ ] Cache complete X-Pages results as one logical entry with page 1 metadata, and
+- [x] Cache complete X-Pages results as one logical entry with page 1 metadata, and
   test fresh hits, full stale refresh, page-count changes, failures, and cancellation.
 - [x] Add initial X-Pages collector and preserve combined page-count metadata in
   HTTP/cache response types.
@@ -2560,7 +2560,7 @@ rewrite remain to be implemented.
   into EveLink.run(), with per-request pagination and cache error normalization.
 - [ ] Test `Last-Modified` agreement, mismatches, missing or invalid values, and
   mismatches during full collection refresh.
-- [ ] Integrate schema-derived rate-limit policy.
+- [x] Integrate schema-derived rate-limit policy.
 - [x] Add a persistent diskcache-oxide rate-limit ledger with typed reservations,
   UTC deadlines, cooldown storage, cross-process writes, and explicit failures.
 - [x] Integrate reservation/cooldown checks into EveLink.run() network-send paths,
@@ -2571,25 +2571,25 @@ rewrite remain to be implemented.
   occurrences in job progress counts only.
 - [x] Enforce no-retry behavior for 420/429 and a one-minute route fallback for
   unidentified 429 responses without usable Retry-After.
-- [ ] Implement and test persistent, atomic local rate-limit state shared across
+- [x] Implement and test persistent, atomic local rate-limit state shared across
   CLI and API invocations using the same compatible cache, including cooldowns and
   explicit storage errors.
 - [x] Implement bounded GET retries for eligible 5xx/timeouts: at most two retries
   with 0.5–1s and 1–2s randomized backoff. 420/429 never retry.
-- [ ] Integrate eve-auth-manager dev adapter.
+- [x] Integrate eve-auth-manager dev adapter.
 - [x] Add eve-auth 0.5.0 protocol adapter for async token lookup and normalized
   authentication failures.
 - [ ] Record any missing eve-auth behavior separately for its next refactor cycle.
-- [ ] Implement cancellation and progress snapshots.
+- [x] Implement cancellation and progress snapshots.
 - [x] Add EveLinkJob cancellation, accepted/completed/cancelled progress snapshots,
   concurrent-consumer rejection, and close/discard behavior.
 - [ ] Add performance and cache-failure logging with safe request identifiers.
-- [ ] Normalize HTTP and backend failures into public result types.
+- [x] Normalize HTTP and backend failures into public result types.
 - [ ] Remove application behavior from CLI modules.
 
 ### Phase 4: CLI and utilities
 
-- [ ] Rewrite CLI command definitions as API adapters.
+- [x] Rewrite CLI command definitions as API adapters.
 - [x] Replace legacy `eve-link run` execution with EveLink.run(); preserve
   stdin/stdout/file and overwrite options and rewrite result envelopes.
 - [x] Replace `eve-link validate` execution with EveLink/rewritemodel validation.
@@ -2599,14 +2599,14 @@ rewrite remain to be implemented.
 - [x] Remove the duplicate `eve-link rewrite` CLI group.
 - [x] Implement the approved direct command names:
   `run`, `validate`, `samples`, `config`, `schema`, and `auth-manager`.
-- [ ] Preserve useful stdin/stdout, file, plain, and quiet behavior.
-- [ ] Add the application-directory override, input-format detection, JSON
+- [x] Preserve useful stdin/stdout, file, plain, and quiet behavior.
+- [x] Add the application-directory override, input-format detection, JSON
   indentation, schema export, cached changelog, and dereferenced-schema
   documentation output.
-- [ ] Report eve-link and nested pfmsoft app versions without displaying settings;
+- [x] Report eve-link and nested pfmsoft app versions without displaying settings;
   limit startup settings logs to explicitly selected non-secret values.
-- [ ] Centralize CLI output policy and render Rich progress only on terminal stderr.
-- [ ] Rebuild schema cache commands on public cache API.
+- [x] Centralize CLI output policy and render Rich progress only on terminal stderr.
+- [x] Rebuild schema cache commands on public cache API.
 - [x] Replace schema cache list, clear, update, and doc CLI dependencies on
   eve-snippets with stdlib/SchemaProvider/SchemaCacheManager implementations.
 - [ ] Rebuild validation, samples, and schema documentation utilities.
@@ -2617,7 +2617,7 @@ rewrite remain to be implemented.
 - [x] Expand `eve-link samples` with public/authenticated singles, X-Pages market
   examples, three-request market-history batch JSON, JSONL, and omitted/null/latest
   compatibility-date examples.
-- [ ] Add CLI tests for exit codes and output destinations.
+- [x] Add CLI tests for exit codes and output destinations.
 
 ### Phase 5: Documentation and release
 

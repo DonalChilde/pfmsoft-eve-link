@@ -48,5 +48,7 @@ eve-link auth-manager characters display
 ```
 The add character command should open your system web browser to finish the authentication.
 
-!!! note
-    eve-link should support multiple separate sets of credentials and characters, but it hasn't been tested.
+eve-link resolves the stored credential ID and character ID separately for
+partitioned cache and rate-limit state. Access tokens are loaded only when a
+network request is necessary; a fresh authenticated cache hit can avoid token
+refresh while eve-link checks that the local authorization remains available.

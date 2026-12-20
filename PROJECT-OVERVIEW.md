@@ -72,8 +72,9 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     request validation and integration with the existing CLI and API remain future work.
   - `schema/references.py` resolves local reference-object chains for the rewrite
     without recursively expanding schemas.
-  - Complete rewrite request validation and server-error redaction are not yet
-    implemented.
+  - Request parameter and JSON body validation cover the supported OpenAPI subset.
+    Public and authenticated server errors are recursively redacted, including
+    known access-token values in string fields.
   - `schema/models.py` dereferences and indexes ESI OpenAPI schemas for operation lookup,
     pagination, caching, authentication, and response metadata.
   - `schema/cache/schema_cache_disk.py` manages compatibility-date and schema JSON files
@@ -94,9 +95,9 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   unrecognized input filenames require `--input-format`. Completed
   results stream to stdout or privately staged files. Output filenames without a
   `.json` or `.jsonl` extension require `--output-format`. `run` caches eligible
-  unauthenticated responses on disk and opens rate-limit state only for network work.
-  identified authenticated GETs use cache keys partitioned by stable credential
-  and character identity and verify the local authorization before a protected hit.
+  public and authenticated GET responses on disk and opens rate-limit state only
+  for network work. Authenticated cache and rate-limit keys are partitioned by
+  stable credential and character identity; protected hits verify local authorization.
 - `src/pfmsoft/eve_link/cli/schema/` contains schema cache management, fetching,
   documentation generation, and request-builder utilities.
   Cache list/clear/update/doc commands use rewrite-owned stdlib/provider adapters.

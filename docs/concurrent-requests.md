@@ -1,3 +1,21 @@
 # Concurrent Requests
 
-Requests are made using httpx2's asyncio support. This means that within the eve-link ratelimiting scheme, requests are made all at once. This can make a huge difference even with single EsiRequests, because many of the endpoints are paged. Internally, those pages are turned into requests themselves, and fetched at the same time. The combined pages are then all returned as one response. For example, the region of space with Jita might have 400 or more pages of market order data. At about .5 seconds per page, that would take over 3 minutes if done one after the other. But making concurrent requests cuts that time down dramatically. The ESI api does not rate limit by successful request (Though that is changing) but still, please don't DDOS the servers. Keep resonable rate limit settings.
+Independent requests in a single `EveLink` job share the facade's scheduler. The
+default permits 10 in-flight requests and starts up to 600 requests per minute.
+Sized inputs and async streams both use bounded lookahead, but results are published
+in completion order rather than input order.
+
+X-Pages requests first fetch page 1 to discover the count, then collect later pages
+in bounded batches. Results are combined in ascending page order. A failed,
+cancelled, or inconsistent page cancels outstanding work for that collection and
+does not publish a partial aggregate.
+
+Schema and metadata fetches share the same scheduler as operation requests.
+Different `EveLink` instances and processes do not coordinate the local in-flight
+or start-rate limits. Persistent rate-limit state still coordinates applicable
+ESI bucket usage and cooldowns among processes sharing the same compatible local
+state directory.
+
+Configure local behavior through `scheduler.max_in_flight` and
+`scheduler.starts_per_minute` in `config.toml`. Large collections can still require
+substantial memory because the complete aggregate is held before publication.

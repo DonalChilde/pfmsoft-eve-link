@@ -1,15 +1,36 @@
 # Rate Limiting
 
-**Rewrite in progress:** a 420 response with a valid error-limit reset records a
-shared cooldown. New requests using the same compatible rate-state cache are
-rejected until it expires; fresh response-cache hits remain available. Requests
-already admitted may still send. The built-in X-Pages collector reserves each page,
-retry, and consistency recheck separately. Custom pagination backends that do not
-support coordinated page sends are admitted once per collection. A 420 without a
-valid reset is reported without inventing a cooldown.
+The rewrite stores rate-limit state separately from the response cache. Processes
+sharing the same compatible local state directory coordinate the same 420/429
+cooldowns, schema-defined floating-window buckets, and response-learned groups.
+Fresh response-cache hits do not reserve tokens.
 
-Rate-limit state must reside on local disk. Different diskcache-oxide storage
-formats can use separate ledgers even under the same directory. Full bucket
-capacity admission and usage accounting are not yet implemented.
+Known buckets reserve a worst-case five-token cost before sending. A received
+response replaces that reservation with the documented status-class cost or a
+valid `X-Ratelimit-Used` value. `X-Ratelimit-Remaining` constrains later admission
+for the bucket window, and the ledger reserves five-percent headroom.
 
-***TODO Explain the current rate limiting scheme, and how to change settings.***
+Temporary exhaustion waits until the earliest relevant reservation or window
+expiry, and cancellation can stop that wait before a send. If a request may have
+reached ESI, its uncertain reservation remains for one bucket window plus five
+seconds after the attempt deadline.
+
+The built-in X-Pages collector reserves each page, retry, and consistency recheck
+separately. Schema and response-observed conflicting groups are reserved
+atomically. Once the current schema and response agree, the stale route assignment
+is retired for future requests while its existing ledger expires naturally.
+
+A 420 with a valid `X-ErrorLimit-Reset` records a global cooldown. A 429 records
+`Retry-After`; without a usable value, the one-minute affected-route fallback is
+used. Recognized Monolith 520 throttling labels are also persisted and never enter
+the generic 5xx retry path.
+
+Rate-limit state and response caching require local disk. Different
+diskcache-oxide storage formats can maintain separate ledgers even under the same
+requested directory; coordination does not extend to other machines or incompatible
+formats.
+
+Scheduler concurrency and pacing are configured by `scheduler.max_in_flight` and
+`scheduler.starts_per_minute` in `config.toml`. These are local per-facade limits,
+not claims about ESI capacity. Schema and metadata requests share them with
+ordinary operation requests.
