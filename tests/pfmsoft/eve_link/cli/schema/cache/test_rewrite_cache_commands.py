@@ -175,3 +175,21 @@ def test_schema_export_all_requires_directory(
         "schema_2026-10-21_raw.json",
         "schema_2026-11-19_raw.json",
     ]
+
+
+def test_schema_changelog_reads_cached_publication(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Direct changelog output uses the cache set, not a live request."""
+    provider = SchemaProvider(cache_directory=tmp_path / "schema_cache")
+    provider._manager.save_changelog({"changes": ["updated"]})
+    monkeypatch.setattr(
+        schema_command,
+        "get_eve_link_settings_from_context",
+        lambda _ctx: SimpleNamespace(application_directory=tmp_path),
+    )
+
+    result = runner.invoke(schema_command.app, ["changelog"])
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == {"changes": ["updated"]}

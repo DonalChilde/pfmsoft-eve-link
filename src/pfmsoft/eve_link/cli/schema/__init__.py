@@ -117,6 +117,7 @@ def document_cache(
 
 @app.command("changelog")
 def fetch_changelog(
+    ctx: typer.Context,
     file_out: Annotated[
         Path,
         typer.Option("--to", allow_dash=True),
@@ -138,17 +139,43 @@ def fetch_changelog(
         typer.Option("--overwrite"),
     ] = False,
 ) -> None:
-    """Fetch the ESI schema changelog."""
-    from .util.fetch_changelog import fetch_schema_changelog
-
-    fetch_schema_changelog(
-        ctx=None,  # type: ignore[arg-type]
-        file_out=file_out,
-        indent=indent,
-        quiet=quiet,
-        plain=plain,
-        overwrite=overwrite,
+    """Read the changelog from the current cached schema publication."""
+    del plain
+    settings = get_eve_link_settings_from_context(ctx)
+    manager = SchemaCacheManager(
+        cache_directory=settings.application_directory / "schema_cache"
     )
+    try:
+        changelog = manager.load_changelog()
+    except Exception as error:
+        typer.echo(f"Unable to load cached schema changelog: {error}", err=True)
+        raise typer.Exit(code=1) from error
+    content = json.dumps(changelog, ensure_ascii=False, indent=indent)
+    if file_out == Path("-"):
+        typer.echo(content)
+        return
+    if file_out.exists() and not overwrite:
+        typer.echo(f"Refusing to overwrite existing output: {file_out}", err=True)
+        raise typer.Exit(code=1)
+    file_out.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=file_out.parent,
+            prefix=f".{file_out.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            temporary_file.write(content)
+        temporary_path.replace(file_out)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+    if not quiet:
+        typer.echo(f"Schema changelog saved to {file_out}", err=True)
 
 
 @app.command("export")
