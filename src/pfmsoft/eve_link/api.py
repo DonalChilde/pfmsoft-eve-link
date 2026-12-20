@@ -174,13 +174,16 @@ def _response_rate_limit(
 
 def _bucket_identity(bucket: str) -> str:
     if bucket.startswith("esi:group:"):
-        suffix = bucket.removeprefix("esi:group:").rsplit(":", 1)[-1]
-        if suffix == "public":
+        scoped = bucket.removeprefix("esi:group:")
+        if scoped.endswith(":public"):
             return "public"
-        prefix, separator, character_id = bucket.rpartition(":character:")
+        marker = ":credential:"
+        if marker in bucket:
+            return "credential:" + bucket.split(marker, 1)[1]
+        prefix, separator, character_id = scoped.rpartition(":character:")
         return f"character:{character_id}" if separator and prefix else "public"
-    if bucket.startswith("esi:character:"):
-        return ":".join(bucket.split(":")[:3]).removeprefix("esi:")
+    if bucket.startswith("esi:credential:"):
+        return ":".join(bucket.split(":")[1:-1])
     return "public"
 
 
@@ -1787,7 +1790,13 @@ class EveLink:
                     )
                     conditional_request = http_request
                 identity = (
-                    f"character:{authorization.character_id}"
+                    (
+                        f"credential:{credential_id}:"
+                        f"character:{authorization.character_id}"
+                    )
+                    if isinstance(authorization, EsiAuthorization)
+                    and credential_id is not None
+                    else f"character:{authorization.character_id}"
                     if isinstance(authorization, EsiAuthorization)
                     else "public"
                 )
@@ -2006,7 +2015,13 @@ class EveLink:
                 and observation[0] == metadata.group
             ):
                 identity = (
-                    f"character:{authorization.character_id}"
+                    (
+                        f"credential:{credential_id}:"
+                        f"character:{authorization.character_id}"
+                    )
+                    if isinstance(authorization, EsiAuthorization)
+                    and credential_id is not None
+                    else f"character:{authorization.character_id}"
                     if isinstance(authorization, EsiAuthorization)
                     else "public"
                 )

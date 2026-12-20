@@ -1661,6 +1661,60 @@ def test_matching_response_retires_stale_route_group(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_authenticated_rate_limit_identity_includes_credential(
+    tmp_path: Path,
+) -> None:
+    """Same-character requests under different credentials use distinct buckets."""
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/status/": {
+                    "get": {
+                        "operationId": "GetStatus",
+                        "x-rate-limit": {
+                            "group": "character",
+                            "max-tokens": 600,
+                            "window-size": "15m",
+                        },
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+
+    async def scenario() -> None:
+        rate_limit = _FakeRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            auth=_FakeAuth(),
+            rate_limit=rate_limit,
+            schema_index=index,
+        )
+        request = EsiRequest(
+            operation_id="GetStatus",
+            authorization=EsiAuthorization(credential_name="primary", character_id=7),
+        )
+        result = [result async for result in eve_link.run(request).results()][0]
+
+        assert isinstance(result.result, EsiSuccess)
+        assert rate_limit.reserved == [
+            (
+                "esi:group:character:credential:credential:primary:character:7",
+                5,
+            )
+        ]
+
+    asyncio.run(scenario())
+
+
 def test_response_rate_limit_headers_are_reconciled(tmp_path: Path) -> None:
     """Reported token use and remaining capacity accompany reservation release."""
 
