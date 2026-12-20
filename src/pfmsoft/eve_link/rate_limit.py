@@ -116,7 +116,7 @@ def _validated_usage(value: object, *, bucket: str) -> list[tuple[str, int]]:
     return usage
 
 
-def _validated_policy(value: object, *, bucket: str) -> tuple[int, float]:
+def _validated_policy_record(value: object, *, bucket: str) -> tuple[int, float]:
     if (
         not isinstance(value, (list, tuple))
         or len(value) != 2
@@ -128,6 +128,27 @@ def _validated_policy(value: object, *, bucket: str) -> tuple[int, float]:
     ):
         raise RateLimitStateError(f"Invalid bucket limit for '{bucket}'")
     return value[0], float(value[1])
+
+
+def _validated_policies(value: object, *, bucket: str) -> tuple[tuple[int, float], ...]:
+    if isinstance(value, (list, tuple)) and len(value) == 2 and type(value[0]) is int:
+        return (_validated_policy_record(value, bucket=bucket),)
+    if not isinstance(value, (list, tuple)) or not value:
+        raise RateLimitStateError(f"Invalid bucket limit for '{bucket}'")
+    return tuple(
+        dict.fromkeys(
+            _validated_policy_record(item, bucket=bucket)
+            for item in cast(list[object] | tuple[object, ...], value)
+        )
+    )
+
+
+def _validated_policy(value: object, *, bucket: str) -> tuple[int, float]:
+    policies = _validated_policies(value, bucket=bucket)
+    return (
+        min(max_tokens for max_tokens, _ in policies),
+        max(window for _, window in policies),
+    )
 
 
 def _validated_remaining(value: object, *, bucket: str) -> tuple[datetime, int]:
@@ -237,20 +258,24 @@ class PersistentRateLimitState:
                 missing = object()
                 current = self._cache.get(key, missing)
                 if current is not missing:
-                    current_max, current_window = _validated_policy(
-                        current, bucket=bucket
-                    )
-                    if current_max == max_tokens and current_window == window_seconds:
+                    policies = _validated_policies(current, bucket=bucket)
+                    if (max_tokens, window_seconds) in policies:
                         return
-                    if current_max <= max_tokens and current_window >= window_seconds:
-                        return
-                    if not (
-                        max_tokens <= current_max and window_seconds >= current_window
+                    if any(
+                        known_max <= max_tokens and known_window >= window_seconds
+                        for known_max, known_window in policies
                     ):
-                        raise RateLimitStateError(
-                            f"Conflicting bucket limit for '{bucket}'"
+                        return
+                    retained = tuple(
+                        (known_max, known_window)
+                        for known_max, known_window in policies
+                        if not (
+                            max_tokens <= known_max and window_seconds >= known_window
                         )
-                self._cache.set(key, (max_tokens, window_seconds))
+                    )
+                    self._cache.set(key, (*retained, (max_tokens, window_seconds)))
+                else:
+                    self._cache.set(key, (max_tokens, window_seconds))
 
         try:
             await run_blocking("configuring rate-limit bucket", configure_sync)

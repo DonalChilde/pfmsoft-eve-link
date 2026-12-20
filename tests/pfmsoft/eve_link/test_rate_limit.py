@@ -296,6 +296,32 @@ def test_more_permissive_bucket_policy_cannot_expand_capacity(
     asyncio.run(scenario())
 
 
+def test_incomparable_bucket_policies_are_combined_conservatively(
+    tmp_path: Path,
+) -> None:
+    """Different windows keep the lower capacity and longer retention."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        await state.configure_bucket(
+            bucket="esi-test",
+            max_tokens=10,
+            window=timedelta(minutes=15),
+        )
+        await state.configure_bucket(
+            bucket="esi-test",
+            max_tokens=20,
+            window=timedelta(minutes=30),
+        )
+        reservation = await state.reserve(bucket="esi-test", cost=9)
+        with pytest.raises(RateLimitCapacityError):
+            await state.reserve(bucket="esi-test", cost=1)
+        assert await state.release(reservation)
+        await state.close()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("scope", ["route", "global"])
 def test_reservation_rejects_active_cooldown(tmp_path: Path, scope: str) -> None:
     """Admission checks the route and shared 420 cooldown before reservation."""
