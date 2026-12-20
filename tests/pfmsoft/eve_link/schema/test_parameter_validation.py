@@ -41,6 +41,20 @@ def _parameter(
     return index, index.operations["GetItems"].parameters[0]
 
 
+def test_parameter_examples_are_annotations_not_constraints() -> None:
+    """OpenAPI 3.1 examples describe values without changing validation."""
+    index, parameter = _parameter(
+        {
+            "type": "integer",
+            "examples": [1, 2],
+            "x-common-model": "true",
+        },
+        openapi="3.1.0",
+    )
+
+    assert validate_parameter_value(3, parameter=parameter, index=index) is None
+
+
 @pytest.mark.parametrize(
     ("schema", "value", "valid"),
     [

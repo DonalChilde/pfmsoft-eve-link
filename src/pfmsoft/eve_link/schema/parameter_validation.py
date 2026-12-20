@@ -52,6 +52,7 @@ _COMMON_KEYS = frozenset(
         "default",
         "deprecated",
         "example",
+        "examples",
         "externalDocs",
         "xml",
     }
