@@ -495,6 +495,21 @@ def _parse_http_date(value: str | None) -> datetime | None:
     return parsed.astimezone(UTC)
 
 
+def unsupported_vary(headers: dict[str, str]) -> tuple[str, ...]:
+    """Return unsupported Vary field names without echoing malformed values."""
+    vary = _headers(headers).get("vary")
+    if not vary:
+        return ()
+    unsupported: set[str] = set()
+    for item in vary.split(","):
+        name = item.strip().casefold()
+        if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9a-z-]+", name):
+            unsupported.add("<invalid>")
+        elif name not in {"accept", "accept-encoding"}:
+            unsupported.add(name)
+    return tuple(sorted(unsupported))
+
+
 def evaluate_http_cache_policy(
     headers: dict[str, str],
     *,
@@ -511,16 +526,14 @@ def evaluate_http_cache_policy(
     }
     if "no-store" in directives:
         return False, None, True
+    if unsupported_vary(headers):
+        return False, None, True
     if "no-cache" in directives:
         return (
             bool(normalized.get("etag") or normalized.get("last-modified")),
             None,
             True,
         )
-    if normalized.get("vary") not in (None, ""):
-        vary = normalized["vary"].strip().lower()
-        if vary != "*" and vary not in ("accept", "accept-encoding"):
-            return False, None, True
 
     expires = _parse_http_date(normalized.get("expires"))
     if expires is not None:

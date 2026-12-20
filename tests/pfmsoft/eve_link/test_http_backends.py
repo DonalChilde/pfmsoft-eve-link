@@ -20,6 +20,8 @@ from pfmsoft.eve_link.http import (
     HttpBackendError,
     HttpTransportAdapter,
     RevalidatingHttpCache,
+    evaluate_http_cache_policy,
+    unsupported_vary,
 )
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 
@@ -106,6 +108,43 @@ def test_oversized_rate_limit_delays_remain_conservative() -> None:
     for parser in (parse_retry_after, parse_error_limit_reset):
         assert parser("9" * 5000) == datetime.max.replace(tzinfo=UTC)
         assert parser("99999999999999999999") == datetime.max.replace(tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("vary", "control"),
+    [
+        ("*", "max-age=60"),
+        ("*", "no-cache"),
+        ("X-Unknown", "no-cache"),
+        ("Accept, X-Unknown", "max-age=60"),
+    ],
+)
+def test_unsupported_vary_is_never_cacheable(vary: str, control: str) -> None:
+    """Unsupported Vary values override freshness and validator directives."""
+    now = datetime.now(UTC)
+    cacheable, _, _ = evaluate_http_cache_policy(
+        {"vary": vary, "cache-control": control, "etag": '"version"'},
+        received_at=now,
+        now=now,
+    )
+    assert not cacheable
+
+
+def test_supported_vary_header_list_remains_cacheable() -> None:
+    """Multiple supported Vary names do not unnecessarily disable caching."""
+    now = datetime.now(UTC)
+    cacheable, _, revalidate = evaluate_http_cache_policy(
+        {"vary": "Accept, Accept-Encoding", "cache-control": "max-age=60"},
+        received_at=now,
+        now=now,
+    )
+    assert cacheable
+    assert not revalidate
+
+
+def test_malformed_vary_warning_does_not_echo_header_values() -> None:
+    """Malformed field names are identified without copying arbitrary contents."""
+    assert unsupported_vary({"Vary": "Bad: Bearer secret"}) == ("<invalid>",)
 
 
 def test_invalidate_target_removes_only_exact_uri(tmp_path: Path) -> None:

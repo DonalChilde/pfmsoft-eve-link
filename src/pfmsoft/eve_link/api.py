@@ -20,6 +20,7 @@ from pfmsoft.eve_link.http import (
     HttpBackendError,
     evaluate_http_cache_policy,
     merge_revalidation_headers,
+    unsupported_vary,
 )
 from pfmsoft.eve_link.models import (
     EsiAuthorization,
@@ -1425,6 +1426,7 @@ class EveLink:
             response.headers, received_at=received_at, now=datetime.now(UTC)
         )
         cache_status = response.cache_status
+        unsupported = unsupported_vary(response.headers)
         if cache is not None and response.cache_status != "hit":
             try:
                 if cacheable and response.status == 200:
@@ -1513,6 +1515,14 @@ class EveLink:
                     else msgspec.UNSET,
                 ),
             ),
+            warnings=[
+                EsiWarning(
+                    code="unsupported_vary",
+                    message=f"Unsupported Vary fields: {', '.join(unsupported)}",
+                )
+            ]
+            if unsupported
+            else msgspec.UNSET,
         )
 
     async def close(self) -> None:

@@ -2197,6 +2197,8 @@ Verified implemented and tested:
   retained, and fenced backends revalidate stale single responses with validators
   while paginated responses refresh in full; unrepresentable freshness values
   are logged and bypass caching;
+- `Vary: *` and unsupported or malformed field names prevent caching and produce
+  an `unsupported_vary` warning without copying malformed header contents;
 - schema-declared X-Pages requests use the pagination backend; ordinary requests
   bypass it, and missing pagination backends produce explicit failures;
 - persistent 420/429 cooldowns, response-header parsing, per-job diagnostics,

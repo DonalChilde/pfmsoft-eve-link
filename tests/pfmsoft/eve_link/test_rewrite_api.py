@@ -2242,6 +2242,46 @@ def test_facade_does_not_cache_noncacheable_responses(
     asyncio.run(scenario())
 
 
+def test_vary_star_response_is_not_cached(tmp_path: Path) -> None:
+    """Vary star cannot produce a cache hit even with a freshness lifetime."""
+
+    async def scenario() -> None:
+        class VaryStarTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=200,
+                    data=len(self.requests),
+                    headers={"vary": "*", "cache-control": "max-age=60"},
+                )
+
+        transport = VaryStarTransport()
+        cache = DiskCacheBackend(directory=tmp_path / "vary-star")
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            cache=cache,
+        )
+        request = EsiRequest(operation_id="GetStatus")
+        first = [result async for result in eve_link.run(request).results()]
+        second = [result async for result in eve_link.run(request).results()]
+        assert isinstance(first[0].result, EsiSuccess)
+        assert isinstance(second[0].result, EsiSuccess)
+        assert second[0].result.data == 2
+        assert second[0].result.cache_status == "not-cacheable"
+        assert isinstance(second[0].warnings, list)
+        assert second[0].warnings[0].code == "unsupported_vary"
+        assert "*" in second[0].warnings[0].message
+        assert len(transport.requests) == 2
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize(
     "headers",
     [
