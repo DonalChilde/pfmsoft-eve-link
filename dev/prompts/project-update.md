@@ -2190,7 +2190,8 @@ Verified implemented and tested:
   cancellation and retry after failure; atomic cross-process schema-set publication
   and complete staged refresh remain unfinished;
 - diskcache-oxide HTTP/rate-limit adapters and transactional versioned cache
-  publication; invalidation generation fences are not yet integrated with writes;
+  publication; the HTTP adapter supports durable target-generation fences and
+  atomic indexed invalidation, but the facade does not yet use them;
 - facade cache hits now require verifiable freshness; no-store responses are not
   retained, stale responses are fetched again without conditional revalidation,
   and unrepresentable freshness values are logged and bypass caching;

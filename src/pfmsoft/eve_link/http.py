@@ -38,6 +38,14 @@ class CachedHttpResponse(msgspec.Struct, kw_only=True, frozen=True):
     version: str | None = None
 
 
+def _target_digest(target_uri: str) -> str:
+    return hashlib.sha256(target_uri.encode("utf-8")).hexdigest()
+
+
+def _entry_digest(key: str) -> str:
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
 class DiskCacheBackend:
     """Asynchronous cache protocol adapter using diskcache-oxide."""
 
@@ -128,11 +136,21 @@ class DiskCacheBackend:
         value: object,
         *,
         expected_version: str | None,
+        target_uri: str | None = None,
+        expected_generation: str | None = None,
     ) -> bool:
-        """Set a cache entry only if its current version matches."""
+        """Publish only if the entry version and optional target generation match."""
+        if target_uri is None and expected_generation is not None:
+            raise ValueError("A target URI is required with an expected generation")
+        if target_uri is not None and (
+            not isinstance(value, CachedHttpResponse) or not value.version
+        ):
+            raise CacheBackendError("Fenced cache publication requires a version")
 
         def compare_and_set() -> bool:
             result: bool | None = None
+            encoded = self._encode(value)
+            digest = _target_digest(target_uri) if target_uri is not None else None
             with self._cache.transact():
                 current = self._cache.get(key, None)
                 current_version = None
@@ -140,10 +158,28 @@ class DiskCacheBackend:
                     decoded = self._decode(current)
                     if isinstance(decoded, CachedHttpResponse):
                         current_version = decoded.version
+                if digest is not None and current is not None and not current_version:
+                    raise CacheBackendError("Existing cache entry has no valid version")
                 matches = current_version == expected_version
+                if digest is not None:
+                    generation = self._cache.get(f"eve-link:fence:{digest}", None)
+                    if generation is not None and not isinstance(generation, str):
+                        raise CacheBackendError("Invalid cache target generation")
+                    matches = matches and generation == expected_generation
                 if matches:
-                    encoded = self._encode(value)
                     self._cache.set(key, encoded, expire=self._expire_seconds)
+                    if digest is not None:
+                        entry_digest = _entry_digest(key)
+                        self._cache.set(
+                            f"eve-link:target:{digest}:{entry_digest}",
+                            key,
+                            expire=self._expire_seconds,
+                        )
+                        self._cache.set(
+                            f"eve-link:owner:{entry_digest}",
+                            digest,
+                            expire=self._expire_seconds,
+                        )
                 result = matches
             if result is None:
                 raise CacheBackendError(
@@ -207,25 +243,40 @@ class DiskCacheBackend:
                 f"Unable to remove cache key '{key}': {error}"
             ) from error
 
+    async def target_generation(self, target_uri: str) -> str | None:
+        """Read the persistent invalidation generation for an exact target URI."""
+        try:
+            generation = await asyncio.to_thread(
+                self._cache.get, f"eve-link:fence:{_target_digest(target_uri)}", None
+            )
+        except Exception as error:
+            raise CacheBackendError(
+                f"Unable to read cache target generation: {error}"
+            ) from error
+        if generation is not None and not isinstance(generation, str):
+            raise CacheBackendError("Invalid cache target generation")
+        return generation
+
     async def invalidate_target(self, target_uri: str) -> None:
         """Invalidate exact-target URI cache entries and raise a generation fence."""
 
         def invalidate() -> None:
-            fence_key = f"eve-link:fence:{target_uri}"
-            generation = str(uuid.uuid4())
-            self._cache.set(fence_key, generation, expire=self._expire_seconds)
-            prefix = f"http:"
-            for key in list(self._cache):
-                if isinstance(key, str) and key.startswith(prefix):
-                    value = self._cache.get(key, None)
-                    if isinstance(value, bytes):
-                        try:
-                            decoded = self._decode(value)
-                            if isinstance(decoded, CachedHttpResponse):
-                                if key.endswith(f":{target_uri}"):
-                                    self._cache.delete(key)
-                        except CacheBackendError:
-                            raise
+            digest = _target_digest(target_uri)
+            prefix = f"eve-link:target:{digest}:"
+            with self._cache.transact():
+                self._cache.set(f"eve-link:fence:{digest}", str(uuid.uuid4()))
+                for index_key in self._cache.iterkeys(prefix=prefix):
+                    key = self._cache.get(index_key, None)
+                    if not isinstance(key, str):
+                        raise CacheBackendError("Invalid cache target index")
+                    owner_key = f"eve-link:owner:{_entry_digest(key)}"
+                    if self._cache.get(owner_key, None) == digest:
+                        self._cache.delete(key)
+                        self._cache.delete(owner_key)
+                    self._cache.delete(index_key)
+                for key in self._cache.iterkeys(prefix="http:"):
+                    if isinstance(key, str) and key.endswith(f":{target_uri}"):
+                        self._cache.delete(key)
 
         try:
             await asyncio.to_thread(invalidate)

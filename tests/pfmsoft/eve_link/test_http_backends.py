@@ -1,6 +1,7 @@
 """Tests for rewrite HTTP and cache backend adapters."""
 
 import asyncio
+import hashlib
 import multiprocessing
 import threading
 from datetime import UTC, datetime
@@ -148,6 +149,166 @@ def test_invalidate_target_removes_only_exact_uri(tmp_path: Path) -> None:
         assert await cache.get(f"http:GET:{target}") is None
         assert await cache.get(variant_key) is None
         assert await cache.get(f"http:GET:{other}") is not None
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
+def _invalidate_cache_target(directory: str, target_uri: str) -> None:
+    async def invalidate() -> None:
+        cache = DiskCacheBackend(directory=directory)
+        try:
+            await cache.invalidate_target(target_uri)
+        finally:
+            await cache.close()
+
+    asyncio.run(invalidate())
+
+
+def test_target_invalidation_fences_cross_process_cache_misses(tmp_path: Path) -> None:
+    """A fetch started before invalidation cannot publish an absent entry."""
+
+    async def scenario() -> None:
+        directory = tmp_path / "target-fence"
+        cache = DiskCacheBackend(directory=directory)
+        target = "https://esi.evetech.net/status?datasource=tranquility"
+        old_generation = await cache.target_generation(target)
+        context = multiprocessing.get_context("spawn")
+        worker = context.Process(
+            target=_invalidate_cache_target, args=(str(directory), target)
+        )
+        worker.start()
+        worker.join(timeout=10)
+        assert worker.exitcode == 0
+        response = CachedHttpResponse(
+            status=200,
+            headers={},
+            data={"stale": True},
+            received_at=datetime.now(UTC),
+            version="old-fetch",
+        )
+        assert not await cache.set_if_version(
+            "logical-key",
+            response,
+            expected_version=None,
+            target_uri=target,
+            expected_generation=old_generation,
+        )
+        assert await cache.get("logical-key") is None
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
+def test_target_invalidation_removes_indexed_variants_only(tmp_path: Path) -> None:
+    """An exact URI invalidates its variants, not different query targets."""
+
+    async def scenario() -> None:
+        cache = DiskCacheBackend(directory=tmp_path / "target-variants")
+        target = "https://esi.evetech.net/status?language=en"
+        other = "https://esi.evetech.net/status?language=de"
+        entry = CachedHttpResponse(
+            status=200,
+            headers={},
+            data={"fresh": True},
+            received_at=datetime.now(UTC),
+            version="first",
+        )
+        for key, uri in (
+            ("variant-a", target),
+            ("variant-b", target),
+            ("other", other),
+        ):
+            generation = await cache.target_generation(uri)
+            assert await cache.set_if_version(
+                key,
+                entry,
+                expected_version=None,
+                target_uri=uri,
+                expected_generation=generation,
+            )
+        generation_before = await cache.target_generation(target)
+        await cache.invalidate_target(target)
+
+        assert await cache.target_generation(target) != generation_before
+        assert await cache.get("variant-a") is None
+        assert await cache.get("variant-b") is None
+        assert await cache.get("other") is not None
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
+def test_target_invalidation_does_not_delete_reassigned_key(tmp_path: Path) -> None:
+    """A stale target index cannot remove a key reassigned to another target."""
+
+    async def scenario() -> None:
+        cache = DiskCacheBackend(directory=tmp_path / "reassigned")
+        entry = CachedHttpResponse(
+            status=200,
+            headers={},
+            data={},
+            received_at=datetime.now(UTC),
+            version="old",
+        )
+        assert await cache.set_if_version(
+            "key", entry, expected_version=None, target_uri="first"
+        )
+        replacement = msgspec.structs.replace(entry, version="new")
+        assert await cache.set_if_version(
+            "key", replacement, expected_version="old", target_uri="second"
+        )
+        await cache.invalidate_target("first")
+        assert await cache.get("key") == replacement
+        await cache.invalidate_target("second")
+        assert await cache.get("key") is None
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
+def test_fenced_publication_rejects_unversioned_cache_entries(tmp_path: Path) -> None:
+    """An existing entry without a version cannot be confused with a miss."""
+
+    async def scenario() -> None:
+        cache = DiskCacheBackend(directory=tmp_path / "unversioned")
+        entry = CachedHttpResponse(
+            status=200, headers={}, data={}, received_at=datetime.now(UTC)
+        )
+        await cache.set("key", entry)
+        replacement = msgspec.structs.replace(entry, version="replacement")
+        with pytest.raises(CacheBackendError, match="version"):
+            await cache.set_if_version(
+                "key", replacement, expected_version=None, target_uri="target"
+            )
+        assert await cache.get("key") == entry
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
+def test_target_invalidation_rolls_back_on_invalid_index(tmp_path: Path) -> None:
+    """A broken index cannot leave an invalidation half-applied."""
+
+    async def scenario() -> None:
+        cache = DiskCacheBackend(directory=tmp_path / "rollback")
+        target = "https://esi.evetech.net/status"
+        entry = CachedHttpResponse(
+            status=200,
+            headers={},
+            data={},
+            received_at=datetime.now(UTC),
+            version="old",
+        )
+        assert await cache.set_if_version(
+            "key", entry, expected_version=None, target_uri=target
+        )
+        digest = hashlib.sha256(target.encode()).hexdigest()
+        cache._cache.set(f"eve-link:target:{digest}:invalid", 123)
+        with pytest.raises(CacheBackendError, match="index"):
+            await cache.invalidate_target(target)
+        assert await cache.target_generation(target) is None
+        assert await cache.get("key") == entry
         await cache.close()
 
     asyncio.run(scenario())
