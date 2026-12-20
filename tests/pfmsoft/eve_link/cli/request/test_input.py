@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 import pfmsoft.eve_link.cli.request.input as request_input
+from pfmsoft.eve_link.json_input import JsonDocumentError, JsonDocumentStart
 from pfmsoft.eve_link.request_decoding import DecodedRequest
 
 
@@ -34,6 +35,38 @@ def test_jsonl_stdin_read_can_be_cancelled_without_closing_stdin(
                 with pytest.raises(asyncio.CancelledError):
                     await asyncio.wait_for(pending, timeout=1)
                 await records.aclose()
+                assert not source.closed
+            finally:
+                os.close(write_fd)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX pipe readiness")
+def test_json_document_streams_before_eof_and_reports_late_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Document shape and records arrive before EOF; later syntax errors propagate."""
+
+    async def scenario() -> None:
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd, "rb", buffering=0) as source:
+            monkeypatch.setattr(
+                request_input.sys, "stdin", SimpleNamespace(buffer=source)
+            )
+            try:
+                os.write(write_fd, b'[{"operation_id":"GetStatus"},')
+                events = request_input.stream_json_document(Path("-"))
+                assert await asyncio.wait_for(anext(events), timeout=1) == (
+                    JsonDocumentStart(is_batch=True)
+                )
+                assert isinstance(
+                    await asyncio.wait_for(anext(events), timeout=1), DecodedRequest
+                )
+                os.write(write_fd, b"]")
+                with pytest.raises(JsonDocumentError):
+                    await asyncio.wait_for(anext(events), timeout=1)
+                await events.aclose()
                 assert not source.closed
             finally:
                 os.close(write_fd)

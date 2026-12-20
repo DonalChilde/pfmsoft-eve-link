@@ -11,7 +11,11 @@ from pathlib import Path
 from typing import BinaryIO, Literal
 
 from pfmsoft.eve_link.blocking import run_blocking
-from pfmsoft.eve_link.json_input import JsonDocumentStart, decode_json_document
+from pfmsoft.eve_link.json_input import (
+    JsonDocumentEvent,
+    JsonDocumentStart,
+    decode_json_document,
+)
 from pfmsoft.eve_link.request_decoding import (
     DecodedRequest,
     InvalidRequestRecord,
@@ -51,16 +55,30 @@ async def _read_chunks(stream: BinaryIO) -> AsyncGenerator[bytes]:
         yield chunk
 
 
-async def stream_jsonl_requests(file_in: Path) -> AsyncGenerator[RequestRecord]:
-    """Decode JSONL input on demand, closing files opened by this function."""
+async def _input_chunks(file_in: Path) -> AsyncGenerator[bytes]:
     source = (
         nullcontext(sys.stdin.buffer) if file_in == Path("-") else file_in.open("rb")
     )
     with source as stream:
         async with aclosing(_read_chunks(stream)) as chunks:
-            async with aclosing(decode_jsonl_records(chunks)) as records:
-                async for record in records:
-                    yield record
+            async for chunk in chunks:
+                yield chunk
+
+
+async def stream_jsonl_requests(file_in: Path) -> AsyncGenerator[RequestRecord]:
+    """Decode JSONL input on demand, closing files opened by this function."""
+    async with aclosing(_input_chunks(file_in)) as chunks:
+        async with aclosing(decode_jsonl_records(chunks)) as records:
+            async for record in records:
+                yield record
+
+
+async def stream_json_document(file_in: Path) -> AsyncGenerator[JsonDocumentEvent]:
+    """Decode a JSON document on demand, closing files opened by this function."""
+    async with aclosing(_input_chunks(file_in)) as chunks:
+        async with aclosing(decode_json_document(chunks)) as events:
+            async for event in events:
+                yield event
 
 
 def read_input(file_in: Path) -> bytes:
