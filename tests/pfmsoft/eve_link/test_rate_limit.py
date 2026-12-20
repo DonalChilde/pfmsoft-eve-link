@@ -193,6 +193,34 @@ def test_response_learns_group_for_future_route_admission(tmp_path: Path) -> Non
     asyncio.run(scenario())
 
 
+def test_learned_policy_cannot_expand_existing_group_capacity(tmp_path: Path) -> None:
+    """Response learning preserves an already stricter group policy."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        await state.configure_bucket(
+            bucket="esi:group:market:public",
+            max_tokens=10,
+            window=timedelta(minutes=30),
+        )
+        reservation = await state.reserve(bucket="esi:public:GetUnknown", cost=5)
+        assert await state.release(
+            reservation,
+            used=2,
+            remaining=8,
+            target_bucket="esi:group:market:public",
+            max_tokens=20,
+            window=timedelta(minutes=15),
+        )
+        blocked = await state.reserve(bucket="esi:group:market:public", cost=7)
+        with pytest.raises(RateLimitCapacityError):
+            await state.reserve(bucket="esi:group:market:public", cost=1)
+        assert await state.release(blocked)
+        await state.close()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize(
     ("max_tokens", "window"),
     [
@@ -214,6 +242,55 @@ def test_bucket_policy_rejects_invalid_limits(
             await state.configure_bucket(
                 bucket="esi-test", max_tokens=max_tokens, window=window
             )
+        await state.close()
+
+    asyncio.run(scenario())
+
+
+def test_more_restrictive_bucket_policy_replaces_known_limit(tmp_path: Path) -> None:
+    """A newer compatible policy can reduce tokens or extend the window."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        await state.configure_bucket(
+            bucket="esi-test",
+            max_tokens=20,
+            window=timedelta(minutes=15),
+        )
+        await state.configure_bucket(
+            bucket="esi-test",
+            max_tokens=10,
+            window=timedelta(minutes=30),
+        )
+        await state.reserve(bucket="esi-test", cost=9)
+        with pytest.raises(RateLimitCapacityError):
+            await state.reserve(bucket="esi-test", cost=1)
+        await state.close()
+
+    asyncio.run(scenario())
+
+
+def test_more_permissive_bucket_policy_cannot_expand_capacity(
+    tmp_path: Path,
+) -> None:
+    """A stale or optimistic observation retains the stricter known policy."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        await state.configure_bucket(
+            bucket="esi-test",
+            max_tokens=10,
+            window=timedelta(minutes=30),
+        )
+        await state.configure_bucket(
+            bucket="esi-test",
+            max_tokens=20,
+            window=timedelta(minutes=15),
+        )
+        reservation = await state.reserve(bucket="esi-test", cost=9)
+        with pytest.raises(RateLimitCapacityError):
+            await state.reserve(bucket="esi-test", cost=1)
+        assert await state.release(reservation)
         await state.close()
 
     asyncio.run(scenario())

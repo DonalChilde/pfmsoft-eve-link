@@ -242,7 +242,11 @@ class PersistentRateLimitState:
                     )
                     if current_max == max_tokens and current_window == window_seconds:
                         return
-                    if current_max < max_tokens or current_window > window_seconds:
+                    if current_max <= max_tokens and current_window >= window_seconds:
+                        return
+                    if not (
+                        max_tokens <= current_max and window_seconds >= current_window
+                    ):
                         raise RateLimitStateError(
                             f"Conflicting bucket limit for '{bucket}'"
                         )
@@ -685,22 +689,32 @@ class PersistentRateLimitState:
                     policy_key = f"eve-link:rate-limit:policy:{target}"
                     if target_bucket is not None and max_tokens is not None:
                         assert learned_window is not None
+                        effective_max_tokens = max_tokens
+                        effective_window = learned_window
                         existing_policy = self._cache.get(policy_key, None)
                         if existing_policy is not None:
                             existing_max, existing_window = _validated_policy(
                                 existing_policy, bucket=target
                             )
                             if (
-                                existing_max < max_tokens
-                                or existing_window > learned_window
+                                existing_max <= effective_max_tokens
+                                and existing_window >= effective_window
+                            ):
+                                effective_max_tokens = existing_max
+                                effective_window = existing_window
+                            elif not (
+                                effective_max_tokens <= existing_max
+                                and effective_window >= existing_window
                             ):
                                 raise RateLimitStateError(
                                     f"Conflicting bucket limit for '{target}'"
                                 )
-                        self._cache.set(policy_key, (max_tokens, learned_window))
+                        self._cache.set(
+                            policy_key, (effective_max_tokens, effective_window)
+                        )
                         self._cache.set(
                             f"eve-link:rate-limit:route:{reservation.bucket}",
-                            (target, max_tokens, learned_window),
+                            (target, effective_max_tokens, effective_window),
                         )
                     policy_value = self._cache.get(policy_key, None)
                     window_seconds = (
