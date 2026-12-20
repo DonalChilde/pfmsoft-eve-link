@@ -1,11 +1,25 @@
 """Incrementally serialize request results to a caller-owned text stream."""
 
 import json
+from pathlib import Path
 from typing import Literal, TextIO
 
 import msgspec
 
 from pfmsoft.eve_link.models import EsiResult
+
+
+def select_output_format(
+    *, destination: Path, output_format: Literal["json", "jsonl"] | None
+) -> Literal["json", "jsonl"]:
+    """Resolve the output format without inferring ambiguous filenames."""
+    if output_format is not None:
+        return output_format
+    if destination == Path("-") or destination.suffix.lower() == ".json":
+        return "json"
+    if destination.suffix.lower() == ".jsonl":
+        return "jsonl"
+    raise ValueError("Specify --output-format for this output filename")
 
 
 class ResultWriter:

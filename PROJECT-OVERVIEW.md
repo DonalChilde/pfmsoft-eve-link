@@ -88,7 +88,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   legacy `run-group` and `uuid` commands are not registered. Both commands use
   strict JSON/JSONL decoding and preserve batch output shape. Both commands stream
   explicitly selected or `.jsonl` input; other input remains buffered. Completed
-  results stream to stdout or privately staged files.
+  results stream to stdout or privately staged files. Output filenames without a
+  `.json` or `.jsonl` extension require `--output-format`.
 - `src/pfmsoft/eve_link/cli/schema/` contains schema cache management, fetching,
   documentation generation, and request-builder utilities.
   Cache list/clear/update/doc commands use rewrite-owned stdlib/provider adapters.

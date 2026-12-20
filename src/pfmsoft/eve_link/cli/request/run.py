@@ -25,7 +25,7 @@ from pfmsoft.eve_link.cli.helpers import (
 from pfmsoft.eve_link.cli.request.input import parse_requests as _parse_requests
 from pfmsoft.eve_link.cli.request.input import read_input as _read_input
 from pfmsoft.eve_link.cli.request.input import stream_jsonl_requests
-from pfmsoft.eve_link.cli.request.output import ResultWriter
+from pfmsoft.eve_link.cli.request.output import ResultWriter, select_output_format
 from pfmsoft.eve_link.cli.request.services import select_cli_schemas
 from pfmsoft.eve_link.errors import EveLinkJobError
 from pfmsoft.eve_link.http import HttpTransportAdapter
@@ -117,6 +117,9 @@ def make_requests(
         check_output_destination(
             source=file_in, destination=file_out, overwrite=overwrite
         )
+        selected_output_format = select_output_format(
+            destination=file_out, output_format=output_format
+        )
     except (OSError, ValueError) as error:
         typer.echo(f"Unable to prepare output: {error}", err=True)
         raise typer.Exit(code=1) from error
@@ -136,12 +139,6 @@ def make_requests(
         except (OSError, ValueError) as error:
             typer.echo(f"Unable to read request input: {error}", err=True)
             raise typer.Exit(code=1) from error
-
-    selected_output_format = output_format
-    if selected_output_format is None:
-        selected_output_format = (
-            "jsonl" if file_out.suffix.lower() == ".jsonl" else "json"
-        )
 
     async def execute(
         writer: ResultWriter,

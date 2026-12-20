@@ -581,6 +581,40 @@ def test_cli_json_shape_follows_input_shape(
 
 
 @pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
+def test_cli_requires_output_format_for_unknown_file_extension(
+    tmp_path: Path, command: typer.Typer, request_services: _NetworkTransport
+) -> None:
+    """Ambiguous output filenames require an explicit format before execution."""
+    destination = tmp_path / "output.data"
+    result = runner.invoke(
+        command,
+        ["--quiet", "--to", str(destination)],
+        input='{"operation_id":"GetStatus"}',
+    )
+
+    assert result.exit_code == 1
+    assert "--output-format" in result.stderr
+    assert not destination.exists()
+    assert not request_services.requests
+
+
+@pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
+def test_cli_explicit_output_format_overrides_filename(
+    tmp_path: Path, command: typer.Typer
+) -> None:
+    """An explicit output format is independent of the destination suffix."""
+    destination = tmp_path / "output.data"
+    result = runner.invoke(
+        command,
+        ["--quiet", "--to", str(destination), "--output-format", "jsonl"],
+        input='{"operation_id":"GetStatus"}',
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(destination.read_text(encoding="utf-8"))["input_index"] == 0
+
+
+@pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
 def test_cli_reports_malformed_json_document_before_execution(
     command: typer.Typer, request_services: _NetworkTransport
 ) -> None:
