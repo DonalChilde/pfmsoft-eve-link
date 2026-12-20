@@ -1,10 +1,11 @@
 """Tests for rewrite HTTP and cache backend adapters."""
 
 import asyncio
+import email.utils
 import hashlib
 import multiprocessing
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from multiprocessing.queues import Queue
 from multiprocessing.synchronize import Event
 from pathlib import Path
@@ -272,6 +273,48 @@ def test_quoted_max_age_is_accepted() -> None:
     assert expiry is not None
     assert (expiry - now).total_seconds() == 60
     assert not revalidate
+
+
+@pytest.mark.parametrize(
+    ("max_age", "expires_offset", "expected_revalidate"),
+    [("0", 60, True), ("60", -60, False)],
+)
+def test_max_age_takes_precedence_over_expires(
+    max_age: str, expires_offset: int, expected_revalidate: bool
+) -> None:
+    """Cache-Control freshness overrides a conflicting Expires value."""
+    now = datetime.now(UTC)
+    expires = email.utils.format_datetime(
+        now + timedelta(seconds=expires_offset), usegmt=True
+    )
+    cacheable, expiry, revalidate = evaluate_http_cache_policy(
+        {"Cache-Control": f"max-age={max_age}", "Expires": expires},
+        received_at=now,
+        now=now,
+    )
+
+    assert cacheable
+    assert expiry is not None
+    assert revalidate is expected_revalidate
+
+
+def test_invalid_max_age_does_not_fall_back_to_expires() -> None:
+    """Malformed Cache-Control freshness fails closed despite valid Expires."""
+    now = datetime.now(UTC)
+    cacheable, expiry, revalidate = evaluate_http_cache_policy(
+        {
+            "Cache-Control": "max-age=invalid",
+            "Expires": email.utils.format_datetime(
+                now + timedelta(seconds=60), usegmt=True
+            ),
+        },
+        received_at=now,
+        now=now,
+    )
+
+    assert not cacheable
+    assert expiry is None
+    assert revalidate
 
 
 def test_invalidate_target_removes_only_exact_uri(tmp_path: Path) -> None:

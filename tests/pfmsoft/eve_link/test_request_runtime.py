@@ -2,8 +2,10 @@
 
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
+
 from pfmsoft.eve_link.models import EsiRequest
-from pfmsoft.eve_link.request_runtime import build_runtime_http_request
+from pfmsoft.eve_link.request_runtime import build_runtime_http_request, target_uri
 from pfmsoft.eve_link.schema.operation_index import build_operation_index
 
 
@@ -73,6 +75,60 @@ def test_runtime_cache_key_is_deterministic_and_page_excludes_page() -> None:
         runtime.cache_key
         == build_runtime_http_request(request, index=_index()).cache_key
     )
+
+
+@pytest.mark.parametrize(
+    ("style", "explode", "expected"),
+    [
+        ("form", True, ["1", "2"]),
+        ("form", False, "1,2"),
+        ("spaceDelimited", False, "1 2"),
+        ("pipeDelimited", False, "1|2"),
+    ],
+)
+def test_runtime_serializes_query_arrays_by_openapi_style(
+    style: str, explode: bool, expected: object
+) -> None:
+    """Array query values retain OpenAPI style and explode semantics."""
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/ids": {
+                    "get": {
+                        "operationId": "GetIds",
+                        "parameters": [
+                            {
+                                "name": "ids",
+                                "in": "query",
+                                "style": style,
+                                "explode": explode,
+                                "schema": {
+                                    "type": "array",
+                                    "items": {"type": "integer"},
+                                },
+                            }
+                        ],
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+
+    runtime = build_runtime_http_request(
+        EsiRequest(operation_id="GetIds", query_parameters={"ids": [1, 2]}),
+        index=index,
+    )
+
+    assert runtime.query == {"ids": expected}
+
+    uri = target_uri(runtime.http)
+    if style == "form" and explode:
+        assert parse_qs(urlsplit(uri).query) == {"ids": ["1", "2"]}
+    else:
+        assert parse_qs(urlsplit(uri).query) == {"ids": [str(expected)]}
 
 
 def test_runtime_request_includes_header_parameters_and_json_body() -> None:

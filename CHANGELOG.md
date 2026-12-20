@@ -50,6 +50,8 @@ validated, cached, paginated, authenticated, and rate-limited ESI requests.
 
 - Fixed cancellation, backpressure, pagination consistency, cache publication,
   request deadline, and out-of-order batch result handling.
+- Fixed HTTP freshness precedence, OpenAPI array query serialization, authenticated
+  cooldown identity, and request-body validation for bodyless operations.
 
 ### Security
 

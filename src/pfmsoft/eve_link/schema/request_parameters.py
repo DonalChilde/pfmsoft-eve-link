@@ -193,6 +193,11 @@ def validate_request_parameters(
         errors.append(_error("Missing required request body"))
     if (
         not isinstance(request.request_body, msgspec.UnsetType)
+        and operation.request_body_schema is None
+    ):
+        errors.append(_error("Operation does not define a request body"))
+    if (
+        not isinstance(request.request_body, msgspec.UnsetType)
         and request.request_body is not None
         and operation.request_body_schema is not None
     ) and (

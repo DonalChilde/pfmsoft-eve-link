@@ -1,9 +1,8 @@
 # Making Requests Via The CLI
 
-**Rewrite in progress:** `run` sends requests to ESI and records cooldowns.
-Unauthenticated response caching and per-page reservations are available, but full
-shared rate-limit admission and authenticated caching are not complete. Use it
-with care.
+`run` sends requests to ESI, applies shared rate-limit admission, and uses persistent
+response caching for eligible public and authenticated GET requests. Authenticated
+entries are partitioned by credential and character identity.
 
 `run` and `validate` use cached schemas, refreshing the schema cache on first
 use. Supply `--schema PATH` to use a local OpenAPI schema, or
@@ -55,8 +54,9 @@ For a single EsiRequest, the --debug flag will output the complete EsiResonse|Fa
 eve-link run --from ./status.request.json --debug --indent 2
 ```
 
-Multiple requests use a JSON array. EveLink.run returns one correlated
-rewrite result record per request in input order.
+Multiple requests use a JSON array. `EveLink.run` returns one correlated result per
+request in completion order; callers should use `input_index` to restore input
+order when needed.
 
 An example batch
 ```bash

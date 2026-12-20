@@ -573,6 +573,54 @@ def test_malformed_rate_limited_response_still_persists_cooldown(
     asyncio.run(scenario())
 
 
+def test_authenticated_malformed_429_uses_authenticated_cooldown_bucket(
+    tmp_path: Path,
+) -> None:
+    """Decode failures retain the resolved protected request identity."""
+    deadline = datetime.now(UTC) + timedelta(seconds=60)
+
+    async def scenario() -> None:
+        class InvalidBodyTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                raise HttpBackendError(
+                    "invalid response body", http_status=429, retry_after=deadline
+                )
+
+        transport = InvalidBodyTransport()
+        rate_limit = _FakeRateLimit()
+        auth = _FakeAuth()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            auth=auth,
+            rate_limit=rate_limit,
+        )
+        request = EsiRequest(
+            operation_id="GetStatus",
+            authorization=EsiAuthorization(
+                credential_name="eve-link", character_id=90000001
+            ),
+        )
+
+        result = await anext(eve_link.run(request).results())
+
+        assert isinstance(result.result, EsiFailure)
+        assert result.result.error.code == "rate_limit_error"
+        assert rate_limit.cooldowns == [
+            (
+                "esi:credential:credential:eve-link:character:90000001:GetStatus",
+                deadline,
+            )
+        ]
+
+    asyncio.run(scenario())
+
+
 def test_420_and_429_never_retry(tmp_path: Path) -> None:
     """Rate-limit statuses remain one-send failures regardless of retry budget."""
 

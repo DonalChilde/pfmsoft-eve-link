@@ -599,10 +599,6 @@ def evaluate_http_cache_policy(
             True,
         )
 
-    expires = _parse_http_date(normalized.get("expires"))
-    if expires is not None:
-        return True, expires, expires <= now
-
     max_age_values = [
         directive.partition("=")[2].strip()
         for directive in parts
@@ -615,6 +611,7 @@ def evaluate_http_cache_policy(
     )
     if max_age_values and max_age_match is None:
         logging.getLogger(__name__).warning("Invalid HTTP max-age directive")
+        return False, None, True
     if max_age_match is not None:
         age_header = normalized.get("age", "0").strip()
         if not age_header.isascii() or not age_header.isdecimal():
@@ -637,6 +634,10 @@ def evaluate_http_cache_policy(
             logging.getLogger(__name__).warning("HTTP freshness expiry is out of range")
             return False, None, True
         return True, expires_at, expires_at <= now
+
+    expires = _parse_http_date(normalized.get("expires"))
+    if expires is not None:
+        return True, expires, expires <= now
 
     validator_available = bool(
         normalized.get("etag") or normalized.get("last-modified")

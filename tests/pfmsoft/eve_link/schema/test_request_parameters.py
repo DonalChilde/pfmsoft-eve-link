@@ -471,6 +471,36 @@ def test_optional_json_body_allows_omitted_or_null() -> None:
     )
 
 
+@pytest.mark.parametrize("body", [None, {}, "unexpected"])
+def test_json_body_is_rejected_when_operation_has_no_request_body(
+    body: object,
+) -> None:
+    """A supplied body is invalid when the operation declares none."""
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/status": {
+                    "get": {
+                        "operationId": "GetStatus",
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+
+    errors = validate_request_parameters(
+        EsiRequest(operation_id="GetStatus", request_body=body),
+        index=index,
+    )
+
+    assert [error.message for error in errors] == [
+        "Operation does not define a request body"
+    ]
+
+
 @pytest.mark.parametrize(
     ("body", "message"),
     [

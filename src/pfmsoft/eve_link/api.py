@@ -2237,7 +2237,7 @@ class EveLink:
                             retry_after=error.retry_after,
                             error_limit_reset=error.error_limit_reset,
                         ),
-                        bucket=f"esi:public:{operation_id}",
+                        bucket=bucket,
                     )
                 except Exception as cooldown_error:  # noqa: BLE001
                     error = RateLimitOperationError(

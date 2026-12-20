@@ -20,7 +20,7 @@ Beta. Core functions available.
 
 ## Requirements
 
-- Python 3.14+
+- Python 3.15+
 - uv (recommended)
 
 ## Links To More Information

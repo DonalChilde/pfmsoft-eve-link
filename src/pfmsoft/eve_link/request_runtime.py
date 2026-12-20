@@ -49,14 +49,31 @@ def _parameter_value(
     value: object,
     *,
     parameter: ParameterMetadata,
-) -> str:
+) -> str | list[str]:
     if parameter.location == "query" and isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, list):
-        separator = "," if parameter.explode else "|"
-        return separator.join(
+        items = [
             str(item).lower() if isinstance(item, bool) else str(item) for item in value
-        )
+        ]
+        if (
+            parameter.location == "query"
+            and parameter.style == "form"
+            and parameter.explode
+        ):
+            return items
+        separator = {
+            "form": ",",
+            "spaceDelimited": " ",
+            "pipeDelimited": "|",
+            "simple": ",",
+        }.get(parameter.style)
+        if separator is None:
+            raise ValueError(
+                f"Array serialization is unsupported for parameter style "
+                f"'{parameter.style}'"
+            )
+        return separator.join(items)
     return str(value).lower() if isinstance(value, bool) else str(value)
 
 
@@ -122,15 +139,20 @@ def build_runtime_http_request(
             None,
         )
         if supplied_name is not None:
-            effective_headers[parameter.name] = _parameter_value(
+            serialized = _parameter_value(
                 header_parameters[supplied_name],
                 parameter=parameter,
             )
+            if not isinstance(serialized, str):
+                raise ValueError("Header arrays must serialize to one value")
+            effective_headers[parameter.name] = serialized
         elif "default" in parameter.schema:
-            effective_headers[parameter.name] = _parameter_value(
-                parameter.schema["default"],
-                parameter=parameter,
+            serialized = _parameter_value(
+                parameter.schema["default"], parameter=parameter
             )
+            if not isinstance(serialized, str):
+                raise ValueError("Header arrays must serialize to one value")
+            effective_headers[parameter.name] = serialized
 
     for name in header_parameters:
         if is_runtime_managed_header(name) or name.casefold() in {
