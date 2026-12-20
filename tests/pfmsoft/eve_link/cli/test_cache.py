@@ -1,0 +1,144 @@
+"""Tests for runtime cache administration commands."""
+
+import json
+from pathlib import Path
+
+from diskcache_oxide import Cache
+from typer.testing import CliRunner
+
+from pfmsoft.eve_link.cli import cache as cache_command
+from pfmsoft.eve_link.configuration import (
+    EveLinkSettings,
+    LoggingSettings,
+    SchedulerSettings,
+)
+
+runner = CliRunner()
+
+
+def _settings(directory: Path) -> EveLinkSettings:
+    return EveLinkSettings(
+        application_directory=directory,
+        scheduler=SchedulerSettings(),
+        logging=LoggingSettings(),
+    )
+
+
+def _seed(
+    directory: Path, *, key: str, value: object, expire: float | None = None
+) -> None:
+    cache = Cache(directory, eviction_policy="none")
+    cache.set(key, value, expire=expire)
+    cache.close()
+
+
+def _get(directory: Path, key: str) -> object | None:
+    cache = Cache(directory, eviction_policy="none")
+    value = cache.get(key)
+    cache.close()
+    return value
+
+
+def test_status_reports_response_and_rate_store_metadata(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Status reports non-secret metadata for both runtime stores."""
+    _seed(tmp_path / "http_cache", key="response", value="cached")
+    monkeypatch.setattr(
+        cache_command,
+        "get_eve_link_settings_from_context",
+        lambda _ctx: _settings(tmp_path),
+    )
+
+    result = runner.invoke(cache_command.app, ["status", "--json"])
+
+    assert result.exit_code == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert [item["scope"] for item in report] == ["responses", "rate-limit"]
+    assert report[0]["exists"] is True
+    assert report[0]["entries"] == 1
+    assert report[1]["exists"] is False
+    assert report[1]["entries"] == 0
+
+
+def test_clear_defaults_to_responses_and_supports_dry_run(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Default clear is safe to responses and dry-run makes no changes."""
+    response_directory = tmp_path / "http_cache"
+    rate_directory = tmp_path / "rate_limit"
+    _seed(response_directory, key="response", value="cached")
+    _seed(rate_directory, key="rate", value="reserved")
+    monkeypatch.setattr(
+        cache_command,
+        "get_eve_link_settings_from_context",
+        lambda _ctx: _settings(tmp_path),
+    )
+
+    preview = runner.invoke(cache_command.app, ["clear", "--dry-run"])
+    clear = runner.invoke(cache_command.app, ["clear", "--force"])
+
+    assert preview.exit_code == 0
+    assert "Dry run" in preview.stderr
+    assert clear.exit_code == 0
+    assert _get(response_directory, "response") is None
+    assert _get(rate_directory, "rate") == "reserved"
+
+
+def test_clear_rate_limit_requires_explicit_confirmation(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Rate-state clearing is gated unless force is explicit."""
+    rate_directory = tmp_path / "rate_limit"
+    _seed(rate_directory, key="rate", value="reserved")
+    monkeypatch.setattr(
+        cache_command,
+        "get_eve_link_settings_from_context",
+        lambda _ctx: _settings(tmp_path),
+    )
+
+    declined = runner.invoke(
+        cache_command.app, ["clear", "--scope", "rate-limit"], input="n\n"
+    )
+    assert declined.exit_code != 0
+    assert _get(rate_directory, "rate") == "reserved"
+
+    forced = runner.invoke(
+        cache_command.app, ["clear", "--scope", "rate-limit", "--force"]
+    )
+    assert forced.exit_code == 0
+    assert _get(rate_directory, "rate") is None
+
+
+def test_expire_removes_only_expired_rows(monkeypatch, tmp_path: Path) -> None:
+    """Expire reports and removes stale rows without clearing live entries."""
+    response_directory = tmp_path / "http_cache"
+    _seed(response_directory, key="expired", value="old", expire=-1)
+    _seed(response_directory, key="live", value="new", expire=60)
+    monkeypatch.setattr(
+        cache_command,
+        "get_eve_link_settings_from_context",
+        lambda _ctx: _settings(tmp_path),
+    )
+
+    result = runner.invoke(cache_command.app, ["expire"])
+
+    assert result.exit_code == 0
+    assert "Expired" in result.stdout
+    assert _get(response_directory, "expired") is None
+    assert _get(response_directory, "live") == "new"
+
+
+def test_check_reports_healthy_store(monkeypatch, tmp_path: Path) -> None:
+    """Check succeeds for a healthy response cache."""
+    _seed(tmp_path / "http_cache", key="response", value="cached")
+    monkeypatch.setattr(
+        cache_command,
+        "get_eve_link_settings_from_context",
+        lambda _ctx: _settings(tmp_path),
+    )
+
+    result = runner.invoke(cache_command.app, ["check"])
+
+    assert result.exit_code == 0
+    assert "healthy" in result.stdout.lower()

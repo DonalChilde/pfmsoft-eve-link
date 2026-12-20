@@ -12,7 +12,15 @@ def test_root_help_exposes_refactored_commands() -> None:
     result = runner.invoke(app, ["--help"])
 
     assert result.exit_code == 0
-    for name in ("config", "run", "validate", "samples", "schema", "auth-manager"):
+    for name in (
+        "cache",
+        "config",
+        "run",
+        "validate",
+        "samples",
+        "schema",
+        "auth-manager",
+    ):
         assert name in result.stdout
     for name in ("rewrite", "run-group", "uuid"):
         assert f"│ {name:<12}" not in result.stdout

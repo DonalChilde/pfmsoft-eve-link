@@ -159,6 +159,8 @@ Common CLI workflows include:
 eve-link run --from ./status.request.json
 cat ./status.request.json | eve-link run
 eve-link validate --from ./status.request.json
+eve-link cache status
+eve-link cache expire
 eve-link schema refresh
 eve-link schema list
 eve-link schema export --date 2026-11-19 --to ./schema.json

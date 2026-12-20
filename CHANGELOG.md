@@ -26,6 +26,7 @@ validated, cached, paginated, authenticated, and rate-limited ESI requests.
 - Added shared floating-window rate admission, cooldowns, response-header
   reconciliation, Monolith throttling handling, and authenticated bucket identity.
 - Added cache-backed schema refresh, export, documentation, and changelog commands.
+- Added runtime cache `status`, `clear`, `expire`, and integrity `check` commands.
 
 ### Changed
 
