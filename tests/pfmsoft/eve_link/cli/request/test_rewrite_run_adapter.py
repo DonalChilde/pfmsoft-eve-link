@@ -28,10 +28,11 @@ from pfmsoft.eve_link.api import EveLink, EveLinkJob
 from pfmsoft.eve_link.cli.request.run import app
 from pfmsoft.eve_link.cli.request.validate import app as validate_app
 from pfmsoft.eve_link.configuration import SETTINGS_KEY, EveLinkSettings
+from pfmsoft.eve_link.http import CacheBackendError
 from pfmsoft.eve_link.json_input import JsonDocumentEvent, JsonDocumentStart
 from pfmsoft.eve_link.models import EsiResult, EsiWarning
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
-from pfmsoft.eve_link.rate_limit import GLOBAL_ERROR_LIMIT_BUCKET
+from pfmsoft.eve_link.rate_limit import GLOBAL_ERROR_LIMIT_BUCKET, RateLimitStateError
 from pfmsoft.eve_link.request_decoding import (
     DecodedRequest,
     InvalidRequestRecord,
@@ -122,6 +123,125 @@ def test_run_reports_transport_http_failure(
 
     assert result.exit_code == 1
     assert json.loads(result.stdout)["result"]["error"]["http_status"] == 400
+    assert request_services.closed
+
+
+def test_run_reuses_response_cache_across_invocations(
+    request_services: _NetworkTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fresh response is reused across separate CLI invocations."""
+
+    async def send(request: HttpRequest) -> HttpResponse:
+        request_services.requests.append(request)
+        return HttpResponse(
+            status=200,
+            data={"source": "network"},
+            headers={"cache-control": "max-age=60"},
+        )
+
+    monkeypatch.setattr(request_services, "send", send)
+    options = ["--quiet", "--input-format", "json"]
+    first = runner.invoke(app, options, input='{"operation_id":"GetStatus"}')
+    second = runner.invoke(app, options, input='{"operation_id":"GetStatus"}')
+
+    assert first.exit_code == 0, first.stderr
+    assert second.exit_code == 0, second.stderr
+    assert len(request_services.requests) == 1
+    assert json.loads(second.stdout)["result"]["cache_status"] == "hit"
+
+
+def test_run_reports_response_cache_open_failure(
+    request_services: _NetworkTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A response cache initialization failure cannot silently disable caching."""
+
+    def fail_cache(**kwargs: object) -> None:
+        raise OSError("cache unavailable")
+
+    monkeypatch.setattr(run_command, "DiskCacheBackend", fail_cache, raising=False)
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "json"],
+        input='{"operation_id":"GetStatus"}',
+    )
+
+    assert result.exit_code == 1
+    assert "cache unavailable" in result.stderr
+    assert not request_services.requests
+    assert request_services.closed
+
+
+def test_fresh_cli_cache_hit_survives_unavailable_rate_state(
+    paged_schema: Path,
+    request_services: _NetworkTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cache hits do not require rate-state storage, but new sends do."""
+
+    async def send(request: HttpRequest) -> HttpResponse:
+        request_services.requests.append(request)
+        return HttpResponse(
+            status=200,
+            data={"source": "network"},
+            headers={"cache-control": "max-age=60"},
+        )
+
+    monkeypatch.setattr(request_services, "send", send)
+    options = ["--quiet", "--input-format", "json"]
+    first = runner.invoke(app, options, input='{"operation_id":"GetStatus"}')
+    assert first.exit_code == 0, first.stderr
+
+    def fail_state(**kwargs: object) -> None:
+        raise RateLimitStateError("rate state unavailable")
+
+    monkeypatch.setattr(run_command, "PersistentRateLimitState", fail_state)
+    cached = runner.invoke(app, options, input='{"operation_id":"GetStatus"}')
+    uncached = runner.invoke(
+        app,
+        [*options, "--schema", str(paged_schema)],
+        input='{"operation_id":"GetOrders"}',
+    )
+    assert cached.exit_code == 0, cached.stderr
+    assert json.loads(cached.stdout)["result"]["cache_status"] == "hit"
+    assert uncached.exit_code == 1
+    assert "rate state unavailable" in uncached.stdout
+    assert len(request_services.requests) == 1
+
+
+def test_run_reports_cache_write_failure_and_closes_cache(
+    request_services: _NetworkTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed cache publication is surfaced and the cache is still closed."""
+    closed: list[bool] = []
+    original_close = run_command.DiskCacheBackend.close
+
+    async def close(cache: run_command.DiskCacheBackend) -> None:
+        await original_close(cache)
+        closed.append(True)
+
+    async def fail_write(*args: object, **kwargs: object) -> bool:
+        raise CacheBackendError("cache write failed")
+
+    async def send(request: HttpRequest) -> HttpResponse:
+        request_services.requests.append(request)
+        return HttpResponse(
+            status=200,
+            data={"source": "network"},
+            headers={"cache-control": "max-age=60"},
+        )
+
+    monkeypatch.setattr(run_command.DiskCacheBackend, "close", close)
+    monkeypatch.setattr(run_command.DiskCacheBackend, "set_if_version", fail_write)
+    monkeypatch.setattr(request_services, "send", send)
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "json"],
+        input='{"operation_id":"GetStatus"}',
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["result"]["error"]["code"] == "cache_error"
+    assert closed == [True]
     assert request_services.closed
 
 

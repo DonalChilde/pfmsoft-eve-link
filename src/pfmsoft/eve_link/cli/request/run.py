@@ -35,7 +35,7 @@ from pfmsoft.eve_link.cli.request.output import (
     select_output_format,
 )
 from pfmsoft.eve_link.cli.request.services import select_cli_schemas
-from pfmsoft.eve_link.http import HttpTransportAdapter
+from pfmsoft.eve_link.http import DiskCacheBackend, HttpTransportAdapter
 from pfmsoft.eve_link.models import EsiAuthorization
 from pfmsoft.eve_link.pagination import XPagesCollector
 from pfmsoft.eve_link.progress import ProgressSnapshot
@@ -75,6 +75,35 @@ class _LazyCliAuth:
         return await self._adapter.lookup_token(
             credential_name=credential_name, character_id=character_id
         )
+
+
+class _LazyCliRateLimit:
+    """Open rate state only when a request needs network admission."""
+
+    def __init__(self, *, directory: Path) -> None:
+        self._directory = directory
+        self._state: PersistentRateLimitState | None = None
+
+    def _get_state(self) -> PersistentRateLimitState:
+        if self._state is None:
+            self._state = PersistentRateLimitState(directory=self._directory)
+        return self._state
+
+    async def reserve(self, *, bucket: str, cost: int) -> object:
+        return await self._get_state().reserve(bucket=bucket, cost=cost)
+
+    async def release(self, reservation: object) -> bool:
+        return await self._get_state().release(reservation)
+
+    async def set_cooldown(self, *, bucket: str, deadline: object) -> None:
+        await self._get_state().set_cooldown(bucket=bucket, deadline=deadline)
+
+    async def remaining_cooldown(self, *, bucket: str) -> object | None:
+        return await self._get_state().remaining_cooldown(bucket=bucket)
+
+    async def close(self) -> None:
+        if self._state is not None:
+            await self._state.close()
 
 
 @app.command(name="run")
@@ -176,10 +205,13 @@ def make_requests(
             transport = HttpTransportAdapter(
                 user_agent=f"eve-link/{__version__} (https://github.com/DonalChilde/pfmsoft-eve-link)"
             )
-            rate_limit: PersistentRateLimitState | None = None
+            rate_limit = _LazyCliRateLimit(
+                directory=settings.application_directory / "rate_limit"
+            )
+            cache: DiskCacheBackend | None = None
             try:
-                rate_limit = PersistentRateLimitState(
-                    directory=settings.application_directory / "rate_limit"
+                cache = DiskCacheBackend(
+                    directory=settings.application_directory / "http_cache"
                 )
                 selection = await select_cli_schemas(
                     settings=settings,
@@ -190,6 +222,7 @@ def make_requests(
                 async with EveLink(
                     settings=settings,
                     transport=transport,
+                    cache=cache,
                     auth=auth,
                     rate_limit=rate_limit,
                     schema_selection=selection,
@@ -205,10 +238,13 @@ def make_requests(
                         )
             finally:
                 try:
-                    if rate_limit is not None:
-                        await rate_limit.close()
+                    if cache is not None:
+                        await cache.close()
                 finally:
-                    await transport.close()
+                    try:
+                        await rate_limit.close()
+                    finally:
+                        await transport.close()
             if summary.cancelled and summary.error is not None:
                 typer.echo(f"Unable to execute request: {summary.error}", err=True)
             if (

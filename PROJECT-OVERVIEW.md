@@ -90,7 +90,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   explicitly selected or extension-identified JSON and JSONL input. Stdin and
   unrecognized input filenames require `--input-format`. Completed
   results stream to stdout or privately staged files. Output filenames without a
-  `.json` or `.jsonl` extension require `--output-format`.
+  `.json` or `.jsonl` extension require `--output-format`. `run` caches eligible
+  unauthenticated responses on disk and opens rate-limit state only for network work.
 - `src/pfmsoft/eve_link/cli/schema/` contains schema cache management, fetching,
   documentation generation, and request-builder utilities.
   Cache list/clear/update/doc commands use rewrite-owned stdlib/provider adapters.

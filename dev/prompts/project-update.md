@@ -2242,8 +2242,9 @@ Verified implemented and tested:
 - CLI `validate` calls the public facade using cached or explicitly supplied schemas;
 - CLI `run` sends HTTP requests using the selected schema, obtains authorized
   tokens from nested eve-auth settings, and collects declared X-Pages responses;
-  persistent cooldowns apply to ordinary and paginated requests, while response
-  caching, full per-page accounting, and shared rate admission remain incomplete;
+  persistent cooldowns apply to ordinary and paginated requests; eligible public
+  responses use a persistent HTTP cache, while authenticated caching, full per-page
+  accounting, and shared rate admission remain incomplete;
 - valid 420 error-limit resets apply a shared global cooldown; persistent
   reservations check this and the route cooldown atomically; the built-in X-Pages
   collector reserves each page, retry, and consistency recheck, while uncoordinated
@@ -2279,8 +2280,7 @@ Remaining implementation priorities:
 - implement rate-limit admission and usage accounting against the persistent
   ledger; atomic reservation storage alone does not enforce a capacity;
 - complete multi-batch CLI output and Ctrl-C broken-pipe integration tests;
-- wire the CLI `run` command to the response cache and complete rate-limit
-  admission and per-page reservations;
+- complete rate-limit admission and per-page accounting for CLI `run`;
 - complete streamed CLI invocation-error and cancellation cleanup, including
   cross-platform pipe support and interrupted output edge cases;
 - complete facade cache freshness handling and conditional revalidation edge cases;

@@ -1,8 +1,9 @@
 # Making Requests Via The CLI
 
 **Rewrite in progress:** `run` sends requests to ESI and records cooldowns.
-Response caching, full shared rate-limit admission, and per-page reservations
-are not complete. Use it with care.
+Unauthenticated response caching and per-page reservations are available, but full
+shared rate-limit admission and authenticated caching are not complete. Use it
+with care.
 
 `run` and `validate` use cached schemas, refreshing the schema cache on first
 use. Supply `--schema PATH` to use a local OpenAPI schema, or
