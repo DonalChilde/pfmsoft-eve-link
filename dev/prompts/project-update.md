@@ -2189,6 +2189,8 @@ Verified implemented and tested:
 - facade cache hits now require verifiable freshness; no-store responses are not
   retained, stale responses are fetched again without conditional revalidation,
   and unrepresentable freshness values are logged and bypass caching;
+- schema-declared X-Pages requests use the pagination backend; ordinary requests
+  bypass it, and missing pagination backends produce explicit failures;
 - persistent 420/429 cooldowns, response-header parsing, per-job diagnostics,
   bounded retry budgets, and Monolith-route fallback;
 - JSON/JSONL parsing components, sample generation, direct schema commands,
@@ -2222,7 +2224,8 @@ Remaining implementation priorities:
 - integrate strict JSON framing into both CLI commands and stream input and output;
 - complete facade cache freshness handling, conditional revalidation, and
   invalidation fences; freshness metadata diagnostics remain incomplete;
-- complete paginated-request dispatch, bounded concurrency, and restart backoff;
+- complete unsupported-pagination detection, bounded concurrency, zero-page
+  handling, per-page rate limiting, and restart backoff;
 - full request-body schema validation and complete response redaction;
 - cross-process schema/HTTP/rate-limit atomic publication benchmarks.
 

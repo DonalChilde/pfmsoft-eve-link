@@ -1876,6 +1876,75 @@ def test_run_uses_supplied_paginator_and_cache(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("configured", [True, False])
+def test_facade_dispatches_only_declared_paginated_operations(
+    tmp_path: Path, configured: bool
+) -> None:
+    """Normal operations bypass the collector; paged ones cannot be truncated."""
+
+    async def scenario() -> None:
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    },
+                    "/orders/": {
+                        "get": {
+                            "operationId": "GetOrders",
+                            "parameters": [
+                                {
+                                    "name": "page",
+                                    "in": "query",
+                                    "schema": {"type": "integer"},
+                                }
+                            ],
+                            "responses": {"200": {"headers": {"X-Pages": {}}}},
+                        }
+                    },
+                },
+            }
+        )
+        transport = _FakeTransport()
+        paginator = _FakePaginator()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            schema_index=index,
+            paginator=paginator if configured else None,
+        )
+        results = [
+            result
+            async for result in eve_link.run(
+                [
+                    EsiRequest(operation_id="GetStatus"),
+                    EsiRequest(operation_id="GetOrders"),
+                ]
+            ).results()
+        ]
+
+        assert isinstance(results[0].result, EsiSuccess)
+        assert len(transport.requests) == 1
+        if configured:
+            assert isinstance(results[1].result, EsiSuccess)
+            assert results[1].result.data == [{"id": 1}, {"id": 2}]
+            assert len(paginator.requests) == 1
+        else:
+            assert isinstance(results[1].result, EsiFailure)
+            assert results[1].result.error.code == "pagination_error"
+
+    asyncio.run(scenario())
+
+
 def test_pagination_failure_is_request_failure(tmp_path: Path) -> None:
     """Pagination exceptions remain per-request failures."""
 
@@ -1884,6 +1953,7 @@ def test_pagination_failure_is_request_failure(tmp_path: Path) -> None:
             async def collect(self, request: HttpRequest) -> HttpResponse:
                 raise PaginationError("page 2 failed")
 
+        rate_limit = _FakeRateLimit()
         eve_link = EveLink(
             settings=EveLinkSettings(
                 application_directory=tmp_path,
@@ -1892,6 +1962,7 @@ def test_pagination_failure_is_request_failure(tmp_path: Path) -> None:
             ),
             transport=_FakeTransport(),
             paginator=FailingPaginator(),
+            rate_limit=rate_limit,
         )
 
         job = eve_link.run(EsiRequest(operation_id="GetOrders"))
@@ -1900,6 +1971,7 @@ def test_pagination_failure_is_request_failure(tmp_path: Path) -> None:
         assert isinstance(results[0].result, EsiFailure)
         assert results[0].result.error.code == "pagination_error"
         assert results[0].result.error.message == "page 2 failed"
+        assert len(rate_limit.released) == 1
 
     asyncio.run(scenario())
 

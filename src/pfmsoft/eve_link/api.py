@@ -838,6 +838,10 @@ class EveLink:
             )
             cache_key = f"eve-link:http:GET:{http_request.url}"
 
+        declared_paginated = (
+            selected_index is not None
+            and selected_index.operations[operation_id].pagination == "x-pages"
+        )
         if (
             not isinstance(request.authorization, msgspec.UnsetType)
             and request.authorization is not None
@@ -903,7 +907,12 @@ class EveLink:
                         received_at=cached.received_at,
                         now=datetime.now(UTC),
                     )
-                    if cached.status == 200 and cacheable and not revalidate:
+                    if (
+                        cached.status == 200
+                        and cacheable
+                        and not revalidate
+                        and (not declared_paginated or cached.page_count is not None)
+                    ):
                         response = HttpResponse(
                             status=cached.status,
                             data=cached.data,
@@ -941,16 +950,24 @@ class EveLink:
                                 )
                             ),
                         )
-                if self._paginator is not None:
+                if declared_paginated and self._paginator is None:
+                    raise PaginationError(
+                        "X-Pages operation requires a configured pagination backend"
+                    )
+                if self._paginator is not None and (
+                    declared_paginated or selected_index is None
+                ):
                     reservation = None
                     if self._rate_limit is not None:
                         reservation = await self._rate_limit.reserve(
                             bucket=bucket,
                             cost=1,
                         )
-                    response = await self._paginator.collect(http_request)
-                    if reservation is not None:
-                        await self._rate_limit.release(reservation)
+                    try:
+                        response = await self._paginator.collect(http_request)
+                    finally:
+                        if reservation is not None and self._rate_limit is not None:
+                            await self._rate_limit.release(reservation)
                 else:
                     response = await self._send_with_retries(
                         http_request=http_request,
