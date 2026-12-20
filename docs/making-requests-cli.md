@@ -1,21 +1,22 @@
 # Making Requests Via The CLI
 
-**Rewrite in progress:** `run` currently uses a synthetic transport and does not
-send requests to ESI. Do not rely on its results as live responses.
+**Rewrite in progress:** `run` sends requests to ESI, but response caching,
+authenticated requests, and shared rate-limit admission are not yet wired into
+the CLI. Use it with care until these components are complete.
 
-`validate` uses the public validation API and cached schemas, refreshing the
-schema cache on first use. Supply `--schema PATH` to validate against a local
-OpenAPI schema, or `--date YYYY-MM-DD` to restrict the batch to one cached
-compatibility date. Without either option, each request selects its own date,
-defaulting to the latest cached schema.
+`run` and `validate` use cached schemas, refreshing the schema cache on first
+use. Supply `--schema PATH` to use a local OpenAPI schema, or
+`--date YYYY-MM-DD` to restrict the batch to one cached compatibility date.
+Without either option, each request selects its own date, defaulting to the
+latest cached schema.
 
 To make a single request, you might run
 ```bash
 eve-link run --from ./status.request.json
 ```
-This results in 
+The result is a correlated envelope, for example:
 ```json
-{"players": 25236, "server_version": "3435006", "start_time": "2026-07-15T11:03:27Z"}
+{"input_index": 0, "request": {"operation_id": "GetStatus"}, "result": {"status": "success", "data": {"players": 25236}}}
 ```
 Because no schema was specified, the most recent cached schema was used. You should update the cached schemas when new ones come available.
 

@@ -11,53 +11,19 @@ import typer
 from rich.console import Console
 from rich.progress import BarColumn, Progress, TextColumn
 
+from pfmsoft.eve_link import __version__
 from pfmsoft.eve_link.api import EveLink
-from pfmsoft.eve_link.cli.helpers import check_output_destination, write_output_file
-from pfmsoft.eve_link.configuration import (
-    EveLinkSettings,
-    LoggingSettings,
-    SchedulerSettings,
+from pfmsoft.eve_link.cli.helpers import (
+    check_output_destination,
+    get_eve_link_settings_from_context,
+    write_output_file,
 )
+from pfmsoft.eve_link.cli.request.services import select_cli_schemas
+from pfmsoft.eve_link.http import HttpTransportAdapter
 from pfmsoft.eve_link.models import EsiFailure, EsiInvalid, EsiRequest, EsiResult
-from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
-from pfmsoft.eve_link.schema.operation_index import build_operation_index
+from pfmsoft.eve_link.pagination import XPagesCollector
 
 app = typer.Typer(no_args_is_help=True)
-
-
-class _RewriteTransport:
-    async def send(self, request: HttpRequest) -> HttpResponse:
-        return HttpResponse(
-            status=200,
-            data={"operation_id": request.url.rstrip("/").rsplit("/", 1)[-1]},
-            headers={},
-        )
-
-    async def close(self) -> None:
-        return None
-
-
-def _schema_index() -> object:
-    return build_operation_index(
-        {
-            "openapi": "3.1.0",
-            "info": {"version": "2026-11-19"},
-            "paths": {
-                "/status/": {
-                    "get": {
-                        "operationId": "GetStatus",
-                        "responses": {"200": {"description": "ok"}},
-                    }
-                },
-                "/markets/status": {
-                    "get": {
-                        "operationId": "GetMarketsRegionIdHistory",
-                        "responses": {"200": {"description": "ok"}},
-                    }
-                },
-            },
-        }
-    )
 
 
 def _read_input(file_in: Path) -> str:
@@ -128,7 +94,6 @@ def make_requests(
     ] = None,
 ) -> None:
     """Execute one rewrite request through EveLink.run()."""
-    del ctx
     if schema_file is not None and compatibility_date is not None:
         typer.echo(
             "Cannot specify both --schema and --date options.",
@@ -154,19 +119,30 @@ def make_requests(
         raise typer.Exit(code=1) from error
 
     async def execute() -> list[EsiResult]:
-        eve_link = EveLink(
-            settings=EveLinkSettings(
-                application_directory=Path.cwd(),
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
-            ),
-            transport=_RewriteTransport(),
-            schema_index=_schema_index(),
+        settings = get_eve_link_settings_from_context(ctx)
+        transport = HttpTransportAdapter(
+            user_agent=f"eve-link/{__version__} (https://github.com/DonalChilde/pfmsoft-eve-link)"
         )
-        job = eve_link.run(requests)
-        results = [result async for result in job.results()]
-        await eve_link.close()
-        return results
+        try:
+            selection = await select_cli_schemas(
+                settings=settings,
+                transport=transport,
+                schema_file=schema_file,
+                compatibility_date=compatibility_date,
+            )
+            async with EveLink(
+                settings=settings,
+                transport=transport,
+                schema_selection=selection,
+                paginator=XPagesCollector(
+                    transport=transport,
+                    max_in_flight=settings.scheduler.max_in_flight,
+                ),
+            ) as eve_link:
+                job = eve_link.run(requests)
+                return [result async for result in job.results()]
+        finally:
+            await transport.close()
 
     stderr_console = Console(stderr=True)
     try:

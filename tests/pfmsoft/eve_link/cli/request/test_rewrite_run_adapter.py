@@ -3,17 +3,172 @@
 import importlib
 import json
 import os
+from functools import partial
 from pathlib import Path
 
 import pytest
 import typer
 from typer.testing import CliRunner
 
+import pfmsoft.eve_link.cli.request.run as run_command
 from pfmsoft.eve_link.cli.request.run import app
 from pfmsoft.eve_link.cli.request.validate import app as validate_app
 from pfmsoft.eve_link.configuration import SETTINGS_KEY, EveLinkSettings
+from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 
 runner = CliRunner()
+
+
+class _NetworkTransport:
+    def __init__(self) -> None:
+        self.requests: list[HttpRequest] = []
+        self.closed = False
+
+    async def send(self, request: HttpRequest) -> HttpResponse:
+        self.requests.append(request)
+        return HttpResponse(status=200, data={"source": "network"})
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture(autouse=True)
+def request_services(
+    cli_settings: EveLinkSettings, monkeypatch: pytest.MonkeyPatch
+) -> _NetworkTransport:
+    """Provide app context and isolate the network boundary."""
+    transport = _NetworkTransport()
+    monkeypatch.setattr(
+        runner, "invoke", partial(runner.invoke, obj={SETTINGS_KEY: cli_settings})
+    )
+    monkeypatch.setattr(
+        run_command, "HttpTransportAdapter", lambda **_: transport, raising=False
+    )
+    return transport
+
+
+def test_run_uses_selected_schema_and_real_transport_boundary(
+    tmp_path: Path, request_services: _NetworkTransport
+) -> None:
+    """The response comes from the transport, with schema-resolved URL and date."""
+    schema = tmp_path / "schema.json"
+    schema.write_text(
+        json.dumps(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/universe/types/": {
+                        "get": {
+                            "operationId": "GetUniverseTypes",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = runner.invoke(
+        app,
+        ["--quiet", "--schema", str(schema)],
+        input='{"operation_id":"GetUniverseTypes"}',
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout)["result"]["data"] == {"source": "network"}
+    assert len(request_services.requests) == 1
+    request = request_services.requests[0]
+    assert request.url.endswith("/universe/types/")
+    assert request.headers["X-Compatibility-Date"] == "2026-11-19"
+    assert request_services.closed
+
+
+def test_run_reports_transport_http_failure(
+    request_services: _NetworkTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HTTP failures are returned as errors, not fabricated successes."""
+
+    async def fail(request: HttpRequest) -> HttpResponse:
+        request_services.requests.append(request)
+        return HttpResponse(status=400, data={"error": "bad request"})
+
+    monkeypatch.setattr(request_services, "send", fail)
+    result = runner.invoke(app, ["--quiet"], input='{"operation_id":"GetStatus"}')
+
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["result"]["error"]["http_status"] == 400
+    assert request_services.closed
+
+
+def test_run_collects_declared_x_pages(
+    tmp_path: Path,
+    request_services: _NetworkTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Paginated requests return the complete collection, not page one."""
+    schema = tmp_path / "paged.json"
+    schema.write_text(
+        json.dumps(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/orders/": {
+                        "get": {
+                            "operationId": "GetOrders",
+                            "parameters": [
+                                {
+                                    "name": "page",
+                                    "in": "query",
+                                    "schema": {"type": "integer"},
+                                }
+                            ],
+                            "responses": {"200": {"headers": {"X-Pages": {}}}},
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    async def pages(request: HttpRequest) -> HttpResponse:
+        request_services.requests.append(request)
+        return HttpResponse(
+            status=200,
+            data=[request.query["page"]],
+            headers={
+                "x-pages": "2",
+                "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+            },
+        )
+
+    monkeypatch.setattr(request_services, "send", pages)
+    result = runner.invoke(
+        app,
+        ["--quiet", "--schema", str(schema)],
+        input='{"operation_id":"GetOrders"}',
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout)["result"]["data"] == [1, 2]
+    assert [request.query["page"] for request in request_services.requests] == [1, 2, 1]
+
+
+def test_run_closes_transport_when_schema_is_invalid(
+    tmp_path: Path, request_services: _NetworkTransport
+) -> None:
+    """Failed schema initialization releases the network client."""
+    schema = tmp_path / "invalid.json"
+    schema.write_text("{}", encoding="utf-8")
+    result = runner.invoke(
+        app, ["--quiet", "--schema", str(schema)], input='{"operation_id":"GetStatus"}'
+    )
+
+    assert result.exit_code != 0
+    assert "Unable to execute request" in result.stderr
+    assert request_services.closed
 
 
 def test_run_adapter_writes_rewrite_success_to_stdout(

@@ -2196,6 +2196,8 @@ Verified implemented and tested:
 - JSON/JSONL parsing components, sample generation, direct schema commands,
   configuration init/reset, and rewrite result envelopes;
 - CLI `validate` calls the public facade using cached or explicitly supplied schemas;
+- CLI `run` now sends HTTP requests using the selected schema and collects declared
+  X-Pages responses; auth, response caching, and shared rate admission remain unwired;
 - recursive server-error redaction and runtime header/body request construction.
 
 Verified package state:
@@ -2219,8 +2221,8 @@ Remaining implementation priorities:
 - implement rate-limit admission and usage accounting against the persistent
   ledger; atomic reservation storage alone does not enforce a capacity;
 - complete multi-batch CLI output and Ctrl-C broken-pipe integration tests;
-- replace the CLI `run` command's synthetic transport and hard-coded schema with
-  actual configured backends and schema selection;
+- wire the CLI `run` command to configured auth, response cache, and rate-limit
+  backends, completing their safety requirements before relying on them;
 - integrate strict JSON framing into both CLI commands and stream input and output;
 - complete facade cache freshness handling, conditional revalidation, and
   invalidation fences; freshness metadata diagnostics remain incomplete;
@@ -2266,9 +2268,10 @@ is authoritative for later rewrite work until a phase updates the implementation
 - **Implemented:** direct `eve-link run`, `eve-link validate`, `eve-link samples`,
   `eve-link config init/reset`, direct `eve-link schema list/check/refresh/doc/
   export/changelog`, and `eve-link version` without settings output.
-- **Critical gap:** `run` uses a synthetic transport and a hard-coded test schema;
-  it does not send ESI requests or honor schema selection yet. `validate` now uses
-  the public facade and cached or explicitly supplied schema selection.
+- **Implemented partially:** `run` uses a live HTTP transport and cached or explicitly
+  supplied schemas, including X-Pages collection. It does not yet configure auth,
+  response caching, or shared rate-limit admission. `validate` uses the public
+  facade and the same schema-selection mechanism.
 - **Implemented partially:** both commands accept stdin/stdout, JSON arrays and
   JSONL, format overrides, and file destinations with owner-only atomic publication
   and input-alias protection. They currently buffer and parse whole inputs and
