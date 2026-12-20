@@ -1,5 +1,6 @@
 """Persistent, protocol-oriented ESI rate-limit state."""
 
+import math
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -80,10 +81,27 @@ class PersistentRateLimitState:
         lock_timeout: float = 1.0,
         attempt_timeout_seconds: float = 60.0,
     ) -> None:
-        """Open one persistent state handle."""
+        """Open one persistent state handle with a finite, positive timeout."""
+        if (
+            isinstance(attempt_timeout_seconds, bool)
+            or not isinstance(attempt_timeout_seconds, (int, float))
+            or (
+                isinstance(attempt_timeout_seconds, float)
+                and not math.isfinite(attempt_timeout_seconds)
+            )
+            or attempt_timeout_seconds <= 0
+        ):
+            raise RateLimitStateError("Attempt timeout must be finite and positive")
+        try:
+            attempt_timeout = timedelta(seconds=attempt_timeout_seconds)
+            datetime.now(UTC) + attempt_timeout
+        except OverflowError as error:
+            raise RateLimitStateError("Attempt timeout is out of range") from error
+        if attempt_timeout <= timedelta(0):
+            raise RateLimitStateError("Attempt timeout is too short to represent")
         path = Path(directory)
         path.mkdir(parents=True, exist_ok=True)
-        self._attempt_timeout_seconds = attempt_timeout_seconds
+        self._attempt_timeout = attempt_timeout
         try:
             self._cache = Cache(
                 str(path),
@@ -106,8 +124,10 @@ class PersistentRateLimitState:
         cost: int,
     ) -> RateLimitReservation:
         """Persist a reservation and return its restart-safe deadline."""
-        if cost <= 0:
-            raise RateLimitStateError("Rate-limit reservation cost must be positive")
+        if isinstance(cost, bool) or not isinstance(cost, int) or cost <= 0:
+            raise RateLimitStateError(
+                "Rate-limit reservation cost must be a positive integer"
+            )
 
         def reserve_sync() -> RateLimitReservation:
             reservation_id = str(uuid.uuid4())
@@ -126,9 +146,7 @@ class PersistentRateLimitState:
                         raise RateLimitStateError(
                             f"Rate-limit cooldown active for '{cooldown_bucket}'"
                         )
-                candidate_deadline = now + timedelta(
-                    seconds=self._attempt_timeout_seconds
-                )
+                candidate_deadline = now + self._attempt_timeout
                 reservations = _validated_ledger(
                     self._cache.get(ledger_key, {}), bucket=bucket
                 )
@@ -138,10 +156,13 @@ class PersistentRateLimitState:
                     if datetime.fromisoformat(value) > now
                 }
                 reservations[reservation_id] = candidate_deadline.isoformat()
+                expiry = max(
+                    datetime.fromisoformat(value) for value in reservations.values()
+                )
                 self._cache.set(
                     ledger_key,
                     reservations,
-                    expire=int(self._attempt_timeout_seconds),
+                    expire=(expiry - now).total_seconds(),
                 )
                 deadline = candidate_deadline
             if deadline is None:
@@ -182,11 +203,21 @@ class PersistentRateLimitState:
                 present = reservation.reservation_id in ledger
                 if present:
                     del ledger[reservation.reservation_id]
-                    self._cache.set(
-                        ledger_key,
-                        ledger,
-                        expire=int(self._attempt_timeout_seconds),
-                    )
+                    now = datetime.now(UTC)
+                    live = {
+                        key: value
+                        for key, value in ledger.items()
+                        if datetime.fromisoformat(value) > now
+                    }
+                    if live:
+                        expiry = max(
+                            datetime.fromisoformat(value) for value in live.values()
+                        )
+                        self._cache.set(
+                            ledger_key, live, expire=(expiry - now).total_seconds()
+                        )
+                    else:
+                        self._cache.delete(ledger_key)
                 result = present
             if result is None:
                 raise RateLimitStateError(

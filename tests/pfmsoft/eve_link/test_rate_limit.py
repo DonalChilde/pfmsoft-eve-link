@@ -58,6 +58,77 @@ def test_reserve_is_restart_safe_and_explicit(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_fractional_attempt_timeout_preserves_reservation(tmp_path: Path) -> None:
+    """A subsecond reservation remains visible to another cache handle."""
+
+    async def scenario() -> None:
+        directory = tmp_path / "rate"
+        first = PersistentRateLimitState(
+            directory=directory, attempt_timeout_seconds=0.8
+        )
+        second = PersistentRateLimitState(
+            directory=directory, attempt_timeout_seconds=0.8
+        )
+        reservation = await first.reserve(bucket="esi-test", cost=1)
+        assert await second.release(reservation)
+        await first.close()
+        await second.close()
+
+    asyncio.run(scenario())
+
+
+def test_shorter_handle_does_not_expire_other_reservations(tmp_path: Path) -> None:
+    """Reserve and release cannot shorten another handle's live deadline."""
+
+    async def scenario() -> None:
+        directory = tmp_path / "rate"
+        long_state = PersistentRateLimitState(
+            directory=directory, attempt_timeout_seconds=60
+        )
+        short_state = PersistentRateLimitState(
+            directory=directory, attempt_timeout_seconds=5
+        )
+        long_reservation = await long_state.reserve(bucket="esi-test", cost=1)
+        short_reservation = await short_state.reserve(bucket="esi-test", cost=1)
+        key = "eve-link:rate-limit:ledger:esi-test"
+        _, expiry = long_state._cache.get(key, expire_time=True)
+        assert expiry >= long_reservation.deadline.timestamp() - 0.01
+        assert await short_state.release(short_reservation)
+        _, expiry = long_state._cache.get(key, expire_time=True)
+        assert expiry >= long_reservation.deadline.timestamp() - 0.01
+        assert await long_state.release(long_reservation)
+        await long_state.close()
+        await short_state.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "timeout", [0, -1, True, float("inf"), float("nan"), 1e-12, 1e300, 10**400, "1"]
+)
+def test_invalid_attempt_timeout_fails_before_opening_state(
+    tmp_path: Path, timeout: Any
+) -> None:
+    """Invalid attempt deadlines fail explicitly before creating state."""
+    directory = tmp_path / "rate"
+    with pytest.raises(RateLimitStateError, match="timeout"):
+        PersistentRateLimitState(directory=directory, attempt_timeout_seconds=timeout)
+    assert not directory.exists()
+
+
+@pytest.mark.parametrize("cost", [0, -1, True, 1.5])
+def test_invalid_reservation_cost_is_rejected(tmp_path: Path, cost: Any) -> None:
+    """Reservations require a positive integer token cost."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        with pytest.raises(RateLimitStateError, match="cost"):
+            await state.reserve(bucket="esi-test", cost=cost)
+        await state.close()
+
+    asyncio.run(scenario())
+
+
 def test_cooldown_blocks_until_deadline(tmp_path: Path) -> None:
     """A persisted cooldown prevents new reservations until expiry."""
 
