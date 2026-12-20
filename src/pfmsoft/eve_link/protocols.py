@@ -100,6 +100,9 @@ class AuthBackend(Protocol):
 class IdentifiedAuthBackend(AuthBackend, Protocol):
     """Authentication lookup that also resolves the stable credential ID."""
 
+    async def lookup_credential_id(self, *, credential_name: str) -> str | None:
+        """Resolve a stable credential ID without refreshing an access token."""
+
     async def lookup_authorization(
         self,
         *,

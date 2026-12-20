@@ -313,6 +313,19 @@ def test_run_uses_auth_manager_settings_without_exposing_token(
             assert (credential_name, character_id) == ("app", 42)
             return "secret-token"
 
+        async def lookup_credential_id(self, *, credential_name: str) -> str | None:
+            return f"credential:{credential_name}"
+
+        async def lookup_authorization(
+            self, *, credential_name: str, character_id: int
+        ) -> tuple[str, str] | None:
+            return f"credential:{credential_name}", "secret-token"
+
+        async def authorization_valid(
+            self, *, credential_id: str, character_id: int
+        ) -> bool:
+            return True
+
     monkeypatch.setattr(run_command, "EveAuthManagerAdapter", Auth, raising=False)
     result = runner.invoke(
         app,
@@ -763,6 +776,19 @@ def test_streamed_authorization_is_initialized_when_needed(
             self, *, credential_name: str, character_id: int
         ) -> str | None:
             return "secret-token"
+
+        async def lookup_credential_id(self, *, credential_name: str) -> str | None:
+            return f"credential:{credential_name}"
+
+        async def lookup_authorization(
+            self, *, credential_name: str, character_id: int
+        ) -> tuple[str, str] | None:
+            return f"credential:{credential_name}", "secret-token"
+
+        async def authorization_valid(
+            self, *, credential_id: str, character_id: int
+        ) -> bool:
+            return True
 
     monkeypatch.setattr(run_command, "EveAuthManagerAdapter", Auth)
     result = runner.invoke(

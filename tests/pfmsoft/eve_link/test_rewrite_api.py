@@ -164,6 +164,9 @@ class _FakeAuth:
             return None
         return f"credential:{credential_name}", self.token
 
+    async def lookup_credential_id(self, *, credential_name: str) -> str | None:
+        return f"credential:{credential_name}"
+
     async def authorization_valid(
         self, *, credential_id: str, character_id: int
     ) -> bool:
@@ -2448,6 +2451,7 @@ def test_authorized_requests_do_not_share_public_or_other_character_cache(
     async def scenario() -> None:
         transport = _FakeTransport()
         cache = _MemoryCache()
+        auth = _FakeAuth()
         eve_link = EveLink(
             settings=EveLinkSettings(
                 application_directory=tmp_path,
@@ -2455,7 +2459,7 @@ def test_authorized_requests_do_not_share_public_or_other_character_cache(
                 logging=LoggingSettings(),
             ),
             transport=transport,
-            auth=_FakeAuth(),
+            auth=auth,
             cache=cache,
         )
         requests = [
@@ -2491,6 +2495,7 @@ def test_authorized_get_reuses_only_its_partitioned_cache_entry(tmp_path: Path) 
     async def scenario() -> None:
         transport = _FakeTransport()
         cache = _MemoryCache()
+        auth = _FakeAuth()
         eve_link = EveLink(
             settings=EveLinkSettings(
                 application_directory=tmp_path,
@@ -2498,7 +2503,7 @@ def test_authorized_get_reuses_only_its_partitioned_cache_entry(tmp_path: Path) 
                 logging=LoggingSettings(),
             ),
             transport=transport,
-            auth=_FakeAuth(),
+            auth=auth,
             cache=cache,
         )
         request = EsiRequest(
@@ -2512,6 +2517,7 @@ def test_authorized_get_reuses_only_its_partitioned_cache_entry(tmp_path: Path) 
         assert isinstance(second.result, EsiSuccess)
         assert second.result.cache_status == "hit"
         assert len(transport.requests) == 1
+        assert auth.calls == [("primary", 7)]
         assert list(cache.values) == [
             "eve-link:http:GET:https://esi.evetech.net/latest/GetStatus:"
             "credential:credential:primary:character:7"

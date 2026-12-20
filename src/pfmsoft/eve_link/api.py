@@ -1492,14 +1492,10 @@ class EveLink:
                 )
             try:
                 if isinstance(self._auth, IdentifiedAuthBackend):
-                    resolved = await self._auth.lookup_authorization(
+                    credential_id = await self._auth.lookup_credential_id(
                         credential_name=authorization.credential_name,
-                        character_id=authorization.character_id,
                     )
-                    if resolved is None:
-                        token = None
-                    else:
-                        credential_id, token = resolved
+                    token = None
                 else:
                     token = await self._auth.lookup_token(
                         credential_name=authorization.credential_name,
@@ -1516,7 +1512,7 @@ class EveLink:
                         )
                     ),
                 )
-            if not isinstance(token, str) or not token:
+            if not isinstance(token, str) and credential_id is None:
                 return EsiResult(
                     input_index=input_index,
                     request=safe_request,
@@ -1527,16 +1523,17 @@ class EveLink:
                         )
                     ),
                 )
-            http_request = HttpRequest(
-                method=http_request.method,
-                url=http_request.url,
-                headers={
-                    **http_request.headers,
-                    "Authorization": f"Bearer {token}",
-                },
-                query=http_request.query,
-                body=http_request.body,
-            )
+            if isinstance(token, str) and token:
+                http_request = HttpRequest(
+                    method=http_request.method,
+                    url=http_request.url,
+                    headers={
+                        **http_request.headers,
+                        "Authorization": f"Bearer {token}",
+                    },
+                    query=http_request.query,
+                    body=http_request.body,
+                )
         # Protected responses need a resolved credential ID in their cache key.
         cache = self._cache if http_request.method == "GET" else None
         if authorized and credential_id is None:
@@ -1627,6 +1624,60 @@ class EveLink:
                             )
                             has_validators = True
             if response is None:
+                if isinstance(authorization, EsiAuthorization) and isinstance(
+                    self._auth, IdentifiedAuthBackend
+                ):
+                    try:
+                        resolved = await self._auth.lookup_authorization(
+                            credential_name=authorization.credential_name,
+                            character_id=authorization.character_id,
+                        )
+                    except Exception:
+                        return EsiResult(
+                            input_index=input_index,
+                            request=safe_request,
+                            result=EsiFailure(
+                                error=EsiError(
+                                    code="auth_error",
+                                    message=(
+                                        "Unable to obtain authorization from backend"
+                                    ),
+                                )
+                            ),
+                        )
+                    if resolved is None:
+                        return EsiResult(
+                            input_index=input_index,
+                            request=safe_request,
+                            result=EsiFailure(
+                                error=EsiError(
+                                    code="auth_error",
+                                    message=(
+                                        "Authorization backend returned no usable token"
+                                    ),
+                                )
+                            ),
+                        )
+                    resolved_id, token = resolved
+                    if credential_id != resolved_id:
+                        return EsiResult(
+                            input_index=input_index,
+                            request=safe_request,
+                            result=EsiFailure(
+                                error=EsiError(
+                                    code="auth_error",
+                                    message="Credential identity changed during request",
+                                )
+                            ),
+                        )
+                    http_request = msgspec.structs.replace(
+                        http_request,
+                        headers={
+                            **http_request.headers,
+                            "Authorization": f"Bearer {token}",
+                        },
+                    )
+                    conditional_request = http_request
                 identity = (
                     f"character:{authorization.character_id}"
                     if isinstance(authorization, EsiAuthorization)

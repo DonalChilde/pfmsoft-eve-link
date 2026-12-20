@@ -92,6 +92,20 @@ class EveAuthManagerAdapter:
             )
         return credential_id, token
 
+    async def lookup_credential_id(self, *, credential_name: str) -> str | None:
+        """Resolve a stored credential ID without requesting a token."""
+        try:
+            credential = await run_blocking(
+                "resolving authorization identity",
+                self._manager.get_credential,
+                credential_name=credential_name,
+            )
+        except Exception as error:
+            raise AuthBackendError(
+                f"Unable to resolve credential identity {credential_name!r}: {error}"
+            ) from error
+        return str(credential.credential_id)
+
     async def authorization_valid(
         self, *, credential_id: str, character_id: int
     ) -> bool:

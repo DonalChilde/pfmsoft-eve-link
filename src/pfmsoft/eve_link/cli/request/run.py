@@ -76,6 +76,32 @@ class _LazyCliAuth:
             credential_name=credential_name, character_id=character_id
         )
 
+    async def lookup_credential_id(self, *, credential_name: str) -> str | None:
+        self.prepare()
+        if self._adapter is None:
+            raise RuntimeError("Authentication backend was not initialized")
+        return await self._adapter.lookup_credential_id(credential_name=credential_name)
+
+    async def lookup_authorization(
+        self, *, credential_name: str, character_id: int
+    ) -> tuple[str, str] | None:
+        self.prepare()
+        if self._adapter is None:
+            raise RuntimeError("Authentication backend was not initialized")
+        return await self._adapter.lookup_authorization(
+            credential_name=credential_name, character_id=character_id
+        )
+
+    async def authorization_valid(
+        self, *, credential_id: str, character_id: int
+    ) -> bool:
+        self.prepare()
+        if self._adapter is None:
+            raise RuntimeError("Authentication backend was not initialized")
+        return await self._adapter.authorization_valid(
+            credential_id=credential_id, character_id=character_id
+        )
+
 
 class _LazyCliRateLimit:
     """Open rate state only when a request needs network admission."""
