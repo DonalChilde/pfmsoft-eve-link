@@ -2013,6 +2013,42 @@ def test_facade_initializes_schemas_from_provider(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_facade_does_not_refresh_after_schema_storage_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Schema storage errors are reported rather than replaced by network refresh."""
+
+    async def scenario() -> None:
+        provider = SchemaProvider(cache_directory=tmp_path / "schemas")
+        refreshed = False
+
+        async def fail_initialize() -> SchemaSelection:
+            raise OSError("schema cache is unreadable")
+
+        async def unexpected_refresh(transport: object) -> tuple[str, ...]:
+            nonlocal refreshed
+            refreshed = True
+            return ()
+
+        monkeypatch.setattr(provider, "initialize", fail_initialize)
+        monkeypatch.setattr(provider, "refresh", unexpected_refresh)
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            schema_provider=provider,
+        )
+
+        with pytest.raises(OSError, match="unreadable"):
+            await eve_link.initialize_schemas()
+        assert not refreshed
+
+    asyncio.run(scenario())
+
+
 def test_run_stream_accepts_async_iterable(tmp_path: Path) -> None:
     """Single and streamed collection inputs use the same public workflow."""
 

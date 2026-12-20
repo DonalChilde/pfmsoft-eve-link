@@ -45,7 +45,7 @@ from pfmsoft.eve_link.request_decoding import sanitize_submitted
 from pfmsoft.eve_link.request_runtime import build_runtime_http_request
 from pfmsoft.eve_link.schema.operation_index import OperationIndex
 from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
-from pfmsoft.eve_link.schema_provider import SchemaProvider
+from pfmsoft.eve_link.schema_provider import SchemaCacheEmptyError, SchemaProvider
 from pfmsoft.eve_link.schema_selection import SchemaSelection, SchemaSelectionError
 
 _END = object()
@@ -382,7 +382,7 @@ class EveLink:
             raise RuntimeError("No schema provider is configured")
         try:
             selection = await self._schema_provider.initialize()
-        except Exception:
+        except SchemaCacheEmptyError:
             await self._schema_provider.refresh(self._transport)
             selection = await self._schema_provider.initialize()
         self._schema_selection = selection
