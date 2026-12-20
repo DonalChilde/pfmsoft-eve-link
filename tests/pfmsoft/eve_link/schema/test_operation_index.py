@@ -102,6 +102,26 @@ def test_index_rejects_malformed_rate_limit_metadata(metadata: object) -> None:
         build_operation_index(schema)
 
 
+def test_index_rejects_unresolved_request_body_reference() -> None:
+    """A broken request-body reference cannot become an unvalidated body."""
+    schema = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/mail/": {
+                "post": {
+                    "operationId": "PostMail",
+                    "requestBody": {"$ref": "#/components/requestBodies/Missing"},
+                    "responses": {"200": {"description": "ok"}},
+                }
+            }
+        },
+    }
+
+    with pytest.raises(SchemaIndexError, match="request body"):
+        build_operation_index(schema)
+
+
 def _schema() -> dict[str, object]:
     return {
         "openapi": "3.0.3",
@@ -117,6 +137,13 @@ def _schema() -> dict[str, object]:
                     "requestBody": {"$ref": "#/components/requestBodies/Notes"},
                 }
             },
+        },
+        "components": {
+            "requestBodies": {
+                "Notes": {
+                    "content": {"application/json": {"schema": {"type": "string"}}}
+                }
+            }
         },
     }
 
@@ -136,6 +163,7 @@ def test_index_pins_operation_identity_and_schema_date() -> None:
         operation_id="PostNotes",
         method="POST",
         path="/characters/{character_id}/notes/",
+        request_body_schema={"type": "string"},
     )
     assert index.operations.get("missing") is None
     mutable_operations = cast(MutableMapping[str, OperationIdentity], index.operations)

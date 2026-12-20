@@ -358,21 +358,22 @@ def _request_body_schema(
 ) -> Mapping[str, FrozenJson] | None:
     try:
         resolved = resolve_reference_object(root, value=request_body)
-    except SchemaReferenceError:
-        return None
-    content = resolved.get("content")
-    if not isinstance(content, Mapping):
-        raise SchemaIndexError("Invalid request body content")
-    media = content.get("application/json")
-    if media is None:
-        return None
-    if not isinstance(media, Mapping) or "schema" not in media:
-        raise SchemaIndexError("Invalid application/json request body schema")
-    return _freeze_schema(
-        cast(
-            Mapping[str, object], resolve_reference_object(root, value=media["schema"])
+        content = resolved.get("content")
+        if not isinstance(content, Mapping):
+            raise SchemaIndexError("Invalid request body content")
+        media = content.get("application/json")
+        if media is None:
+            return None
+        if not isinstance(media, Mapping) or "schema" not in media:
+            raise SchemaIndexError("Invalid application/json request body schema")
+        return _freeze_schema(
+            cast(
+                Mapping[str, object],
+                resolve_reference_object(root, value=media["schema"]),
+            )
         )
-    )
+    except SchemaReferenceError as error:
+        raise SchemaIndexError("Invalid request body reference") from error
 
 
 def build_operation_index(schema: object) -> OperationIndex:
