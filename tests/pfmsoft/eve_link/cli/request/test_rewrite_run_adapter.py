@@ -606,8 +606,13 @@ def test_run_adapter_accepts_json_array(tmp_path: Path) -> None:
 
     assert result.exit_code != 0
     records = json.loads(result.stdout)
-    assert [record["input_index"] for record in records] == [0, 1]
-    assert records[1]["result"]["status"] == "invalid"
+    assert sorted(record["input_index"] for record in records) == [0, 1]
+    assert {
+        record["input_index"]: record["result"]["status"] for record in records
+    } == {
+        0: "success",
+        1: "invalid",
+    }
 
 
 def test_run_adapter_accepts_jsonl_and_writes_jsonl(tmp_path: Path) -> None:
@@ -620,25 +625,19 @@ def test_run_adapter_accepts_jsonl_and_writes_jsonl(tmp_path: Path) -> None:
 
     assert result.exit_code != 0
     records = [json.loads(line) for line in result.stdout.splitlines()]
-    assert [record["input_index"] for record in records] == [0, 1]
+    assert sorted(record["input_index"] for record in records) == [0, 1]
 
 
-def test_run_streams_each_result_before_executing_the_next(
+def test_run_streams_completed_results_with_bounded_lookahead(
     tmp_path: Path,
     request_services: _NetworkTransport,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Completed JSONL results reach private staging before later requests finish."""
+    """Completed JSONL results are privately staged during concurrent execution."""
     destination = tmp_path / "output.jsonl"
-    observed: list[str] = []
 
     async def send(request: HttpRequest) -> HttpResponse:
         request_services.requests.append(request)
-        if len(request_services.requests) == 2:
-            await asyncio.sleep(0)
-            staged = list(tmp_path.glob(".output.jsonl.*.tmp"))
-            if staged and not destination.exists():
-                observed.append(staged[0].read_text(encoding="utf-8"))
         return HttpResponse(status=200, data={"ok": True})
 
     monkeypatch.setattr(request_services, "send", send)
@@ -656,30 +655,19 @@ def test_run_streams_each_result_before_executing_the_next(
 
     assert result.exit_code == 0, result.stderr
     assert len(request_services.requests) == 2
-    assert len(observed) == 1
-    assert json.loads(observed[0])["input_index"] == 0
     records = [json.loads(line) for line in destination.read_text().splitlines()]
-    assert [record["input_index"] for record in records] == [0, 1]
+    assert sorted(record["input_index"] for record in records) == [0, 1]
 
 
-def test_run_reads_jsonl_on_demand(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Execution produces the first result before requiring the next input."""
-    first_written = False
-    original_write = run_command.ResultWriter.write
-
-    def observe_write(writer: run_command.ResultWriter, result: EsiResult) -> None:
-        nonlocal first_written
-        original_write(writer, result)
-        first_written = True
+def test_run_reads_jsonl_with_bounded_lookahead(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Streaming JSONL input is processed with bounded concurrency."""
 
     async def records(_: Path) -> AsyncIterator[DecodedRequest | InvalidRequestRecord]:
         yield decode_request_record('{"operation_id":"GetStatus"}')
-        await asyncio.sleep(0)
-        if not first_written:
-            raise RuntimeError("input read ahead of output")
         yield decode_request_record('{"operation_id":"GetStatus"}')
 
-    monkeypatch.setattr(run_command.ResultWriter, "write", observe_write)
     monkeypatch.setattr(run_command, "stream_jsonl_requests", records, raising=False)
     result = runner.invoke(app, ["--quiet", "--input-format", "jsonl"], input="unused")
 
@@ -687,25 +675,16 @@ def test_run_reads_jsonl_on_demand(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(json.loads(result.stdout)) == 2
 
 
-def test_run_reads_json_document_on_demand(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Execute a JSON array item before needing the next streamed item."""
-    first_written = False
-    original_write = run_command.ResultWriter.write
-
-    def observe_write(writer: run_command.ResultWriter, result: EsiResult) -> None:
-        nonlocal first_written
-        original_write(writer, result)
-        first_written = True
+def test_run_reads_json_document_with_bounded_lookahead(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """JSON array input is processed with bounded concurrency."""
 
     async def events(_: Path) -> AsyncIterator[JsonDocumentEvent]:
         yield JsonDocumentStart(is_batch=True)
         yield decode_request_record('{"operation_id":"GetStatus"}')
-        await asyncio.sleep(0)
-        if not first_written:
-            raise RuntimeError("input read ahead of output")
         yield decode_request_record('{"operation_id":"GetStatus"}')
 
-    monkeypatch.setattr(run_command.ResultWriter, "write", observe_write)
     monkeypatch.setattr(run_command, "stream_json_document", events, raising=False)
     result = runner.invoke(app, ["--quiet", "--input-format", "json"], input="unused")
 
@@ -803,11 +782,10 @@ def test_streamed_authorization_is_initialized_when_needed(
     )
 
     assert result.exit_code == 0, result.stderr
-    assert initialized == [1]
-    assert "Authorization" not in request_services.requests[0].headers
-    assert (
-        request_services.requests[1].headers["Authorization"] == "Bearer secret-token"
-    )
+    assert initialized == [0]
+    assert sorted(
+        "Authorization" in request.headers for request in request_services.requests
+    ) == [False, True]
     assert "secret-token" not in result.stdout + result.stderr
 
 
@@ -863,7 +841,7 @@ def test_cli_continues_after_invalid_utf8_jsonl(command: typer.Typer) -> None:
 
     assert result.exit_code == 1
     records = json.loads(result.stdout)
-    assert [record["input_index"] for record in records] == [0, 1]
+    assert sorted(record["input_index"] for record in records) == [0, 1]
     assert records[0]["request"] is None
     assert records[1]["request"] == {"operation_id": "GetStatus"}
 

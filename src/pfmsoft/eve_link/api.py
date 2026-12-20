@@ -84,6 +84,11 @@ from pfmsoft.eve_link.schema_selection import SchemaSelection, SchemaSelectionEr
 _END = object()
 _LOGGER = logging.getLogger(__name__)
 
+
+class _InputSourceFailure(Exception):
+    """Preserve a source exception while active requests finish."""
+
+
 type RequestInput = (
     EsiRequest | Mapping[str, Any] | DecodedRequest | InvalidRequestRecord
 )
@@ -915,20 +920,24 @@ class EveLink:
         rate_limit_429_count = 0
         cumulative_wait = 0.0
         active: dict[asyncio.Task[EsiResult], tuple[object, int]] = {}
-        streamed = isinstance(input_value, AsyncIterable)
 
         async def submitted_items() -> AsyncIterator[object]:
-            if isinstance(
-                input_value,
-                (EsiRequest, Mapping, DecodedRequest, InvalidRequestRecord),
-            ):
-                yield input_value
-            elif isinstance(input_value, AsyncIterable):
-                async for submitted in input_value:
-                    yield submitted
-            else:
-                for submitted in input_value:
-                    yield submitted
+            try:
+                if isinstance(
+                    input_value,
+                    (EsiRequest, Mapping, DecodedRequest, InvalidRequestRecord),
+                ):
+                    yield input_value
+                elif isinstance(input_value, AsyncIterable):
+                    async for submitted in input_value:
+                        yield submitted
+                else:
+                    for submitted in input_value:
+                        yield submitted
+            except Exception as error:
+                raise _InputSourceFailure(
+                    str(error) or error.__class__.__name__
+                ) from error
 
         async def execute(submitted: object, input_index: int) -> EsiResult:
             job._set_request_outcome(False)
@@ -990,12 +999,18 @@ class EveLink:
                 submission_limit = min(
                     self.settings.scheduler.max_in_flight, result_limit + 1
                 )
-                if streamed:
-                    submission_limit = 1
                 if len(active) >= submission_limit:
                     await drain_one()
             while active:
                 await drain_one()
+        except _InputSourceFailure as error:
+            job.error = EsiError(
+                code="job_error",
+                message=str(error),
+            )
+            job._progress = msgspec.structs.replace(job._progress, state="failed")
+            await asyncio.gather(*active, return_exceptions=True)
+            active.clear()
         except asyncio.CancelledError as error:
             if isinstance(error, BlockingOperationCancelled):
                 job.error = EsiError(code="backend_error", message=str(error))

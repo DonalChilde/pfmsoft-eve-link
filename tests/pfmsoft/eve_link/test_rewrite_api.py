@@ -1266,6 +1266,57 @@ def test_single_batch_executes_independent_requests_concurrently(
     asyncio.run(scenario())
 
 
+def test_async_stream_uses_bounded_concurrent_lookahead(tmp_path: Path) -> None:
+    """Async input is read ahead only within the scheduler's concurrency bound."""
+
+    async def scenario() -> None:
+        release = asyncio.Event()
+        entered = asyncio.Event()
+        consumed = 0
+
+        class BlockingTransport(_FakeTransport):
+            def __init__(self) -> None:
+                super().__init__()
+                self.active = 0
+                self.maximum = 0
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.active += 1
+                self.maximum = max(self.maximum, self.active)
+                if self.maximum == 2:
+                    entered.set()
+                await release.wait()
+                self.active -= 1
+                return await super().send(request)
+
+        async def source() -> AsyncIterator[EsiRequest]:
+            nonlocal consumed
+            for index in range(5):
+                consumed += 1
+                yield EsiRequest(operation_id=f"Operation{index}")
+
+        transport = BlockingTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(max_in_flight=2, starts_per_minute=6000),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+        )
+        job = eve_link.run(source())
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        await asyncio.sleep(0.02)
+        assert consumed == 2
+        assert transport.maximum == 2
+        release.set()
+        results = [result async for result in job.results()]
+
+        assert sorted(result.input_index for result in results) == list(range(5))
+
+    asyncio.run(scenario())
+
+
 def test_cancel_during_start_pacing_releases_unsent_reservation(
     tmp_path: Path,
 ) -> None:
