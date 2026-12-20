@@ -52,7 +52,7 @@ build:
 # Run type checks with typer
 ty-check:
     @echo "Running type checks..."
-    ty check src tests
+    uv run ty check src/ tests/
 
 
 # Reproduce the GitHub CI checks
