@@ -31,6 +31,15 @@ class CacheBackendError(EveLinkError):
     """Report an explicit disk-cache storage failure."""
 
 
+class CacheInvalidationError(CacheBackendError):
+    """Report invalidation failure after a received mutation response."""
+
+    def __init__(self, message: str, *, http_status: int) -> None:
+        """Preserve the status of the response that triggered invalidation."""
+        super().__init__(message)
+        self.http_status = http_status
+
+
 class CachedHttpResponse(msgspec.Struct, kw_only=True, frozen=True):
     """Typed HTTP response entry stored by the disk cache."""
 
@@ -280,7 +289,7 @@ class DiskCacheBackend:
                         self._cache.delete(owner_key)
                     self._cache.delete(index_key)
                 for key in self._cache.iterkeys(prefix="http:"):
-                    if isinstance(key, str) and key.endswith(f":{target_uri}"):
+                    if key.endswith(f":{target_uri}"):
                         self._cache.delete(key)
 
         try:

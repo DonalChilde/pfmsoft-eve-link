@@ -2191,7 +2191,8 @@ Verified implemented and tested:
   and complete staged refresh remain unfinished;
 - diskcache-oxide HTTP/rate-limit adapters and transactional versioned cache
   publication; the HTTP adapter supports durable target-generation fences and
-  atomic indexed invalidation, but the facade does not yet use them;
+  atomic indexed invalidation; the facade uses these with compatible caches and
+  retries GETs after publication conflicts, while CLI cache wiring remains pending;
 - facade cache hits now require verifiable freshness; no-store responses are not
   retained, stale responses are fetched again without conditional revalidation,
   and unrepresentable freshness values are logged and bypass caching;

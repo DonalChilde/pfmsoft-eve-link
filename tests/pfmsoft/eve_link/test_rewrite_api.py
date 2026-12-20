@@ -15,7 +15,7 @@ from pfmsoft.eve_link.configuration import (
     SchedulerSettings,
 )
 from pfmsoft.eve_link.errors import EveLinkJobError
-from pfmsoft.eve_link.http import HttpBackendError
+from pfmsoft.eve_link.http import DiskCacheBackend, HttpBackendError
 from pfmsoft.eve_link.models import (
     EsiAuthorization,
     EsiFailure,
@@ -1557,8 +1557,8 @@ def test_invalid_authorization_header_is_redacted_from_results(
     asyncio.run(scenario())
 
 
-def test_state_changing_requests_do_not_use_response_cache(tmp_path: Path) -> None:
-    """Repeated POST requests must each reach the transport."""
+def test_state_changes_require_invalidation_capable_cache(tmp_path: Path) -> None:
+    """A mutation cannot bypass invalidation when the cache lacks that capability."""
 
     async def scenario() -> None:
         transport = _FakeTransport()
@@ -1593,8 +1593,63 @@ def test_state_changing_requests_do_not_use_response_cache(tmp_path: Path) -> No
         ]
 
         assert len(results) == 2
-        assert len(transport.requests) == 2
+        assert transport.requests == []
         assert not cache.values
+        assert all(isinstance(item.result, EsiFailure) for item in results)
+        assert all(item.result.error.code == "cache_error" for item in results)
+
+    asyncio.run(scenario())
+
+
+def test_invalidation_failure_preserves_success_status_and_unknown_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed post-response invalidation cannot turn the mutation into success."""
+
+    async def scenario() -> None:
+        cache = DiskCacheBackend(directory=tmp_path / "cache")
+
+        async def fail_invalidation(target_uri: str) -> None:
+            raise OSError("cache unavailable")
+
+        monkeypatch.setattr(cache, "invalidate_target", fail_invalidation)
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/status": {
+                        "post": {
+                            "operationId": "PostStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            schema_index=index,
+            cache=cache,
+        )
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="PostStatus")
+            ).results()
+        ]
+        assert len(transport.requests) == 1
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.code == "cache_error"
+        assert results[0].result.error.http_status == 200
+        assert results[0].result.error.outcome_unknown is True
+        await cache.close()
 
     asyncio.run(scenario())
 
@@ -1647,6 +1702,229 @@ def test_state_change_transport_failure_retains_outcome_information(
         assert results[0].result.error.http_status == (
             status if status is not None else msgspec.UNSET
         )
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("status", [204, 302, 201])
+def test_state_change_invalidates_cached_target_after_received_response(
+    tmp_path: Path, status: int
+) -> None:
+    """Successes and response-processing errors invalidate the same target URI."""
+
+    async def scenario() -> None:
+        class MutatingTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                if request.method == "POST":
+                    if status != 204:
+                        raise HttpBackendError("bad response", http_status=status)
+                    return HttpResponse(status=204, data=None, headers={})
+                return HttpResponse(
+                    status=200,
+                    data={"reads": sum(item.method == "GET" for item in self.requests)},
+                    headers={"cache-control": "max-age=60"},
+                )
+
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/status": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        },
+                        "post": {
+                            "operationId": "PostStatus",
+                            "responses": {"204": {"description": "ok"}},
+                        },
+                    }
+                },
+            }
+        )
+        transport = MutatingTransport()
+        cache = DiskCacheBackend(directory=tmp_path / "response-cache")
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            schema_index=index,
+            cache=cache,
+        )
+        read = EsiRequest(operation_id="GetStatus")
+        first = [result async for result in eve_link.run(read).results()]
+        cached = [result async for result in eve_link.run(read).results()]
+        mutation = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="PostStatus")
+            ).results()
+        ]
+        second = [result async for result in eve_link.run(read).results()]
+
+        assert isinstance(first[0].result, EsiSuccess)
+        assert isinstance(cached[0].result, EsiSuccess)
+        assert cached[0].result.cache_status == "hit"
+        assert isinstance(second[0].result, EsiSuccess)
+        assert second[0].result.data == {"reads": 2}
+        assert [item.method for item in transport.requests] == ["GET", "POST", "GET"]
+        if status != 204:
+            assert isinstance(mutation[0].result, EsiFailure)
+            assert mutation[0].result.error.http_status == status
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
+def test_concurrent_mutation_prevents_old_fetch_publication(tmp_path: Path) -> None:
+    """A GET started before invalidation cannot repopulate stale data afterward."""
+
+    async def scenario() -> None:
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        class RacingTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                if request.method == "POST":
+                    return HttpResponse(status=204, data=None, headers={})
+                started.set()
+                await release.wait()
+                return HttpResponse(
+                    status=200,
+                    data={"read": sum(item.method == "GET" for item in self.requests)},
+                    headers={"cache-control": "max-age=60"},
+                )
+
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/status": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        },
+                        "post": {
+                            "operationId": "PostStatus",
+                            "responses": {"204": {"description": "ok"}},
+                        },
+                    }
+                },
+            }
+        )
+        transport = RacingTransport()
+        cache = DiskCacheBackend(directory=tmp_path / "cache-race")
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            schema_index=index,
+            cache=cache,
+        )
+        read = eve_link.run(EsiRequest(operation_id="GetStatus"))
+        await started.wait()
+        mutation = eve_link.run(EsiRequest(operation_id="PostStatus"))
+        mutation_results = [result async for result in mutation.results()]
+        release.set()
+        read_results = [result async for result in read.results()]
+
+        assert isinstance(mutation_results[0].result, EsiSuccess)
+        assert isinstance(read_results[0].result, EsiSuccess)
+        assert read_results[0].result.data == {"read": 2}
+        assert [item.method for item in transport.requests] == ["GET", "POST", "GET"]
+        from pfmsoft.eve_link.request_runtime import build_runtime_http_request
+
+        key = build_runtime_http_request(
+            EsiRequest(operation_id="GetStatus"), index=index
+        ).cache_key
+        entry = await cache.get(key)
+        assert entry is not None
+        assert entry.data == {"read": 2}
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
+def test_mutation_invalidates_only_matching_query_target(tmp_path: Path) -> None:
+    """Query values are part of the target URI used for invalidation."""
+
+    async def scenario() -> None:
+        parameter = {
+            "name": "filter",
+            "in": "query",
+            "schema": {"type": "string"},
+        }
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/status": {
+                        method: {
+                            "operationId": operation,
+                            "parameters": [parameter],
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                        for method, operation in (
+                            ("get", "GetStatus"),
+                            ("post", "PostStatus"),
+                        )
+                    }
+                },
+            }
+        )
+        transport = _FakeTransport()
+        cache = DiskCacheBackend(directory=tmp_path / "query-cache")
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            schema_index=index,
+            cache=cache,
+        )
+
+        async def submit(operation: str, query: str) -> EsiResult:
+            results = [
+                result
+                async for result in eve_link.run(
+                    EsiRequest(
+                        operation_id=operation,
+                        query_parameters={"filter": query},
+                    )
+                ).results()
+            ]
+            return results[0]
+
+        for value in ("a /+", "different"):
+            assert isinstance((await submit("GetStatus", value)).result, EsiSuccess)
+        assert isinstance((await submit("PostStatus", "a /+")).result, EsiSuccess)
+        other = await submit("GetStatus", "different")
+        target = await submit("GetStatus", "a /+")
+
+        assert isinstance(other.result, EsiSuccess)
+        assert other.result.cache_status == "hit"
+        assert isinstance(target.result, EsiSuccess)
+        assert target.result.cache_status == "refreshed"
+        assert [item.method for item in transport.requests] == [
+            "GET",
+            "GET",
+            "POST",
+            "GET",
+        ]
+        await cache.close()
 
     asyncio.run(scenario())
 

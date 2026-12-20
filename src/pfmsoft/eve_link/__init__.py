@@ -43,6 +43,7 @@ from pfmsoft.eve_link.progress import ProgressSnapshot
 from pfmsoft.eve_link.protocols import (
     AuthBackend,
     CacheBackend,
+    FencedCacheBackend,
     HttpRequest,
     HttpResponse,
     HttpTransport,
@@ -90,6 +91,7 @@ __all__ = [
     "HttpResponse",
     "HttpTransport",
     "CacheBackend",
+    "FencedCacheBackend",
     "AuthBackend",
     "PaginationBackend",
     "RateLimitBackend",

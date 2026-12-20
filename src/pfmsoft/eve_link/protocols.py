@@ -54,6 +54,33 @@ class CacheBackend(Protocol):
 
 
 @runtime_checkable
+class FencedCacheBackend(CacheBackend, Protocol):
+    """Cache supporting atomic target invalidation and versioned publication."""
+
+    async def target_generation(self, target_uri: str) -> str | None:
+        """Return the current generation for an exact target URI."""
+
+    async def set_if_version(
+        self,
+        key: str,
+        value: object,
+        *,
+        expected_version: str | None,
+        target_uri: str | None = None,
+        expected_generation: str | None = None,
+    ) -> bool:
+        """Publish only if the expected entry and target generation are unchanged."""
+
+    async def delete_if_version(
+        self, key: str, *, expected_version: str | None
+    ) -> bool:
+        """Remove an entry only if its version is unchanged."""
+
+    async def invalidate_target(self, target_uri: str) -> None:
+        """Atomically invalidate all variants and advance the target generation."""
+
+
+@runtime_checkable
 class AuthBackend(Protocol):
     """Replaceable authentication lookup boundary."""
 

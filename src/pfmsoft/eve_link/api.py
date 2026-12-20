@@ -2,6 +2,7 @@
 
 import asyncio
 import random
+import uuid
 from collections.abc import AsyncIterable, AsyncIterator, Iterable, Mapping
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
@@ -15,6 +16,7 @@ from pfmsoft.eve_link.errors import EveLinkError, EveLinkJobError
 from pfmsoft.eve_link.http import (
     CacheBackendError,
     CachedHttpResponse,
+    CacheInvalidationError,
     HttpBackendError,
     evaluate_http_cache_policy,
 )
@@ -35,6 +37,7 @@ from pfmsoft.eve_link.progress import ProgressSnapshot
 from pfmsoft.eve_link.protocols import (
     AuthBackend,
     CacheBackend,
+    FencedCacheBackend,
     HttpRequest,
     HttpResponse,
     HttpTransport,
@@ -43,7 +46,7 @@ from pfmsoft.eve_link.protocols import (
 )
 from pfmsoft.eve_link.redaction import redact_server_error
 from pfmsoft.eve_link.request_decoding import sanitize_submitted
-from pfmsoft.eve_link.request_runtime import build_runtime_http_request
+from pfmsoft.eve_link.request_runtime import build_runtime_http_request, target_uri
 from pfmsoft.eve_link.schema.operation_index import OperationIndex
 from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
 from pfmsoft.eve_link.schema_provider import SchemaCacheEmptyError, SchemaProvider
@@ -331,7 +334,11 @@ class EveLinkJob:
 
 
 class EveLink:
-    """Public rewrite facade bound to one event loop."""
+    """Public rewrite facade bound to one event loop.
+
+    A configured cache must implement FencedCacheBackend for state-changing
+    requests, so successful mutations can invalidate cached target variants.
+    """
 
     def __init__(
         self,
@@ -850,12 +857,36 @@ class EveLink:
                 "OPTIONS",
                 "TRACE",
             }
-        response = await self._transport.send(http_request)
+        try:
+            response = await self._transport.send(http_request)
+        except HttpBackendError as error:
+            if error.http_status is not None:
+                await self._invalidate_after_response(http_request, error.http_status)
+            raise
+        await self._invalidate_after_response(http_request, response.status)
         if job is not None:
             job._outcome_unknown = False
         if reservation is not None and self._rate_limit is not None:
             await self._rate_limit.release(reservation)
         return response
+
+    async def _invalidate_after_response(
+        self, request: HttpRequest, status: int
+    ) -> None:
+        cache = self._cache
+        if (
+            request.method in {"GET", "HEAD", "OPTIONS", "TRACE"}
+            or not 200 <= status < 400
+            or not isinstance(cache, FencedCacheBackend)
+        ):
+            return
+        try:
+            await cache.invalidate_target(target_uri(request))
+        except Exception as error:
+            raise CacheInvalidationError(
+                f"Unable to invalidate response cache after HTTP {status}: {error}",
+                http_status=status,
+            ) from error
 
     async def _execute_one(
         self,
@@ -863,6 +894,8 @@ class EveLink:
         input_index: int,
         *,
         job: EveLinkJob | None = None,
+        cache_conflicts: int = 0,
+        pinned_index: OperationIndex | None = None,
     ) -> EsiResult:
         try:
             if isinstance(submitted, EsiRequest):
@@ -885,7 +918,11 @@ class EveLink:
         safe_request = sanitize_submitted(msgspec.to_builtins(request))
         operation_id = request.operation_id
         try:
-            selected_index = self._select_request_schema(request, job=job)
+            selected_index = (
+                pinned_index
+                if pinned_index is not None
+                else self._select_request_schema(request, job=job)
+            )
         except SchemaSelectionError as error:
             return EsiResult(
                 input_index=input_index,
@@ -929,6 +966,33 @@ class EveLink:
             selected_index is not None
             and selected_index.operations[operation_id].pagination == "x-pages"
         )
+        unsafe_method = http_request.method not in {"GET", "HEAD", "OPTIONS", "TRACE"}
+        if (
+            unsafe_method
+            and self._cache is not None
+            and not isinstance(self._cache, FencedCacheBackend)
+        ):
+            return EsiResult(
+                input_index=input_index,
+                request=safe_request,
+                result=EsiFailure(
+                    error=EsiError(
+                        code="cache_error",
+                        message="State-changing requests require a fenced cache",
+                    )
+                ),
+            )
+        if unsafe_method and declared_paginated:
+            return EsiResult(
+                input_index=input_index,
+                request=safe_request,
+                result=EsiFailure(
+                    error=EsiError(
+                        code="pagination_error",
+                        message="State-changing paginated requests are unsupported",
+                    )
+                ),
+            )
         authorization: object = request.authorization
         if not isinstance(authorization, (EsiAuthorization, msgspec.UnsetType)):
             return EsiResult(
@@ -999,11 +1063,25 @@ class EveLink:
             else None
         )
         started = asyncio.get_running_loop().time()
+        fenced_cache = cache if isinstance(cache, FencedCacheBackend) else None
+        generation: str | None = None
         try:
             cached: object | None = None
             response: HttpResponse | None = None
             if cache is not None:
+                if fenced_cache is not None:
+                    generation = await fenced_cache.target_generation(
+                        target_uri(http_request)
+                    )
                 cached = await cache.get(cache_key)
+                if (
+                    fenced_cache is not None
+                    and cached is not None
+                    and (
+                        not isinstance(cached, CachedHttpResponse) or not cached.version
+                    )
+                ):
+                    raise CacheBackendError("Cached response has no valid version")
                 if isinstance(cached, CachedHttpResponse):
                     cacheable, _, revalidate = evaluate_http_cache_policy(
                         cached.headers,
@@ -1101,7 +1179,7 @@ class EveLink:
                             else str(error) or error.__class__.__name__
                         ),
                         http_status=error.http_status
-                        if isinstance(error, HttpBackendError)
+                        if isinstance(error, (HttpBackendError, CacheInvalidationError))
                         and error.http_status is not None
                         else msgspec.UNSET,
                         server_error=None if code == "http_error" else msgspec.UNSET,
@@ -1250,11 +1328,50 @@ class EveLink:
                         received_at=received_at,
                         expires_at=expires_at,
                         page_count=response.page_count,
+                        version=str(uuid.uuid4()),
                     )
-                    await cache.set(cache_key, cache_entry)
+                    if fenced_cache is not None:
+                        published = await fenced_cache.set_if_version(
+                            cache_key,
+                            cache_entry,
+                            expected_version=cached.version
+                            if isinstance(cached, CachedHttpResponse)
+                            else None,
+                            target_uri=target_uri(http_request),
+                            expected_generation=generation,
+                        )
+                        if not published:
+                            if cache_conflicts < 2:
+                                return await self._execute_one(
+                                    submitted,
+                                    input_index,
+                                    job=job,
+                                    cache_conflicts=cache_conflicts + 1,
+                                    pinned_index=selected_index,
+                                )
+                            raise CacheBackendError("Cache publication conflict")
+                    else:
+                        await cache.set(cache_key, cache_entry)
                     cache_status = "refreshed"
                 elif cached is not None:
-                    await cache.delete(cache_key)
+                    if fenced_cache is not None and isinstance(
+                        cached, CachedHttpResponse
+                    ):
+                        removed = await fenced_cache.delete_if_version(
+                            cache_key, expected_version=cached.version
+                        )
+                        if not removed:
+                            if cache_conflicts < 2:
+                                return await self._execute_one(
+                                    submitted,
+                                    input_index,
+                                    job=job,
+                                    cache_conflicts=cache_conflicts + 1,
+                                    pinned_index=selected_index,
+                                )
+                            raise CacheBackendError("Cache removal conflict")
+                    else:
+                        await cache.delete(cache_key)
             except Exception as error:
                 return EsiResult(
                     input_index=input_index,
@@ -1263,6 +1380,7 @@ class EveLink:
                         error=EsiError(
                             code="cache_error",
                             message=str(error) or error.__class__.__name__,
+                            http_status=response.status,
                         )
                     ),
                 )

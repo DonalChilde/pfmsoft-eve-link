@@ -6,6 +6,7 @@ from typing import cast
 from urllib.parse import quote
 
 import msgspec
+from httpx2 import URL
 
 from pfmsoft.eve_link.models import EsiRequest
 from pfmsoft.eve_link.protocols import HttpRequest
@@ -37,6 +38,11 @@ class RuntimeHttpRequest:
     def query(self) -> dict[str, object]:
         """Return effective query values."""
         return self.http.query
+
+
+def target_uri(request: HttpRequest) -> str:
+    """Return the exact URL including query values used by the HTTP transport."""
+    return str(URL(request.url, params=request.query))
 
 
 def _parameter_value(
