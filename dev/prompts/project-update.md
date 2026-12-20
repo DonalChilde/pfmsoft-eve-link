@@ -2226,6 +2226,8 @@ Verified implemented and tested:
   they drain accepted results, finalize writable output, and exit 130;
 - streamed execution updates terminal-only progress per result; both commands report
   result warnings and failure summaries on stderr even in quiet mode;
+- job snapshots count accepted work immediately and completed results before output
+  delivery, including cancelled results in the completed and cancelled counts;
 - output format is inferred from `.json` or `.jsonl` destinations, defaults to JSON
   for stdout, and requires an explicit option for unrecognized filenames;
 - streamed jobs publish completed results after a later input failure;

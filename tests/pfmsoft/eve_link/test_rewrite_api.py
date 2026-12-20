@@ -990,6 +990,8 @@ def test_cancel_preserves_completed_results_under_backpressure(
             [EsiRequest(operation_id="one"), EsiRequest(operation_id="two")]
         )
         await second_finished.wait()
+        assert job.progress.accepted == 2
+        assert job.progress.completed == 2
         await asyncio.wait_for(job.cancel(), timeout=1)
 
         async def collect() -> list[EsiResult]:
@@ -1005,8 +1007,9 @@ def test_cancel_preserves_completed_results_under_backpressure(
 
 
 @pytest.mark.parametrize("method", ["run", "validate"])
+@pytest.mark.parametrize("streamed", [False, True], ids=["single", "stream"])
 def test_cancel_preserves_inflight_cancellation_result(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, streamed: bool
 ) -> None:
     """An accepted unfinished request receives a cancellation result."""
 
@@ -1031,8 +1034,15 @@ def test_cancel_preserves_inflight_cancellation_result(
 
         monkeypatch.setattr(eve_link, "_execute_one", execute)
         monkeypatch.setattr(eve_link, "_validate_one", execute)
-        job = getattr(eve_link, method)(EsiRequest(operation_id="one"))
+
+        async def source() -> AsyncIterator[EsiRequest]:
+            yield EsiRequest(operation_id="one")
+
+        input_value = source() if streamed else EsiRequest(operation_id="one")
+        job = getattr(eve_link, method)(input_value)
         await started.wait()
+        assert job.progress.accepted == 1
+        assert job.progress.completed == 0
         await asyncio.wait_for(job.cancel(), timeout=1)
 
         async def collect() -> list[EsiResult]:
@@ -1042,6 +1052,7 @@ def test_cancel_preserves_inflight_cancellation_result(
         assert len(results) == 1
         assert isinstance(results[0].result, EsiFailure)
         assert results[0].result.error.code == "cancelled"
+        assert job.progress.completed == 1
         assert job.progress.cancelled == 1
 
     asyncio.run(scenario())

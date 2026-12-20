@@ -567,15 +567,14 @@ class EveLink:
                 async for submitted in iterator:
                     input_index = accepted
                     accepted += 1
+                    job._progress = msgspec.structs.replace(
+                        job._progress, accepted=accepted
+                    )
                     in_flight_request = submitted
                     in_flight_index = input_index
                     pending_result = await self._validate_one(
                         submitted, input_index, job=job
                     )
-                    await job._publish(pending_result)
-                    pending_result = None
-                    in_flight_request = None
-                    in_flight_index = None
                     completed += 1
                     job._progress = ProgressSnapshot(
                         accepted=accepted,
@@ -584,19 +583,22 @@ class EveLink:
                         rate_limit_429_count=rate_limit_429_count,
                         cumulative_rate_limit_wait_seconds=cumulative_wait,
                     )
+                    await job._publish(pending_result)
+                    pending_result = None
+                    in_flight_request = None
+                    in_flight_index = None
             else:
                 for submitted in source:
                     input_index = accepted
                     accepted += 1
+                    job._progress = msgspec.structs.replace(
+                        job._progress, accepted=accepted
+                    )
                     in_flight_request = submitted
                     in_flight_index = input_index
                     pending_result = await self._validate_one(
                         submitted, input_index, job=job
                     )
-                    await job._publish(pending_result)
-                    pending_result = None
-                    in_flight_request = None
-                    in_flight_index = None
                     completed += 1
                     job._progress = ProgressSnapshot(
                         accepted=accepted,
@@ -605,12 +607,16 @@ class EveLink:
                         rate_limit_429_count=rate_limit_429_count,
                         cumulative_rate_limit_wait_seconds=cumulative_wait,
                     )
+                    await job._publish(pending_result)
+                    pending_result = None
+                    in_flight_request = None
+                    in_flight_index = None
         except asyncio.CancelledError as error:
             if isinstance(error, BlockingOperationCancelled):
                 job.error = EsiError(code="backend_error", message=str(error))
+            cancelled = 0
             if pending_result is not None:
                 queue.put_nowait(pending_result)
-                completed += 1
             elif in_flight_index is not None:
                 queue.put_nowait(
                     EsiResult(
@@ -621,10 +627,12 @@ class EveLink:
                         ),
                     )
                 )
+                completed += 1
+                cancelled = 1
             job._progress = ProgressSnapshot(
                 accepted=accepted,
                 completed=completed,
-                cancelled=accepted - completed,
+                cancelled=cancelled,
             )
             return
         except Exception as error:
@@ -736,6 +744,9 @@ class EveLink:
                 async for submitted in iterator:
                     input_index = accepted
                     accepted += 1
+                    job._progress = msgspec.structs.replace(
+                        job._progress, accepted=accepted
+                    )
                     in_flight_request = submitted
                     in_flight_index = input_index
                     job._outcome_unknown = False
@@ -749,8 +760,6 @@ class EveLink:
                         elif status == 429:
                             rate_limit_429_count += 1
                     pending_result = result
-                    await job._publish(result)
-                    pending_result = None
                     completed += 1
                     job._progress = ProgressSnapshot(
                         accepted=accepted,
@@ -759,10 +768,15 @@ class EveLink:
                         rate_limit_429_count=rate_limit_429_count,
                         cumulative_rate_limit_wait_seconds=cumulative_wait,
                     )
+                    await job._publish(result)
+                    pending_result = None
             else:
                 for submitted in source:
                     input_index = accepted
                     accepted += 1
+                    job._progress = msgspec.structs.replace(
+                        job._progress, accepted=accepted
+                    )
                     in_flight_request = submitted
                     in_flight_index = input_index
                     job._outcome_unknown = False
@@ -776,8 +790,6 @@ class EveLink:
                         elif status == 429:
                             rate_limit_429_count += 1
                     pending_result = result
-                    await job._publish(result)
-                    pending_result = None
                     completed += 1
                     job._progress = ProgressSnapshot(
                         accepted=accepted,
@@ -786,12 +798,14 @@ class EveLink:
                         rate_limit_429_count=rate_limit_429_count,
                         cumulative_rate_limit_wait_seconds=cumulative_wait,
                     )
+                    await job._publish(result)
+                    pending_result = None
         except asyncio.CancelledError as error:
             if isinstance(error, BlockingOperationCancelled):
                 job.error = EsiError(code="backend_error", message=str(error))
+            cancelled = 0
             if pending_result is not None:
                 queue.put_nowait(pending_result)
-                completed += 1
             elif in_flight_index is not None:
                 queue.put_nowait(
                     EsiResult(
@@ -808,13 +822,15 @@ class EveLink:
                         ),
                     )
                 )
+                completed += 1
+                cancelled = 1
             job._progress = ProgressSnapshot(
                 accepted=accepted,
                 completed=completed,
                 rate_limit_420_count=rate_limit_420_count,
                 rate_limit_429_count=rate_limit_429_count,
                 cumulative_rate_limit_wait_seconds=cumulative_wait,
-                cancelled=accepted - completed,
+                cancelled=cancelled,
             )
             return
         except Exception as error:

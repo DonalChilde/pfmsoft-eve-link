@@ -4,7 +4,7 @@ import msgspec
 
 
 class ProgressSnapshot(msgspec.Struct, kw_only=True, frozen=True):
-    """Current batch progress counts."""
+    """Current batch counts, including cancelled requests in completed."""
 
     accepted: int = 0
     completed: int = 0
