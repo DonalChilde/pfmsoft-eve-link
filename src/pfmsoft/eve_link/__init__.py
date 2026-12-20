@@ -47,6 +47,7 @@ from pfmsoft.eve_link.protocols import (
     HttpRequest,
     HttpResponse,
     HttpTransport,
+    IdentifiedAuthBackend,
     PaginationBackend,
     RateLimitBackend,
 )
@@ -95,6 +96,7 @@ __all__ = [
     "CacheBackend",
     "FencedCacheBackend",
     "AuthBackend",
+    "IdentifiedAuthBackend",
     "PaginationBackend",
     "RateLimitBackend",
     "AuthBackendError",

@@ -97,6 +97,24 @@ class AuthBackend(Protocol):
 
 
 @runtime_checkable
+class IdentifiedAuthBackend(AuthBackend, Protocol):
+    """Authentication lookup that also resolves the stable credential ID."""
+
+    async def lookup_authorization(
+        self,
+        *,
+        credential_name: str,
+        character_id: int,
+    ) -> tuple[str, str] | None:
+        """Return stable credential ID and access token, or no authorization."""
+
+    async def authorization_valid(
+        self, *, credential_id: str, character_id: int
+    ) -> bool:
+        """Check local credential and character authorization without refresh."""
+
+
+@runtime_checkable
 class PaginationBackend(Protocol):
     """Replaceable paginated collection workflow."""
 

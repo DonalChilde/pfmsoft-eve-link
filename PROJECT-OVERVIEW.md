@@ -95,6 +95,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   results stream to stdout or privately staged files. Output filenames without a
   `.json` or `.jsonl` extension require `--output-format`. `run` caches eligible
   unauthenticated responses on disk and opens rate-limit state only for network work.
+  identified authenticated GETs use cache keys partitioned by stable credential
+  and character identity and verify the local authorization before a protected hit.
 - `src/pfmsoft/eve_link/cli/schema/` contains schema cache management, fetching,
   documentation generation, and request-builder utilities.
   Cache list/clear/update/doc commands use rewrite-owned stdlib/provider adapters.

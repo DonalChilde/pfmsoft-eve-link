@@ -2297,8 +2297,8 @@ Remaining implementation priorities:
 - [ ] complete async-stream/bounded backpressure and job cancellation cleanup;
   bounded queued results and sanitized cancellation records survive cancellation,
   with sent mutation outcomes and uncertain reservations tracked conservatively;
-- implement credential-ID-partitioned caching; authenticated requests currently
-  skip the response cache to prevent cross-identity reuse;
+- cache authenticated GETs under stable credential and character identity;
+  verify cached authorization locally without serving a revoked partition;
 - complete known-token redaction so authenticated HTTP error details can be
   included safely; they are currently omitted rather than exposing tokens;
 - complete rate-limit waits, server-observed remaining-token caps, multiple

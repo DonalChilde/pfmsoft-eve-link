@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from pfmsoft.eve_auth_manager.service import EveAuthManager
 
@@ -56,3 +57,56 @@ class EveAuthManagerAdapter:
                 f"{credential_name!r} and character {character_id}"
             )
         return token
+
+    async def lookup_authorization(
+        self,
+        *,
+        credential_name: str,
+        character_id: int,
+    ) -> tuple[str, str] | None:
+        """Resolve one payload's stable credential ID and access token."""
+        try:
+            payload = await run_blocking(
+                "obtaining authorization",
+                self._manager.get_authorization_payload,
+                character_id=character_id,
+                credential_name=credential_name,
+                min_seconds=600,
+            )
+        except Exception as error:
+            raise AuthBackendError(
+                f"Unable to obtain authorization for credential "
+                f"{credential_name!r} and character {character_id}: {error}"
+            ) from error
+        token = payload.get("access_token")
+        credential_id = payload.get("credential_id")
+        if not isinstance(token, str) or not token:
+            raise AuthBackendError(
+                f"eve-auth returned no usable access token for credential "
+                f"{credential_name!r} and character {character_id}"
+            )
+        if not isinstance(credential_id, str):
+            raise AuthBackendError(
+                f"eve-auth returned no usable credential identity for "
+                f"{credential_name!r}"
+            )
+        return credential_id, token
+
+    async def authorization_valid(
+        self, *, credential_id: str, character_id: int
+    ) -> bool:
+        """Check one stored authorization without refreshing its token."""
+        try:
+            parsed_id = UUID(credential_id)
+            character = await run_blocking(
+                "checking authorization",
+                self._manager.get_character,
+                credential_id=parsed_id,
+                character_id=character_id,
+            )
+        except Exception as error:
+            raise AuthBackendError(
+                f"Unable to verify authorization for credential "
+                f"{credential_id!r} and character {character_id}: {error}"
+            ) from error
+        return character.character_id == character_id

@@ -52,6 +52,7 @@ from pfmsoft.eve_link.protocols import (
     HttpRequest,
     HttpResponse,
     HttpTransport,
+    IdentifiedAuthBackend,
     ManagedPaginationBackend,
     PageSender,
     PaginationBackend,
@@ -1476,6 +1477,7 @@ class EveLink:
                 ),
             )
         authorized = isinstance(authorization, EsiAuthorization)
+        credential_id: str | None = None
         if isinstance(authorization, EsiAuthorization):
             if self._auth is None:
                 return EsiResult(
@@ -1489,10 +1491,20 @@ class EveLink:
                     ),
                 )
             try:
-                token = await self._auth.lookup_token(
-                    credential_name=authorization.credential_name,
-                    character_id=authorization.character_id,
-                )
+                if isinstance(self._auth, IdentifiedAuthBackend):
+                    resolved = await self._auth.lookup_authorization(
+                        credential_name=authorization.credential_name,
+                        character_id=authorization.character_id,
+                    )
+                    if resolved is None:
+                        token = None
+                    else:
+                        credential_id, token = resolved
+                else:
+                    token = await self._auth.lookup_token(
+                        credential_name=authorization.credential_name,
+                        character_id=authorization.character_id,
+                    )
             except Exception:
                 return EsiResult(
                     input_index=input_index,
@@ -1526,12 +1538,14 @@ class EveLink:
                 body=http_request.body,
             )
         # Protected responses need a resolved credential ID in their cache key.
-        cache = (
-            self._cache
-            if http_request.method == "GET"
-            and isinstance(request.authorization, msgspec.UnsetType)
-            else None
-        )
+        cache = self._cache if http_request.method == "GET" else None
+        if authorized and credential_id is None:
+            cache = None
+        if authorized and credential_id is not None:
+            cache_key = (
+                f"{cache_key}:credential:{credential_id}:"
+                f"character:{authorization.character_id}"
+            )
         started = asyncio.get_running_loop().time()
         fenced_cache = cache if isinstance(cache, FencedCacheBackend) else None
         generation: str | None = None
@@ -1566,6 +1580,28 @@ class EveLink:
                         and not revalidate
                         and (not declared_paginated or cached.page_count is not None)
                     ):
+                        if (
+                            authorized
+                            and credential_id is not None
+                            and isinstance(self._auth, IdentifiedAuthBackend)
+                            and not await self._auth.authorization_valid(
+                                credential_id=credential_id,
+                                character_id=authorization.character_id,
+                            )
+                        ):
+                            return EsiResult(
+                                input_index=input_index,
+                                request=safe_request,
+                                result=EsiFailure(
+                                    error=EsiError(
+                                        code="auth_error",
+                                        message=(
+                                            "Cached authorization is no longer "
+                                            "available"
+                                        ),
+                                    )
+                                ),
+                            )
                         response = HttpResponse(
                             status=cached.status,
                             data=cached.data,

@@ -156,6 +156,19 @@ class _FakeAuth:
         self.calls.append((credential_name, character_id))
         return self.token
 
+    async def lookup_authorization(
+        self, *, credential_name: str, character_id: int
+    ) -> tuple[str, str] | None:
+        self.calls.append((credential_name, character_id))
+        if self.token is None:
+            return None
+        return f"credential:{credential_name}", self.token
+
+    async def authorization_valid(
+        self, *, credential_id: str, character_id: int
+    ) -> bool:
+        return True
+
 
 def test_run_accepts_request_and_records_effective_settings_snapshot(
     tmp_path: Path,
@@ -2460,8 +2473,93 @@ def test_authorized_requests_do_not_share_public_or_other_character_cache(
         results = [result async for result in eve_link.run(requests).results()]
 
         assert len(transport.requests) == 4
-        assert len(cache.values) == 1
+        assert len(cache.values) == 3
+        assert ":credential:credential:app:character:1" in next(
+            key for key in cache.values if key.endswith(":character:1")
+        )
+        assert ":credential:credential:app:character:2" in next(
+            key for key in cache.values if key.endswith(":character:2")
+        )
         assert all(isinstance(item.result, EsiSuccess) for item in results)
+
+    asyncio.run(scenario())
+
+
+def test_authorized_get_reuses_only_its_partitioned_cache_entry(tmp_path: Path) -> None:
+    """A repeated authorized GET can hit its credential and character partition."""
+
+    async def scenario() -> None:
+        transport = _FakeTransport()
+        cache = _MemoryCache()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            auth=_FakeAuth(),
+            cache=cache,
+        )
+        request = EsiRequest(
+            operation_id="GetStatus",
+            authorization=EsiAuthorization(credential_name="primary", character_id=7),
+        )
+        first = [result async for result in eve_link.run(request).results()][0]
+        second = [result async for result in eve_link.run(request).results()][0]
+
+        assert isinstance(first.result, EsiSuccess)
+        assert isinstance(second.result, EsiSuccess)
+        assert second.result.cache_status == "hit"
+        assert len(transport.requests) == 1
+        assert list(cache.values) == [
+            "eve-link:http:GET:https://esi.evetech.net/latest/GetStatus:"
+            "credential:credential:primary:character:7"
+        ]
+
+    asyncio.run(scenario())
+
+
+def test_revoked_authorization_does_not_receive_protected_cache_hit(
+    tmp_path: Path,
+) -> None:
+    """A stale protected entry is not served after local revocation."""
+
+    async def scenario() -> None:
+        class RevokedAuth(_FakeAuth):
+            def __init__(self) -> None:
+                super().__init__()
+                self.valid = True
+
+            async def authorization_valid(
+                self, *, credential_id: str, character_id: int
+            ) -> bool:
+                return self.valid
+
+        auth = RevokedAuth()
+        cache = _MemoryCache()
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            auth=auth,
+            cache=cache,
+        )
+        request = EsiRequest(
+            operation_id="GetStatus",
+            authorization=EsiAuthorization(credential_name="primary", character_id=7),
+        )
+        [result async for result in eve_link.run(request).results()]
+        auth.valid = False
+        result = [result async for result in eve_link.run(request).results()][0]
+
+        assert isinstance(result.result, EsiFailure)
+        assert result.result.error.code == "auth_error"
+        assert len(transport.requests) == 1
 
     asyncio.run(scenario())
 
@@ -2482,6 +2580,17 @@ def test_authorized_backend_failures_do_not_expose_tokens(
                 if failure_source == "missing":
                     return None
                 return "secret-token"
+
+            async def lookup_authorization(
+                self, *, credential_name: str, character_id: int
+            ) -> tuple[str, str] | None:
+                token = await self.lookup_token(
+                    credential_name=credential_name,
+                    character_id=character_id,
+                )
+                return (
+                    None if token is None else (f"credential:{credential_name}", token)
+                )
 
         class FailingTransport(_FakeTransport):
             async def send(self, request: HttpRequest) -> HttpResponse:
