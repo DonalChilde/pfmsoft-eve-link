@@ -21,14 +21,13 @@ from pfmsoft.eve_link.cli.request.input import (
     stream_jsonl_requests,
 )
 from pfmsoft.eve_link.cli.request.output import (
+    ResultSummary,
     ResultWriter,
-    report_warnings,
+    consume_results,
     select_output_format,
 )
 from pfmsoft.eve_link.cli.request.services import select_cli_schemas
-from pfmsoft.eve_link.errors import EveLinkJobError
 from pfmsoft.eve_link.http import HttpTransportAdapter
-from pfmsoft.eve_link.models import EsiFailure, EsiInvalid
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -92,9 +91,7 @@ def validate_requests(
         typer.echo(f"Unable to prepare input: {error}", err=True)
         raise typer.Exit(code=1) from error
 
-    async def execute(
-        stream: TextIO,
-    ) -> tuple[int, bool, EveLinkJobError | None]:
+    async def execute(stream: TextIO) -> ResultSummary:
         async with AsyncExitStack() as stack:
             if selected_input_format == "json":
                 batch, source = await stack.enter_async_context(
@@ -127,48 +124,45 @@ def validate_requests(
                     schema_selection=selection,
                 ) as eve_link:
                     job = eve_link.validate(source)
-                    valid_count = 0
-                    result_count = 0
-                    has_failure = False
-                    job_error: EveLinkJobError | None = None
                     async with job:
-                        try:
-                            async for result in job.results():
-                                writer.write(result)
-                                report_warnings(result)
-                                result_count += 1
-                                failed = isinstance(
-                                    result.result, (EsiFailure, EsiInvalid)
-                                )
-                                has_failure |= failed
-                                valid_count += not failed
-                        except EveLinkJobError as error:
-                            if not result_count:
-                                raise
-                            has_failure = True
-                            job_error = error
+                        summary = await consume_results(job, writer=writer)
             finally:
                 await transport.close()
+            if summary.cancelled and summary.error is not None:
+                typer.echo(f"Unable to validate requests: {summary.error}", err=True)
+            if (
+                summary.cancelled
+                and not summary.count
+                and not batch
+                and selected_output_format == "json"
+            ):
+                raise KeyboardInterrupt
             writer.finish()
-            return valid_count, has_failure, job_error
+            return summary
 
     try:
         with output_stream(
             source=file_in, destination=file_out, overwrite=overwrite
         ) as stream:
-            valid_count, has_failure, job_error = asyncio.run(execute(stream))
+            summary = asyncio.run(execute(stream))
+    except KeyboardInterrupt:
+        typer.echo("Validation cancelled.", err=True)
+        raise typer.Exit(code=130) from None
     except Exception as error:
         typer.echo(f"Unable to validate requests: {error}", err=True)
         raise typer.Exit(code=1) from error
-    if job_error is not None:
-        typer.echo(f"Unable to validate requests: {job_error}", err=True)
+    if summary.cancelled:
+        typer.echo("Validation cancelled.", err=True)
+        raise typer.Exit(code=130)
+    if summary.error is not None:
+        typer.echo(f"Unable to validate requests: {summary.error}", err=True)
         raise typer.Exit(code=1)
 
     if not quiet:
         typer.echo(
-            f"Validated {valid_count} request(s) successfully.",
+            f"Validated {summary.valid_count} request(s) successfully.",
             err=True,
         )
-    if has_failure:
+    if summary.failed:
         typer.echo("One or more request validations failed.", err=True)
         raise typer.Exit(code=1)

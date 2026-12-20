@@ -2222,7 +2222,8 @@ Verified implemented and tested:
   selected or extension-identified JSON and JSONL input and require an explicit
   input format for stdin or ambiguous filenames;
 - CLI run and validate stream completed results to stdout or privately staged files,
-  cancel jobs on output errors, and publish finalized files atomically;
+  cancel jobs on output errors, and publish finalized files atomically; on Ctrl-C,
+  they drain accepted results, finalize writable output, and exit 130;
 - streamed execution updates progress per result; both commands report result
   warnings and failure summaries on stderr even in quiet mode;
 - output format is inferred from `.json` or `.jsonl` destinations, defaults to JSON
@@ -2270,7 +2271,7 @@ Remaining implementation priorities:
 - wire the CLI `run` command to the response cache and complete rate-limit
   admission and per-page reservations;
 - complete streamed CLI invocation-error and cancellation cleanup, including
-  cross-platform pipe support;
+  cross-platform pipe support and interrupted output edge cases;
 - complete facade cache freshness handling and conditional revalidation edge cases;
   freshness metadata diagnostics remain incomplete;
 - complete unsupported-pagination detection, bounded concurrency, per-page rate

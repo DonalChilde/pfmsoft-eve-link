@@ -4,6 +4,9 @@ import asyncio
 import importlib
 import json
 import os
+import subprocess
+import sys
+import textwrap
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -20,6 +23,7 @@ from rich.progress import Progress, TaskID
 from typer.testing import CliRunner
 
 import pfmsoft.eve_link.cli.request.run as run_command
+from pfmsoft.eve_link.api import EveLink, EveLinkJob
 from pfmsoft.eve_link.cli.request.run import app
 from pfmsoft.eve_link.cli.request.validate import app as validate_app
 from pfmsoft.eve_link.configuration import SETTINGS_KEY, EveLinkSettings
@@ -941,6 +945,202 @@ def test_output_failure_cancels_job_without_publishing(
     assert "output unavailable" in result.stderr
     assert len(request_services.requests) < 100
     assert destination.read_text(encoding="utf-8") == "original"
+
+
+@pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
+@pytest.mark.parametrize("single", [False, True], ids=["batch", "single"])
+def test_cli_cancellation_finalizes_completed_and_cancelled_results(
+    tmp_path: Path,
+    command: typer.Typer,
+    single: bool,
+    request_services: _NetworkTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Interrupted jobs publish completed and accepted cancelled records."""
+    destination = tmp_path / "output.json"
+    if single:
+        destination.write_text("original", encoding="utf-8")
+    started = asyncio.Event()
+    written = asyncio.Event()
+    original_write = run_command.ResultWriter.write
+    method = "run" if command is app else "validate"
+    original_start = getattr(EveLink, method)
+
+    def observe_write(writer: run_command.ResultWriter, result: EsiResult) -> None:
+        original_write(writer, result)
+        written.set()
+
+    async def send(request: HttpRequest) -> HttpResponse:
+        request_services.requests.append(request)
+        if len(request_services.requests) == (1 if single else 2):
+            started.set()
+            await asyncio.Event().wait()
+        return HttpResponse(status=200, data={"ok": True})
+
+    original_validate = EveLink._validate_one
+
+    async def validate_one(
+        eve_link: EveLink, submitted: object, input_index: int, *, job: EveLinkJob
+    ) -> EsiResult:
+        if input_index == (0 if single else 1):
+            started.set()
+            await asyncio.Event().wait()
+        return await original_validate(eve_link, submitted, input_index, job=job)
+
+    def start_job(eve_link: EveLink, *args: Any, **kwargs: Any) -> EveLinkJob:
+        parent = asyncio.current_task()
+        assert parent is not None
+        job = original_start(eve_link, *args, **kwargs)
+
+        async def interrupt() -> None:
+            await started.wait()
+            if not single:
+                await written.wait()
+            parent.cancel()
+
+        asyncio.create_task(interrupt())
+        return job
+
+    monkeypatch.setattr(run_command.ResultWriter, "write", observe_write)
+    monkeypatch.setattr(request_services, "send", send)
+    monkeypatch.setattr(EveLink, "_validate_one", validate_one)
+    monkeypatch.setattr(EveLink, method, start_job)
+    result = runner.invoke(
+        command,
+        [
+            "--quiet",
+            "--input-format",
+            "json" if single else "jsonl",
+            "--to",
+            str(destination),
+            "--overwrite",
+        ],
+        input=(
+            '{"operation_id":"GetStatus"}'
+            if single
+            else '{"operation_id":"GetStatus"}\n{"operation_id":"GetStatus"}\n'
+        ),
+    )
+
+    assert result.exit_code == 130
+    assert "cancelled" in result.stderr.lower()
+    if single:
+        record = json.loads(destination.read_text(encoding="utf-8"))
+        assert record["result"]["error"]["code"] == "cancelled"
+        return
+    records = json.loads(destination.read_text(encoding="utf-8"))
+    assert [record["input_index"] for record in records] == [0, 1]
+    assert records[0]["result"]["status"] in {"success", "valid"}
+    assert records[1]["result"]["error"]["code"] == "cancelled"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Uses POSIX SIGINT delivery")
+@pytest.mark.parametrize("command", ["run", "validate"])
+def test_sigint_finalizes_cli_output(tmp_path: Path, command: str) -> None:
+    """A real SIGINT exits 130 after publishing the interrupted batch."""
+    schema = tmp_path / "schema.json"
+    schema.write_text(
+        json.dumps(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    destination = tmp_path / "results.json"
+    script = textwrap.dedent(
+        """
+        import asyncio
+        import json
+        import os
+        import signal
+        import sys
+        from pathlib import Path
+
+        from typer.testing import CliRunner
+        from pfmsoft.eve_link.api import EveLink
+        from pfmsoft.eve_link.cli.request import run, validate
+        from pfmsoft.eve_link.configuration import (
+            SETTINGS_KEY, EveLinkSettings, LoggingSettings, SchedulerSettings,
+        )
+        from pfmsoft.eve_link.protocols import HttpResponse
+
+        async def pause():
+            asyncio.get_running_loop().call_later(
+                0.1, os.kill, os.getpid(), signal.SIGINT
+            )
+            await asyncio.Event().wait()
+
+        class Transport:
+            def __init__(self, **kwargs):
+                self.calls = 0
+
+            async def send(self, request):
+                self.calls += 1
+                if self.calls == 2:
+                    await pause()
+                return HttpResponse(status=200, data={"ok": True})
+
+            async def close(self):
+                pass
+
+        original_validate = EveLink._validate_one
+        async def validate_one(self, submitted, index, *, job):
+            if index == 1:
+                await pause()
+            return await original_validate(self, submitted, index, job=job)
+
+        run.HttpTransportAdapter = Transport
+        validate.HttpTransportAdapter = Transport
+        EveLink._validate_one = validate_one
+        settings = EveLinkSettings(
+            application_directory=Path(sys.argv[2]),
+            logging=LoggingSettings(),
+            scheduler=SchedulerSettings(),
+        )
+        app = run.app if sys.argv[1] == "run" else validate.app
+        result = CliRunner().invoke(
+            app,
+            ["--quiet", "--input-format", "jsonl", "--schema", sys.argv[3],
+             "--to", sys.argv[4]],
+            input='{"operation_id":"GetStatus"}\\n{"operation_id":"GetStatus"}\\n',
+            obj={SETTINGS_KEY: settings},
+        )
+        print(json.dumps({"exit_code": result.exit_code, "stderr": result.stderr}))
+        """
+    )
+    process = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            script,
+            command,
+            str(tmp_path),
+            str(schema),
+            str(destination),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert process.returncode == 0, process.stderr
+    result = json.loads(process.stdout)
+    assert result["exit_code"] == 130, result
+    assert "cancelled" in result["stderr"].lower()
+    records = json.loads(destination.read_text(encoding="utf-8"))
+    assert [record["input_index"] for record in records] == [0, 1]
+    assert records[0]["result"]["status"] in {"success", "valid"}
+    assert records[1]["result"]["error"]["code"] == "cancelled"
 
 
 @pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])

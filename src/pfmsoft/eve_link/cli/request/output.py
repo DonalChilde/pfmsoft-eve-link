@@ -1,13 +1,18 @@
 """Incrementally serialize request results to a caller-owned text stream."""
 
+import asyncio
 import json
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TextIO
 
 import msgspec
 import typer
 
-from pfmsoft.eve_link.models import EsiResult
+from pfmsoft.eve_link.api import EveLinkJob
+from pfmsoft.eve_link.errors import EveLinkJobError
+from pfmsoft.eve_link.models import EsiFailure, EsiInvalid, EsiResult
 
 
 def report_warnings(result: EsiResult) -> None:
@@ -94,3 +99,50 @@ class ResultWriter:
                 raise ValueError("A single input did not produce a result")
             self._stream.write("\n")
         self._stream.flush()
+
+
+@dataclass(slots=True, kw_only=True)
+class ResultSummary:
+    """Counts and invocation outcome for a streamed CLI job."""
+
+    count: int = 0
+    valid_count: int = 0
+    failed: bool = False
+    cancelled: bool = False
+    error: EveLinkJobError | None = None
+
+
+async def consume_results(
+    job: EveLinkJob,
+    *,
+    writer: ResultWriter,
+    update_progress: Callable[[int], None] | None = None,
+) -> ResultSummary:
+    """Write results and drain accepted work after consumer cancellation."""
+    summary = ResultSummary()
+
+    async def drain() -> None:
+        async for result in job.results():
+            writer.write(result)
+            report_warnings(result)
+            summary.count += 1
+            failed = isinstance(result.result, (EsiFailure, EsiInvalid))
+            summary.failed |= failed
+            summary.valid_count += not failed
+            if update_progress is not None:
+                update_progress(summary.count)
+
+    try:
+        await drain()
+    except asyncio.CancelledError:
+        summary.cancelled = True
+        await job.cancel()
+        try:
+            await drain()
+        except EveLinkJobError as error:
+            summary.error = error
+    except EveLinkJobError as error:
+        if not summary.count:
+            raise
+        summary.error = error
+    return summary

@@ -29,18 +29,14 @@ from pfmsoft.eve_link.cli.request.input import (
     stream_jsonl_requests,
 )
 from pfmsoft.eve_link.cli.request.output import (
+    ResultSummary,
     ResultWriter,
-    report_warnings,
+    consume_results,
     select_output_format,
 )
 from pfmsoft.eve_link.cli.request.services import select_cli_schemas
-from pfmsoft.eve_link.errors import EveLinkJobError
 from pfmsoft.eve_link.http import HttpTransportAdapter
-from pfmsoft.eve_link.models import (
-    EsiAuthorization,
-    EsiFailure,
-    EsiInvalid,
-)
+from pfmsoft.eve_link.models import EsiAuthorization
 from pfmsoft.eve_link.pagination import XPagesCollector
 from pfmsoft.eve_link.protocols import AuthBackend
 from pfmsoft.eve_link.rate_limit import PersistentRateLimitState
@@ -141,7 +137,7 @@ def make_requests(
     async def execute(
         stream: TextIO,
         update_progress: Callable[[int], None] | None = None,
-    ) -> tuple[int, bool, EveLinkJobError | None]:
+    ) -> ResultSummary:
         async with AsyncExitStack() as stack:
             if selected_input_format == "json":
                 batch, source = await stack.enter_async_context(
@@ -202,33 +198,27 @@ def make_requests(
                     ),
                 ) as eve_link:
                     job = eve_link.run(job_source)
-                    count = 0
-                    has_failure = False
-                    job_error: EveLinkJobError | None = None
                     async with job:
-                        try:
-                            async for result in job.results():
-                                writer.write(result)
-                                report_warnings(result)
-                                count += 1
-                                if update_progress is not None:
-                                    update_progress(count)
-                                has_failure |= isinstance(
-                                    result.result, (EsiFailure, EsiInvalid)
-                                )
-                        except EveLinkJobError as error:
-                            if not count:
-                                raise
-                            has_failure = True
-                            job_error = error
+                        summary = await consume_results(
+                            job, writer=writer, update_progress=update_progress
+                        )
             finally:
                 try:
                     if rate_limit is not None:
                         await rate_limit.close()
                 finally:
                     await transport.close()
+            if summary.cancelled and summary.error is not None:
+                typer.echo(f"Unable to execute request: {summary.error}", err=True)
+            if (
+                summary.cancelled
+                and not summary.count
+                and not batch
+                and selected_output_format == "json"
+            ):
+                raise KeyboardInterrupt
             writer.finish()
-            return count, has_failure, job_error
+            return summary
 
     stderr_console = Console(stderr=True)
     try:
@@ -236,7 +226,7 @@ def make_requests(
             source=file_in, destination=file_out, overwrite=overwrite
         ) as stream:
             if quiet:
-                _, has_failure, job_error = asyncio.run(execute(stream))
+                summary = asyncio.run(execute(stream))
             else:
                 with Progress(
                     TextColumn("{task.description}"),
@@ -250,7 +240,7 @@ def make_requests(
                         "Executing",
                         total=None,
                     )
-                    count, has_failure, job_error = asyncio.run(
+                    summary = asyncio.run(
                         execute(
                             stream,
                             update_progress=lambda count: progress.update(
@@ -258,8 +248,8 @@ def make_requests(
                             ),
                         )
                     )
-                    if job_error is None:
-                        progress.update(task, total=count)
+                    if not summary.cancelled and summary.error is None:
+                        progress.update(task, total=summary.count)
         if file_out != Path("-") and not quiet:
             typer.echo(f"EveLink result written to {file_out}", err=True)
     except KeyboardInterrupt:
@@ -269,9 +259,12 @@ def make_requests(
         typer.echo(f"Unable to execute request: {error}", err=True)
         raise typer.Exit(code=1) from error
 
-    if job_error is not None:
-        typer.echo(f"Unable to execute request: {job_error}", err=True)
+    if summary.cancelled:
+        typer.echo("Request cancelled.", err=True)
+        raise typer.Exit(code=130)
+    if summary.error is not None:
+        typer.echo(f"Unable to execute request: {summary.error}", err=True)
         raise typer.Exit(code=1)
-    if has_failure:
+    if summary.failed:
         typer.echo("One or more rewrite requests failed.", err=True)
         raise typer.Exit(code=1)

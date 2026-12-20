@@ -43,6 +43,10 @@ Both commands stream JSON and JSONL input and results. An explicit `--input-form
 overrides the input filename extension; an explicit `--output-format` overrides the
 output extension.
 
+On Ctrl-C, both commands cancel accepted work, write available completed and
+cancelled results, and exit with status 130. Finalized file output is published
+atomically; an output failure leaves the existing destination unchanged.
+
 For a single EsiRequest, the --debug flag will output the complete EsiResonse|FailedEsiResponse object
 ```bash
 eve-link run --from ./status.request.json --debug --indent 2
