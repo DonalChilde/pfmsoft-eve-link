@@ -2217,6 +2217,8 @@ Verified implemented and tested:
   configuration init/reset, and rewrite result envelopes;
 - facade run and validation jobs accept decoded records, preserving safe submitted
   objects and reporting record errors without stopping subsequent requests;
+- CLI run and validate use strict JSON/JSONL decoding, preserve single versus batch
+  JSON output shape, and continue after invalid JSONL records; both remain buffered;
 - CLI `validate` calls the public facade using cached or explicitly supplied schemas;
 - CLI `run` sends HTTP requests using the selected schema, obtains authorized
   tokens from nested eve-auth settings, and collects declared X-Pages responses;
@@ -2242,7 +2244,7 @@ Verified package state:
 
 Remaining implementation priorities:
 
-- [x] strict duplicate-key/Unicode decoding components (CLI integration remains);
+- [x] strict duplicate-key/Unicode decoding in both CLI input paths;
 - [ ] complete async-stream/bounded backpressure and job cancellation cleanup;
   bounded queued results and sanitized cancellation records survive cancellation,
   with sent mutation outcomes and uncertain reservations tracked conservatively;
@@ -2255,7 +2257,7 @@ Remaining implementation priorities:
 - complete multi-batch CLI output and Ctrl-C broken-pipe integration tests;
 - wire the CLI `run` command to the response cache and complete rate-limit
   admission and per-page reservations;
-- integrate strict JSON framing into both CLI commands and stream input and output;
+- stream CLI input and output with bounded buffering and invocation-error cleanup;
 - complete facade cache freshness handling and conditional revalidation edge cases;
   freshness metadata diagnostics remain incomplete;
 - complete unsupported-pagination detection, bounded concurrency, per-page rate

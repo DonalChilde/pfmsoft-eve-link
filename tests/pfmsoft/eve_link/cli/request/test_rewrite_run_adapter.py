@@ -364,6 +364,101 @@ def test_run_adapter_accepts_jsonl_and_writes_jsonl(tmp_path: Path) -> None:
     assert [record["input_index"] for record in records] == [0, 1]
 
 
+@pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
+def test_cli_continues_after_invalid_jsonl_records(command: typer.Typer) -> None:
+    """Malformed and blank lines are indexed without exposing submitted secrets."""
+    result = runner.invoke(
+        command,
+        ["--quiet", "--input-format", "jsonl", "--output-format", "json"],
+        input=(
+            '{"operation_id":"GetStatus","operation_id":"secret"}\n'
+            '\n{"operation_id":"GetStatus"}\n'
+        ),
+    )
+
+    assert result.exit_code == 1
+    records = json.loads(result.stdout)
+    assert [record["input_index"] for record in records] == [0, 1, 2]
+    assert [record["request"] for record in records[:2]] == [None, None]
+    assert records[2]["request"] == {"operation_id": "GetStatus"}
+    assert "secret" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
+def test_cli_continues_after_invalid_utf8_jsonl(command: typer.Typer) -> None:
+    """Malformed bytes affect only their JSONL record."""
+    result = runner.invoke(
+        command,
+        ["--quiet", "--input-format", "jsonl"],
+        input=b'\xff\n{"operation_id":"GetStatus"}\n',
+    )
+
+    assert result.exit_code == 1
+    records = json.loads(result.stdout)
+    assert [record["input_index"] for record in records] == [0, 1]
+    assert records[0]["request"] is None
+    assert records[1]["request"] == {"operation_id": "GetStatus"}
+
+
+@pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
+def test_cli_rejects_duplicate_keys_in_json_array(command: typer.Typer) -> None:
+    """Duplicate keys in one array item do not discard subsequent items."""
+    result = runner.invoke(
+        command,
+        ["--quiet", "--input-format", "json"],
+        input=(
+            '[{"operation_id":"GetStatus","request_body":{"a":1,"a":2}},'
+            '{"operation_id":"GetStatus"}]'
+        ),
+    )
+
+    assert result.exit_code == 1
+    records = json.loads(result.stdout)
+    assert [record["input_index"] for record in records] == [0, 1]
+    assert records[0]["request"] is None
+    assert records[1]["request"] == {"operation_id": "GetStatus"}
+
+
+@pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
+@pytest.mark.parametrize(
+    ("input_format", "content", "is_batch"),
+    [
+        ("json", '{"operation_id":"GetStatus"}', False),
+        ("json", '[{"operation_id":"GetStatus"}]', True),
+        ("jsonl", '{"operation_id":"GetStatus"}\n', True),
+    ],
+)
+def test_cli_json_shape_follows_input_shape(
+    command: typer.Typer, input_format: str, content: str, is_batch: bool
+) -> None:
+    """A single-element batch remains a JSON array in either batch input format."""
+    result = runner.invoke(
+        command,
+        ["--quiet", "--input-format", input_format, "--output-format", "json"],
+        input=content,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert isinstance(json.loads(result.stdout), list) is is_batch
+
+
+@pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
+def test_cli_reports_malformed_json_document_before_execution(
+    command: typer.Typer, request_services: _NetworkTransport
+) -> None:
+    """Invalid document framing is an invocation error, not a result record."""
+    result = runner.invoke(
+        command,
+        ["--quiet", "--input-format", "json"],
+        input='[{"operation_id":"GetStatus"},',
+    )
+
+    assert result.exit_code == 1
+    assert not result.stdout
+    assert "input" in result.stderr.lower()
+    assert not request_services.requests
+
+
 def test_run_adapter_requires_format_for_unrecognized_stdin(tmp_path: Path) -> None:
     """Unrecognized stdin content fails unless input-format is explicit."""
     result = runner.invoke(

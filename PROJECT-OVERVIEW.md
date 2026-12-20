@@ -85,7 +85,9 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     callback bypasses legacy initialization for these commands.
 - `src/pfmsoft/eve_link/cli/request/` contains single/group execution, validation,
   and sample generation. `run` and `validate` use rewrite result envelopes; the
-  legacy `run-group` and `uuid` commands are not registered.
+  legacy `run-group` and `uuid` commands are not registered. Both commands use
+  strict JSON/JSONL decoding, preserve batch output shape, and currently buffer
+  input and results rather than streaming them.
 - `src/pfmsoft/eve_link/cli/schema/` contains schema cache management, fetching,
   documentation generation, and request-builder utilities.
   Cache list/clear/update/doc commands use rewrite-owned stdlib/provider adapters.
