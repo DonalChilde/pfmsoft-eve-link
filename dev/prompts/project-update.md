@@ -2201,6 +2201,8 @@ Verified implemented and tested:
   bypass it, and missing pagination backends produce explicit failures;
 - persistent 420/429 cooldowns, response-header parsing, per-job diagnostics,
   bounded retry budgets, and Monolith-route fallback;
+- HTTP transport enforces a total network deadline per attempt; incorporating the
+  final reservation write into that same deadline remains unfinished;
 - JSON/JSONL parsing components, sample generation, direct schema commands,
   configuration init/reset, and rewrite result envelopes;
 - CLI `validate` calls the public facade using cached or explicitly supplied schemas;

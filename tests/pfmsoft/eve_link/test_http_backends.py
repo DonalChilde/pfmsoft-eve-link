@@ -689,6 +689,80 @@ def test_http_adapter_preserves_status_for_malformed_response(
     asyncio.run(scenario())
 
 
+def test_http_adapter_enforces_total_network_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slow request cannot exceed the attempt's total network timeout."""
+    stopped = False
+
+    class _SlowClient:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        async def request(self, method: str, url: str, **kwargs: object) -> object:
+            nonlocal stopped
+            try:
+                await asyncio.sleep(0.05)
+            finally:
+                stopped = True
+            return _BodylessResponse()
+
+        async def aclose(self) -> None:
+            pass
+
+    class _BodylessResponse:
+        status_code = 204
+        headers: dict[str, str] = {}
+
+    monkeypatch.setattr("pfmsoft.eve_link.http.AsyncClient", _SlowClient)
+
+    async def scenario() -> None:
+        transport = HttpTransportAdapter(timeout_seconds=0.01, user_agent="test")
+        with pytest.raises(HttpBackendError, match="deadline"):
+            await transport.send(
+                HttpRequest(method="GET", url="https://esi.evetech.net/status")
+            )
+        assert stopped
+        await transport.close()
+
+    asyncio.run(scenario())
+
+
+def test_http_adapter_preserves_caller_cancellation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Caller cancellation is not reported as an attempt timeout."""
+    started = asyncio.Event()
+
+    class _WaitingClient:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        async def request(self, method: str, url: str, **kwargs: object) -> object:
+            started.set()
+            await asyncio.Event().wait()
+
+        async def aclose(self) -> None:
+            pass
+
+    monkeypatch.setattr("pfmsoft.eve_link.http.AsyncClient", _WaitingClient)
+
+    async def scenario() -> None:
+        transport = HttpTransportAdapter(user_agent="test")
+        task = asyncio.create_task(
+            transport.send(
+                HttpRequest(method="GET", url="https://esi.evetech.net/status")
+            )
+        )
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await transport.close()
+
+    asyncio.run(scenario())
+
+
 def test_typed_cached_response_round_trips_through_msgspec() -> None:
     """Cached response metadata uses UTC timestamps and typed bytes."""
     entry = CachedHttpResponse(

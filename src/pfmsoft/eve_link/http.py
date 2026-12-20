@@ -357,6 +357,7 @@ class HttpTransportAdapter:
         user_agent: str,
     ) -> None:
         """Create a redirect-disabled asynchronous HTTP client."""
+        self._timeout_seconds = timeout_seconds
         self._client = AsyncClient(
             follow_redirects=False,
             timeout=timeout_seconds,
@@ -365,14 +366,25 @@ class HttpTransportAdapter:
 
     async def send(self, request: HttpRequest) -> HttpResponse:
         """Send a request and normalize JSON or bodyless responses."""
+        deadline = asyncio.timeout(self._timeout_seconds)
         try:
-            response = await self._client.request(
-                request.method,
-                request.url,
-                params=request.query,
-                headers=request.headers,
-                json=request.body,
-            )
+            async with deadline:
+                response = await self._client.request(
+                    request.method,
+                    request.url,
+                    params=request.query,
+                    headers=request.headers,
+                    json=request.body,
+                )
+        except TimeoutError as error:
+            if deadline.expired():
+                raise HttpBackendError(
+                    f"HTTP attempt exceeded its "
+                    f"{self._timeout_seconds:g}-second deadline"
+                ) from error
+            raise HttpBackendError(
+                f"Unable to send {request.method} {request.url}: {error}"
+            ) from error
         except Exception as error:
             raise HttpBackendError(
                 f"Unable to send {request.method} {request.url}: {error}"
