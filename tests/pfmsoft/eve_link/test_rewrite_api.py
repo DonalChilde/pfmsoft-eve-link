@@ -554,8 +554,9 @@ def test_429_and_420_do_not_consume_retry_budget(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("group_header", ["X-Ratelimit-Group", "x-ratelimit-group"])
 def test_first_429_result_has_warning_and_repeated_counts_aggregate(
-    tmp_path: Path,
+    tmp_path: Path, group_header: str
 ) -> None:
     """Only the first 429 in a job carries a detailed warning."""
 
@@ -571,7 +572,7 @@ def test_first_429_result_has_warning_and_repeated_counts_aggregate(
                     data=None,
                     headers={
                         "Retry-After": "30",
-                        "X-Ratelimit-Group": "market",
+                        group_header: "market",
                         "X-Ratelimit-Remaining": "0",
                     },
                     retry_after=datetime.now(UTC) + timedelta(seconds=30),

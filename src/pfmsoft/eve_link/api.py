@@ -1530,11 +1530,16 @@ class EveLink:
             if job is not None:
                 if response.status == 429 and not job._warning_429_seen:
                     job._warning_429_seen = True
-                    group = (
-                        response.headers.get("X-Ratelimit-Group")
-                        if isinstance(request.authorization, msgspec.UnsetType)
-                        else None
-                    )
+                    group = None
+                    if isinstance(request.authorization, msgspec.UnsetType):
+                        group = next(
+                            (
+                                value
+                                for name, value in response.headers.items()
+                                if name.casefold() == "x-ratelimit-group"
+                            ),
+                            None,
+                        )
                     detail = f" bucket={group}" if group else ""
                     warnings = [
                         EsiWarning(
