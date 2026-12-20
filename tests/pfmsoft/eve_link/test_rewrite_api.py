@@ -42,7 +42,9 @@ class _FakeTransport:
         self.requests.append(request)
         await asyncio.sleep(0)
         return HttpResponse(
-            status=200, data={"operation_id": request.method}, headers={}
+            status=200,
+            data={"operation_id": request.method},
+            headers={"cache-control": "max-age=60"},
         )
 
     async def close(self) -> None:
@@ -92,7 +94,7 @@ class _FakePaginator:
         return HttpResponse(
             status=200,
             data=[{"id": 1}, {"id": 2}],
-            headers={"x-pages": "2"},
+            headers={"x-pages": "2", "cache-control": "max-age=60"},
             page_count=2,
         )
 
@@ -1449,6 +1451,98 @@ def test_bodyless_204_response_is_not_cached(tmp_path: Path) -> None:
             assert result.result.http_status == 204
             assert result.result.data is None
             assert result.result.cache_status == "not-cacheable"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("cache_control", ["no-store", "no-cache"])
+def test_facade_does_not_cache_noncacheable_responses(
+    tmp_path: Path, cache_control: str
+) -> None:
+    """Responses prohibiting reuse never become cache hits."""
+
+    async def scenario() -> None:
+        class NoCacheTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=200,
+                    data=len(self.requests),
+                    headers={"cache-control": cache_control},
+                )
+
+        transport = NoCacheTransport()
+        cache = _MemoryCache()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            cache=cache,
+        )
+        request = EsiRequest(operation_id="GetStatus")
+        results = [
+            result async for result in eve_link.run([request, request]).results()
+        ]
+
+        assert all(isinstance(result.result, EsiSuccess) for result in results)
+        assert [
+            result.result.data
+            for result in results
+            if isinstance(result.result, EsiSuccess)
+        ] == [1, 2]
+        assert len(transport.requests) == 2
+        assert not cache.values
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"cache-control": "max-age=0"},
+        {"cache-control": "max-age=60", "age": "60"},
+    ],
+)
+def test_facade_does_not_reuse_stale_cached_response(
+    tmp_path: Path, headers: dict[str, str]
+) -> None:
+    """An immediately stale response cannot be served as a fresh cache hit."""
+
+    async def scenario() -> None:
+        class StaleTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=200,
+                    data=len(self.requests),
+                    headers=headers,
+                )
+
+        transport = StaleTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            cache=_MemoryCache(),
+        )
+        request = EsiRequest(operation_id="GetStatus")
+        results = [
+            result async for result in eve_link.run([request, request]).results()
+        ]
+
+        assert all(isinstance(result.result, EsiSuccess) for result in results)
+        assert [
+            result.result.data
+            for result in results
+            if isinstance(result.result, EsiSuccess)
+        ] == [1, 2]
+        assert len(transport.requests) == 2
 
     asyncio.run(scenario())
 

@@ -13,7 +13,11 @@ import msgspec
 from pfmsoft.eve_link.auth import AuthBackendError
 from pfmsoft.eve_link.configuration import EveLinkSettings
 from pfmsoft.eve_link.errors import EveLinkError, EveLinkJobError
-from pfmsoft.eve_link.http import CacheBackendError
+from pfmsoft.eve_link.http import (
+    CacheBackendError,
+    CachedHttpResponse,
+    evaluate_http_cache_policy,
+)
 from pfmsoft.eve_link.models import (
     EsiDetails,
     EsiError,
@@ -887,24 +891,19 @@ class EveLink:
             and isinstance(request.authorization, msgspec.UnsetType)
             else None
         )
-        received_at = datetime.now(UTC)
         started = asyncio.get_running_loop().time()
         try:
+            cached: object | None = None
+            response: HttpResponse | None = None
             if cache is not None:
                 cached = await cache.get(cache_key)
-                if isinstance(cached, HttpResponse):
-                    response = HttpResponse(
-                        status=cached.status,
-                        data=cached.data,
-                        headers=cached.headers,
+                if isinstance(cached, CachedHttpResponse):
+                    cacheable, _, revalidate = evaluate_http_cache_policy(
+                        cached.headers,
                         received_at=cached.received_at,
-                        cache_status="hit",
-                        page_count=cached.page_count,
+                        now=datetime.now(UTC),
                     )
-                else:
-                    from pfmsoft.eve_link.http import CachedHttpResponse
-
-                    if isinstance(cached, CachedHttpResponse):
+                    if cached.status == 200 and cacheable and not revalidate:
                         response = HttpResponse(
                             status=cached.status,
                             data=cached.data,
@@ -913,10 +912,6 @@ class EveLink:
                             cache_status="hit",
                             page_count=cached.page_count,
                         )
-                    else:
-                        response = None
-            else:
-                response = None
             if response is None:
                 bucket = f"esi:public:{operation_id}"
                 if self._rate_limit is not None:
@@ -1092,23 +1087,31 @@ class EveLink:
         http_elapsed = timedelta(
             seconds=max(0.0, asyncio.get_running_loop().time() - started)
         )
-        from pfmsoft.eve_link.http import CachedHttpResponse
-
-        if (
-            cache is not None
-            and response.cache_status != "hit"
-            and response.status != 204
-        ):
+        received_at = (
+            response.received_at
+            if isinstance(response.received_at, datetime)
+            and response.received_at.utcoffset() is not None
+            else datetime.now(UTC)
+        )
+        cacheable, expires_at, _ = evaluate_http_cache_policy(
+            response.headers, received_at=received_at, now=datetime.now(UTC)
+        )
+        cache_status = response.cache_status
+        if cache is not None and response.cache_status != "hit":
             try:
-                cache_entry = CachedHttpResponse(
-                    status=response.status,
-                    headers=dict(response.headers),
-                    data=response.data,
-                    received_at=received_at,
-                    expires_at=None,
-                    page_count=response.page_count,
-                )
-                await cache.set(cache_key, cache_entry)
+                if cacheable and response.status == 200:
+                    cache_entry = CachedHttpResponse(
+                        status=response.status,
+                        headers=dict(response.headers),
+                        data=response.data,
+                        received_at=received_at,
+                        expires_at=expires_at,
+                        page_count=response.page_count,
+                    )
+                    await cache.set(cache_key, cache_entry)
+                    cache_status = "refreshed"
+                elif cached is not None:
+                    await cache.delete(cache_key)
             except Exception as error:
                 return EsiResult(
                     input_index=input_index,
@@ -1127,11 +1130,11 @@ class EveLink:
             result=EsiSuccess(
                 data=response.data,
                 http_status=response.status,
-                received_at=None,
-                expires_at=None,
-                cache_status=response.cache_status
+                received_at=received_at,
+                expires_at=expires_at,
+                cache_status=cache_status
                 if response.status != 204
-                and response.cache_status in ("hit", "revalidated", "refreshed")
+                and cache_status in ("hit", "revalidated", "refreshed")
                 else "not-cacheable",
                 details=EsiDetails(
                     elapsed=http_elapsed,

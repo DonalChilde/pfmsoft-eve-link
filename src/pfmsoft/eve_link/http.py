@@ -358,7 +358,7 @@ def _parse_http_date(value: str | None) -> datetime | None:
     return parsed.astimezone(UTC)
 
 
-def _cache_policy(
+def evaluate_http_cache_policy(
     headers: dict[str, str],
     *,
     received_at: datetime,
@@ -395,15 +395,13 @@ def _cache_policy(
         flags=re.IGNORECASE,
     )
     if max_age_match:
-        age = 0
-        age_match = re.search(
-            r"(?:^|,)\s*age\s*=\s*(\d+)",
-            normalized.get("age", ""),
-            flags=re.IGNORECASE,
-        )
-        if age_match:
-            age = int(age_match.group(1))
-        seconds = max(0, int(max_age_match.group(1)) - age)
+        age_header = normalized.get("age", "0").strip()
+        if not age_header.isascii() or not age_header.isdecimal():
+            return False, None, True
+        age = int(age_header)
+        date = _parse_http_date(normalized.get("date"))
+        apparent_age = max(0.0, (received_at - date).total_seconds()) if date else 0
+        seconds = max(0, int(max_age_match.group(1)) - max(age, apparent_age))
         expires_at = received_at + timedelta(seconds=seconds)
         return True, expires_at, expires_at <= now
 
@@ -442,7 +440,7 @@ class RevalidatingHttpCache:
 
         now = datetime.now(UTC)
         if entry is not None:
-            cacheable, expires_at, revalidate = _cache_policy(
+            cacheable, expires_at, revalidate = evaluate_http_cache_policy(
                 entry.headers,
                 received_at=entry.received_at,
                 now=now,
@@ -478,7 +476,7 @@ class RevalidatingHttpCache:
         if response.status == 304 and entry is not None:
             merged_headers = dict(entry.headers)
             merged_headers.update(response.headers)
-            cacheable, expires_at, revalidate = _cache_policy(
+            cacheable, expires_at, revalidate = evaluate_http_cache_policy(
                 merged_headers,
                 received_at=received_at,
                 now=received_at,
@@ -560,7 +558,7 @@ class RevalidatingHttpCache:
                 )
 
         normalized = _headers(response.headers)
-        cacheable, expires_at, _ = _cache_policy(
+        cacheable, expires_at, _ = evaluate_http_cache_policy(
             normalized,
             received_at=received_at,
             now=received_at,

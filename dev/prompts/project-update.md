@@ -2186,6 +2186,8 @@ Verified implemented and tested:
 - compatibility-date selection and explicit cached/live schema initialization;
 - diskcache-oxide HTTP/rate-limit adapters and transactional versioned cache
   publication; invalidation generation fences are not yet integrated with writes;
+- facade cache hits now require verifiable freshness; no-store responses are not
+  retained, and stale responses are fetched again without conditional revalidation;
 - persistent 420/429 cooldowns, response-header parsing, per-job diagnostics,
   bounded retry budgets, and Monolith-route fallback;
 - JSON/JSONL parsing components, sample generation, direct schema commands,
@@ -2216,8 +2218,8 @@ Remaining implementation priorities:
 - replace the CLI's synthetic transport and hard-coded schema with actual configured
   backends and schema selection; `validate` must call the public validation facade;
 - integrate strict JSON framing into both CLI commands and stream input and output;
-- integrate HTTP cache freshness, conditional revalidation, and invalidation fences
-  into the facade instead of treating retained entries as indefinitely fresh;
+- complete facade cache freshness handling, conditional revalidation, and
+  invalidation fences; freshness metadata diagnostics remain incomplete;
 - complete paginated-request dispatch, bounded concurrency, and restart backoff;
 - full request-body schema validation and complete response redaction;
 - cross-process schema/HTTP/rate-limit atomic publication benchmarks.
