@@ -207,6 +207,20 @@ no `page` query parameter; eve-link owns the generated page numbers:
 }
 ```
 
+A public POST sample can also demonstrate request headers and a JSON body. The
+`Accept-Language` value controls localized response names while `request_body`
+contains the IDs to resolve:
+
+```json
+{
+  "operation_id": "PostUniverseNames",
+  "header_parameters": {
+    "accept-language": "es"
+  },
+  "request_body": [34, 30000142]
+}
+```
+
 ### EsiRequestGroup
 
 An EsiRequestGroup has one or more requests inside:

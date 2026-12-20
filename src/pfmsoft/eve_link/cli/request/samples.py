@@ -55,6 +55,11 @@ def export(
             "compatibility_date": None,
             "path_parameters": {"region_id": 10000002},
         },
+        "universe-names-post.request.json": {
+            "operation_id": "PostUniverseNames",
+            "header_parameters": {"accept-language": "es"},
+            "request_body": [34, 30000142],
+        },
         "compatibility-date-omitted.request.json": {
             "operation_id": "GetStatus",
         },

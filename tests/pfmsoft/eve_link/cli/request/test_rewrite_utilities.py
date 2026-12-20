@@ -36,6 +36,12 @@ def test_samples_export_rewrite_payloads(tmp_path: Path) -> None:
     assert paginated["operation_id"] == "GetMarketsRegionIdTypes"
     assert paginated["path_parameters"]["region_id"] == 10000002
     assert "query_parameters" not in paginated
+    names_post = json.loads(
+        (tmp_path / "universe-names-post.request.json").read_text(encoding="utf-8")
+    )
+    assert names_post["operation_id"] == "PostUniverseNames"
+    assert names_post["header_parameters"]["accept-language"] == "es"
+    assert names_post["request_body"] == [34, 30000142]
     batch = json.loads(
         (tmp_path / "market-history-three.request.json").read_text(encoding="utf-8")
     )

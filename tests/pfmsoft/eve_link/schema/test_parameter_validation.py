@@ -55,6 +55,22 @@ def test_parameter_examples_are_annotations_not_constraints() -> None:
     assert validate_parameter_value(3, parameter=parameter, index=index) is None
 
 
+def test_unique_items_constraint_rejects_duplicate_values() -> None:
+    """OpenAPI array uniqueness applies to JSON-equivalent values."""
+    index, parameter = _parameter(
+        {
+            "type": "array",
+            "items": {"type": "integer"},
+            "uniqueItems": True,
+        }
+    )
+
+    assert validate_parameter_value([1, 2], parameter=parameter, index=index) is None
+    assert (
+        validate_parameter_value([1, 1], parameter=parameter, index=index) is not None
+    )
+
+
 @pytest.mark.parametrize(
     ("schema", "value", "valid"),
     [

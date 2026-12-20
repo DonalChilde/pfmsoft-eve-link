@@ -38,6 +38,7 @@ class _CompiledSchema:
     max_size: int | None = None
     integer_format: str | None = None
     items: _CompiledSchema | None = None
+    unique_items: bool = False
     properties: Mapping[str, _CompiledSchema] | None = None
     required: frozenset[str] = frozenset()
     additional_properties: bool = True
@@ -63,7 +64,7 @@ _TYPE_KEYS: dict[_Kind, frozenset[str]] = {
     "integer": frozenset({"minimum", "maximum", "format"}),
     "number": frozenset({"minimum", "maximum"}),
     "boolean": frozenset(),
-    "array": frozenset({"items", "minItems", "maxItems"}),
+    "array": frozenset({"items", "minItems", "maxItems", "uniqueItems"}),
     "object": frozenset(
         {
             "properties",
@@ -169,6 +170,7 @@ def _compile(
         integer_format = cast(str, format_value)
 
     items: _CompiledSchema | None = None
+    unique_items = False
     if kind == "array":
         raw_items = schema.get("items")
         if not isinstance(raw_items, Mapping):
@@ -179,6 +181,10 @@ def _compile(
             references=references,
             dialect=dialect,
         )
+        raw_unique = schema.get("uniqueItems", False)
+        if not isinstance(raw_unique, bool):
+            raise ParameterSchemaError("Invalid uniqueItems setting")
+        unique_items = raw_unique
 
     properties: dict[str, _CompiledSchema] | None = None
     required: frozenset[str] = frozenset()
@@ -231,6 +237,7 @@ def _compile(
         max_size=_size(schema, max_key),
         integer_format=integer_format,
         items=items,
+        unique_items=unique_items,
         properties=properties,
         required=required,
         additional_properties=additional_properties,
@@ -325,6 +332,17 @@ def _validate(value: object, schema: _CompiledSchema) -> EsiError | None:
             error = _validate(item, schema.items)
             if error is not None:
                 return error
+        if schema.unique_items:
+            values = cast(list[object], value)
+            for index, item in enumerate(values):
+                if any(
+                    _json_equal(item, cast(FrozenJson, previous))
+                    for previous in values[:index]
+                ):
+                    return EsiError(
+                        code="validation_error",
+                        message="Array items must be unique",
+                    )
     if schema.kind == "object":
         actual = cast(dict[object, object], value)
         if any(not isinstance(key, str) for key in actual):
