@@ -23,15 +23,19 @@ def test_samples_export_rewrite_payloads(tmp_path: Path) -> None:
         == "GetStatus"
     )
     authenticated = json.loads(
-        (tmp_path / "market-history-authenticated.request.json").read_text(
+        (tmp_path / "character-attributes-authenticated.request.json").read_text(
             encoding="utf-8"
         )
     )
+    assert authenticated["operation_id"] == "GetCharactersCharacterIdAttributes"
     assert authenticated["authorization"]["character_id"] == 10000001
+    assert authenticated["path_parameters"]["character_id"] == 10000001
     paginated = json.loads(
-        (tmp_path / "market-prices-x-pages.request.json").read_text(encoding="utf-8")
+        (tmp_path / "market-types-x-pages.request.json").read_text(encoding="utf-8")
     )
-    assert paginated["operation_id"] == "GetMarketsRegionIdOrders"
+    assert paginated["operation_id"] == "GetMarketsRegionIdTypes"
+    assert paginated["path_parameters"]["region_id"] == 10000002
+    assert "query_parameters" not in paginated
     batch = json.loads(
         (tmp_path / "market-history-three.request.json").read_text(encoding="utf-8")
     )

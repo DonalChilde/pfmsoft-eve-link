@@ -177,20 +177,35 @@ and one that requires authentication would look like:
 
 ```json
 {
-  "request_id": "6cc16cd0-11d3-4eec-890e-a0356c665806",
-  "name": "Character Attributes request",
-  "description": "Retrieve the attributes of a specific character.",
   "operation_id": "GetCharactersCharacterIdAttributes",
-  "path_parameters": { "character_id": 93118551 },
-  "query_parameters": {},
-  "header_parameters": {},
-  "character_id": 93118551,
-  "credential_id": "4dbfbc12-5238-5961-8c42-cb1ffd121851",
-  "json_payload": null
+  "compatibility_date": "latest",
+  "authorization": {
+    "credential_name": "eve-link",
+    "character_id": 10000001
+  },
+  "path_parameters": {
+    "character_id": 10000001
+  }
 }
 ```
 
-Note that character_id is used twice, once as a required path parameter, and once as part of the authentication request fields
+The authorization character and the route's path character must match. The stored
+credential must also have authorized the ESI scope required by this operation
+(`esi-skills.read_skills.v1` for `GetCharactersCharacterIdAttributes`). eve-link can
+locate the credential, but it cannot grant a missing scope.
+
+The paged market-type sample for The Forge uses its region ID and intentionally has
+no `page` query parameter; eve-link owns the generated page numbers:
+
+```json
+{
+  "operation_id": "GetMarketsRegionIdTypes",
+  "compatibility_date": null,
+  "path_parameters": {
+    "region_id": 10000002
+  }
+}
+```
 
 ### EsiRequestGroup
 

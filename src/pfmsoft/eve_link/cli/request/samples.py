@@ -41,21 +41,19 @@ def export(
             "path_parameters": {"region_id": 10000002},
             "query_parameters": {"type_id": 34},
         },
-        "market-history-authenticated.request.json": {
-            "operation_id": "GetMarketsRegionIdHistory",
+        "character-attributes-authenticated.request.json": {
+            "operation_id": "GetCharactersCharacterIdAttributes",
             "compatibility_date": "latest",
             "authorization": {
                 "credential_name": "eve-link",
                 "character_id": 10000001,
             },
-            "path_parameters": {"region_id": 10000002},
-            "query_parameters": {"type_id": 34},
+            "path_parameters": {"character_id": 10000001},
         },
-        "market-prices-x-pages.request.json": {
-            "operation_id": "GetMarketsRegionIdOrders",
+        "market-types-x-pages.request.json": {
+            "operation_id": "GetMarketsRegionIdTypes",
             "compatibility_date": None,
             "path_parameters": {"region_id": 10000002},
-            "query_parameters": {"type_id": 34},
         },
         "compatibility-date-omitted.request.json": {
             "operation_id": "GetStatus",
