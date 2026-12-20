@@ -28,6 +28,11 @@ from pfmsoft.eve_link.models import (
 )
 from pfmsoft.eve_link.pagination import PaginationError
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
+from pfmsoft.eve_link.request_decoding import (
+    DecodedRequest,
+    InvalidRequestRecord,
+    decode_request_record,
+)
 from pfmsoft.eve_link.schema.operation_index import build_operation_index
 from pfmsoft.eve_link.schema_provider import SchemaProvider
 from pfmsoft.eve_link.schema_selection import SchemaSelection
@@ -1527,6 +1532,80 @@ def test_validate_accepts_async_stream_and_mixed_dates(tmp_path: Path) -> None:
         assert [result.input_index for result in results] == [0, 1]
         assert all(isinstance(result.result, EsiValid) for result in results)
         assert transport.requests == []
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("operation", ["run", "validate"])
+def test_jobs_accept_decoded_records_with_recoverable_errors(
+    tmp_path: Path, operation: str
+) -> None:
+    """Malformed records keep their index and do not block later valid records."""
+
+    async def scenario() -> None:
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/status": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            schema_index=index,
+        )
+
+        async def inputs() -> AsyncIterator[DecodedRequest | InvalidRequestRecord]:
+            yield decode_request_record(
+                '{"operation_id":"GetStatus","operation_id":"secret"}'
+            )
+            yield decode_request_record(
+                '{"operation_id":"GetStatus","unknown":1,'
+                '"header_parameters":{"Authorization":"secret"}}'
+            )
+            yield decode_request_record(
+                '{"operation_id":"GetStatus","compatibility_date":null}'
+            )
+
+        job = getattr(eve_link, operation)(inputs())
+        results = [result async for result in job.results()]
+
+        assert [item.input_index for item in results] == [0, 1, 2]
+        assert results[0].request is None
+        assert results[1].request == {
+            "operation_id": "GetStatus",
+            "unknown": 1,
+            "header_parameters": {"Authorization": "[REDACTED]"},
+        }
+        if operation == "run":
+            assert isinstance(results[0].result, EsiFailure)
+            assert results[0].result.error.code == "duplicate_key"
+            assert isinstance(results[1].result, EsiFailure)
+            assert isinstance(results[2].result, EsiSuccess)
+            assert len(transport.requests) == 1
+        else:
+            assert isinstance(results[0].result, EsiInvalid)
+            assert results[0].result.errors[0].code == "duplicate_key"
+            assert isinstance(results[1].result, EsiInvalid)
+            assert isinstance(results[2].result, EsiValid)
+            assert not transport.requests
+        assert results[2].request == {
+            "operation_id": "GetStatus",
+            "compatibility_date": None,
+        }
 
     asyncio.run(scenario())
 

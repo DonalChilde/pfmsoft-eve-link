@@ -2215,6 +2215,8 @@ Verified implemented and tested:
   reservations cancelled before send are conservatively retained;
 - JSON/JSONL parsing components, sample generation, direct schema commands,
   configuration init/reset, and rewrite result envelopes;
+- facade run and validation jobs accept decoded records, preserving safe submitted
+  objects and reporting record errors without stopping subsequent requests;
 - CLI `validate` calls the public facade using cached or explicitly supplied schemas;
 - CLI `run` sends HTTP requests using the selected schema, obtains authorized
   tokens from nested eve-auth settings, and collects declared X-Pages responses;

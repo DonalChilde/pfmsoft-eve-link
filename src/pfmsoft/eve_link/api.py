@@ -49,7 +49,11 @@ from pfmsoft.eve_link.protocols import (
 )
 from pfmsoft.eve_link.rate_limit import RateLimitOperationError
 from pfmsoft.eve_link.redaction import redact_server_error
-from pfmsoft.eve_link.request_decoding import sanitize_submitted
+from pfmsoft.eve_link.request_decoding import (
+    DecodedRequest,
+    InvalidRequestRecord,
+    sanitize_submitted,
+)
 from pfmsoft.eve_link.request_runtime import build_runtime_http_request, target_uri
 from pfmsoft.eve_link.schema.operation_index import OperationIndex
 from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
@@ -57,6 +61,10 @@ from pfmsoft.eve_link.schema_provider import SchemaCacheEmptyError, SchemaProvid
 from pfmsoft.eve_link.schema_selection import SchemaSelection, SchemaSelectionError
 
 _END = object()
+
+type RequestInput = (
+    EsiRequest | Mapping[str, Any] | DecodedRequest | InvalidRequestRecord
+)
 
 
 def _raise_if_cancelling() -> None:
@@ -66,7 +74,11 @@ def _raise_if_cancelling() -> None:
 
 
 def _cancelled_request(submitted: object) -> dict[str, object] | None:
-    if isinstance(submitted, EsiRequest):
+    if isinstance(submitted, (DecodedRequest, InvalidRequestRecord)):
+        if submitted.submitted is None:
+            return None
+        value = submitted.submitted
+    elif isinstance(submitted, EsiRequest):
         value = msgspec.to_builtins(submitted)
     elif isinstance(submitted, Mapping) and all(
         isinstance(key, str) for key in submitted
@@ -461,10 +473,7 @@ class EveLink:
     def run(
         self,
         input_value: (
-            EsiRequest
-            | Mapping[str, Any]
-            | Iterable[EsiRequest | Mapping[str, Any]]
-            | AsyncIterable[EsiRequest | Mapping[str, Any]]
+            RequestInput | Iterable[RequestInput] | AsyncIterable[RequestInput]
         ),
     ) -> EveLinkJob:
         """Start one single or streamed collection execution job."""
@@ -483,10 +492,7 @@ class EveLink:
     def validate(
         self,
         input_value: (
-            EsiRequest
-            | Mapping[str, Any]
-            | Iterable[EsiRequest | Mapping[str, Any]]
-            | AsyncIterable[EsiRequest | Mapping[str, Any]]
+            RequestInput | Iterable[RequestInput] | AsyncIterable[RequestInput]
         ),
     ) -> EveLinkJob:
         """Start one validation-only job without executing HTTP or cache work."""
@@ -547,7 +553,9 @@ class EveLink:
         pending_result: EsiResult | None = None
         try:
             await self._pin_job_schema(job)
-            if isinstance(input_value, (EsiRequest, Mapping)):
+            if isinstance(
+                input_value, (EsiRequest, Mapping, DecodedRequest, InvalidRequestRecord)
+            ):
                 source = (input_value,)
             elif isinstance(input_value, AsyncIterable):
                 source = input_value
@@ -631,8 +639,20 @@ class EveLink:
     async def _validate_one(
         self, submitted: object, input_index: int, *, job: EveLinkJob
     ) -> EsiResult:
+        if isinstance(submitted, InvalidRequestRecord):
+            return EsiResult(
+                input_index=input_index,
+                request=(
+                    sanitize_submitted(submitted.submitted)
+                    if submitted.submitted is not None
+                    else None
+                ),
+                result=EsiInvalid(errors=[submitted.error]),
+            )
         try:
-            if isinstance(submitted, EsiRequest):
+            if isinstance(submitted, DecodedRequest):
+                request = submitted.request
+            elif isinstance(submitted, EsiRequest):
                 request = submitted
             elif isinstance(submitted, Mapping):
                 request = msgspec.convert(submitted, type=EsiRequest)
@@ -649,7 +669,11 @@ class EveLink:
                 ),
             )
 
-        safe_request = sanitize_submitted(msgspec.to_builtins(request))
+        safe_request = sanitize_submitted(
+            submitted.submitted
+            if isinstance(submitted, DecodedRequest)
+            else msgspec.to_builtins(request)
+        )
         try:
             selected_index = self._select_request_schema(request, job=job)
         except SchemaSelectionError as error:
@@ -698,7 +722,9 @@ class EveLink:
         pending_result: EsiResult | None = None
         try:
             await self._pin_job_schema(job)
-            if isinstance(input_value, (EsiRequest, Mapping)):
+            if isinstance(
+                input_value, (EsiRequest, Mapping, DecodedRequest, InvalidRequestRecord)
+            ):
                 source = (input_value,)
             elif isinstance(input_value, AsyncIterable):
                 source = input_value
@@ -976,8 +1002,20 @@ class EveLink:
         cache_conflicts: int = 0,
         pinned_index: OperationIndex | None = None,
     ) -> EsiResult:
+        if isinstance(submitted, InvalidRequestRecord):
+            return EsiResult(
+                input_index=input_index,
+                request=(
+                    sanitize_submitted(submitted.submitted)
+                    if submitted.submitted is not None
+                    else None
+                ),
+                result=EsiFailure(error=submitted.error),
+            )
         try:
-            if isinstance(submitted, EsiRequest):
+            if isinstance(submitted, DecodedRequest):
+                request = submitted.request
+            elif isinstance(submitted, EsiRequest):
                 request = submitted
             elif isinstance(submitted, Mapping):
                 request = msgspec.convert(submitted, type=EsiRequest)
@@ -994,7 +1032,11 @@ class EveLink:
                 ),
             )
 
-        safe_request = sanitize_submitted(msgspec.to_builtins(request))
+        safe_request = sanitize_submitted(
+            submitted.submitted
+            if isinstance(submitted, DecodedRequest)
+            else msgspec.to_builtins(request)
+        )
         operation_id = request.operation_id
         try:
             selected_index = (

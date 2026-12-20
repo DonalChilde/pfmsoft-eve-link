@@ -53,7 +53,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   - `models.py` contains in-progress rewrite request and result models.
   - `request_decoding.py` decodes individual rewrite request records and incrementally
     reads JSONL streams, rejecting duplicate keys and redacting caller-supplied
-    authorization headers in invalid records.
+    authorization headers in invalid records. Facade jobs accept decoded records
+    and retain per-record errors and sanitized submitted objects.
   - `json_input.py` incrementally frames JSON objects and arrays for the rewrite.
   - `schema/operation_index.py` indexes immutable operations, parameter descriptors,
     and their compatibility date for the rewrite. Local path-item and parameter
