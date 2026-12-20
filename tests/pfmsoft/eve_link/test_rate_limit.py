@@ -69,6 +69,28 @@ def test_invalid_backend_arguments_fail_explicitly(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("action", ["read", "write"])
+@pytest.mark.parametrize("corrupt", [None, 123, "invalid", "2026-01-01T00:00:00"])
+def test_corrupt_cooldown_does_not_allow_new_requests(
+    tmp_path: Path, corrupt: object, action: str
+) -> None:
+    """Malformed persisted cooldowns fail closed rather than becoming misses."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate-limit")
+        state._cache.set("eve-link:rate-limit:cooldown:esi-test", corrupt)
+        with pytest.raises(RateLimitStateError, match="cooldown"):
+            if action == "read":
+                await state.remaining_cooldown(bucket="esi-test")
+            else:
+                await state.set_cooldown(
+                    bucket="esi-test", deadline=datetime.now(UTC) + timedelta(seconds=1)
+                )
+        await state.close()
+
+    asyncio.run(scenario())
+
+
 def test_cross_process_reservations_are_serialized(tmp_path: Path) -> None:
     """Separate processes can write reservations to the same compatible cache."""
     ctx = multiprocessing.get_context("spawn")

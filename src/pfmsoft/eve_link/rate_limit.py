@@ -179,9 +179,10 @@ class PersistentRateLimitState:
 
         def persist_cooldown() -> None:
             completed = False
+            missing = object()
             with self._cache.transact():
-                current = self._cache.get(key, None)
-                if current is not None:
+                current = self._cache.get(key, missing)
+                if current is not missing:
                     if not isinstance(current, str):
                         raise RateLimitStateError(
                             f"Invalid cooldown deadline for '{bucket}'"
@@ -224,20 +225,25 @@ class PersistentRateLimitState:
     ) -> timedelta | None:
         """Return remaining cooldown for a bucket."""
         key = f"eve-link:rate-limit:cooldown:{bucket}"
+        missing = object()
         try:
-            value = await asyncio.to_thread(self._cache.get, key, None)
+            value = await asyncio.to_thread(self._cache.get, key, missing)
         except Exception as error:
             raise RateLimitStateError(
                 f"Unable to read cooldown for '{bucket}': {error}"
             ) from error
-        if not isinstance(value, str):
+        if value is missing:
             return None
+        if not isinstance(value, str):
+            raise RateLimitStateError(f"Invalid cooldown deadline for '{bucket}'")
         try:
             deadline = datetime.fromisoformat(value)
         except ValueError as error:
             raise RateLimitStateError(
                 f"Invalid cooldown deadline for '{bucket}'"
             ) from error
+        if deadline.utcoffset() is None:
+            raise RateLimitStateError(f"Invalid cooldown deadline for '{bucket}'")
         remaining = deadline.astimezone(UTC) - datetime.now(UTC)
         return remaining if remaining > timedelta(0) else None
 
