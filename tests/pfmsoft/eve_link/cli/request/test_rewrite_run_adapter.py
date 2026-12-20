@@ -19,6 +19,7 @@ from pfmsoft.eve_auth_manager.settings import (
     SETTINGS_KEY as AUTH_MANAGER_SETTINGS_KEY,
 )
 from pfmsoft.eve_auth_manager.settings import EveAuthManagerSettings
+from rich.console import Console
 from rich.progress import Progress, TaskID
 from typer.testing import CliRunner
 
@@ -851,7 +852,15 @@ def test_cli_reports_failed_results_even_when_quiet(command: typer.Typer) -> Non
     assert "failed" in result.stderr.lower()
 
 
-def test_run_adapter_progress_is_not_structured_stdout(tmp_path: Path) -> None:
+@pytest.fixture
+def terminal_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Render progress as if stderr were attached to a terminal."""
+    monkeypatch.setattr(run_command, "Console", partial(Console, force_terminal=True))
+
+
+def test_run_adapter_progress_is_not_structured_stdout(
+    terminal_stderr: None,
+) -> None:
     """Terminal progress text never becomes part of JSON stdout."""
     result = runner.invoke(
         app,
@@ -865,7 +874,9 @@ def test_run_adapter_progress_is_not_structured_stdout(tmp_path: Path) -> None:
 
 
 def test_run_progress_updates_before_the_batch_finishes(
-    request_services: _NetworkTransport, monkeypatch: pytest.MonkeyPatch
+    request_services: _NetworkTransport,
+    monkeypatch: pytest.MonkeyPatch,
+    terminal_stderr: None,
 ) -> None:
     """Streaming progress reflects each completed result, not only the final count."""
     updates: list[int] = []
@@ -901,6 +912,19 @@ def test_run_progress_updates_before_the_batch_finishes(
     assert result.exit_code == 0, result.stderr
     assert 1 in seen_during_second
     assert updates[-1] == 2
+
+
+def test_run_omits_progress_on_redirected_stderr() -> None:
+    """Nonterminal stderr contains no progress display or progress summary."""
+    result = runner.invoke(
+        app,
+        ["--input-format", "json"],
+        input='{"operation_id":"GetStatus"}',
+    )
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["result"]["status"] == "success"
+    assert "Executing" not in result.stderr
 
 
 def test_run_adapter_reports_broken_pipe_without_traceback(

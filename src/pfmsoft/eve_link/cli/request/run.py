@@ -225,7 +225,7 @@ def make_requests(
         with output_stream(
             source=file_in, destination=file_out, overwrite=overwrite
         ) as stream:
-            if quiet:
+            if quiet or not stderr_console.is_terminal:
                 summary = asyncio.run(execute(stream))
             else:
                 with Progress(

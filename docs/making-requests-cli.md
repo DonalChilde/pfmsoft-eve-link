@@ -46,6 +46,8 @@ output extension.
 On Ctrl-C, both commands cancel accepted work, write available completed and
 cancelled results, and exit with status 130. Finalized file output is published
 atomically; an output failure leaves the existing destination unchanged.
+`run` displays live progress only when stderr is a terminal. `--quiet` suppresses
+progress and informational messages, but not errors or warnings.
 
 For a single EsiRequest, the --debug flag will output the complete EsiResonse|FailedEsiResponse object
 ```bash

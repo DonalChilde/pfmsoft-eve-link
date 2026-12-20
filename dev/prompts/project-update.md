@@ -2224,8 +2224,8 @@ Verified implemented and tested:
 - CLI run and validate stream completed results to stdout or privately staged files,
   cancel jobs on output errors, and publish finalized files atomically; on Ctrl-C,
   they drain accepted results, finalize writable output, and exit 130;
-- streamed execution updates progress per result; both commands report result
-  warnings and failure summaries on stderr even in quiet mode;
+- streamed execution updates terminal-only progress per result; both commands report
+  result warnings and failure summaries on stderr even in quiet mode;
 - output format is inferred from `.json` or `.jsonl` destinations, defaults to JSON
   for stdout, and requires an explicit option for unrecognized filenames;
 - streamed jobs publish completed results after a later input failure;
