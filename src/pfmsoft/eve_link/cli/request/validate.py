@@ -1,7 +1,6 @@
 """Rewrite validate command adapter."""
 
 import asyncio
-from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, aclosing
 from pathlib import Path
 from typing import Annotated, Literal, TextIO
@@ -17,11 +16,10 @@ from pfmsoft.eve_link.cli.helpers import (
 )
 from pfmsoft.eve_link.cli.request.input import (
     open_json_requests,
+    select_input_format,
     stream_json_document,
     stream_jsonl_requests,
 )
-from pfmsoft.eve_link.cli.request.input import parse_requests as _parse_requests
-from pfmsoft.eve_link.cli.request.input import read_input as _read_input
 from pfmsoft.eve_link.cli.request.output import (
     ResultWriter,
     report_warnings,
@@ -86,41 +84,26 @@ def validate_requests(
     except (OSError, ValueError) as error:
         typer.echo(f"Unable to prepare output: {error}", err=True)
         raise typer.Exit(code=1) from error
-    stream_jsonl = input_format == "jsonl" or (
-        input_format is None and file_in.suffix.lower() == ".jsonl"
-    )
-    stream_json = input_format == "json" or (
-        input_format is None and file_in.suffix.lower() == ".json"
-    )
-    if stream_jsonl:
-        requests = stream_jsonl_requests(file_in)
-        is_batch = True
-    elif stream_json:
-        requests = None
-        is_batch = False
-    else:
-        try:
-            requests, is_batch = _parse_requests(
-                _read_input(file_in),
-                input_format=input_format,
-                file_in=file_in,
-            )
-        except (OSError, ValueError) as error:
-            typer.echo(f"Unable to read request input: {error}", err=True)
-            raise typer.Exit(code=1) from error
+    try:
+        selected_input_format = select_input_format(
+            source=file_in, input_format=input_format
+        )
+    except ValueError as error:
+        typer.echo(f"Unable to prepare input: {error}", err=True)
+        raise typer.Exit(code=1) from error
 
     async def execute(
         stream: TextIO,
     ) -> tuple[int, bool, EveLinkJobError | None]:
         async with AsyncExitStack() as stack:
-            if requests is None:
+            if selected_input_format == "json":
                 batch, source = await stack.enter_async_context(
                     open_json_requests(stream_json_document(file_in))
                 )
             else:
-                batch, source = is_batch, requests
-                if isinstance(source, AsyncGenerator):
-                    await stack.enter_async_context(aclosing(source))
+                batch = True
+                source = stream_jsonl_requests(file_in)
+                await stack.enter_async_context(aclosing(source))
             writer = ResultWriter(
                 stream=stream,
                 output_format=selected_output_format,

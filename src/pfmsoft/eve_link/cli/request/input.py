@@ -1,10 +1,10 @@
-"""Decode buffered CLI request input with its original document shape."""
+"""Read and decode CLI request input incrementally."""
 
 import asyncio
 import os
 import stat
 import sys
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import aclosing, asynccontextmanager, nullcontext
 from io import UnsupportedOperation
 from pathlib import Path
@@ -108,45 +108,14 @@ async def open_json_requests(
             yield start.is_batch, source
 
 
-def read_input(file_in: Path) -> bytes:
-    """Read request bytes from a file or standard input."""
-    if file_in == Path("-"):
-        return sys.stdin.buffer.read()
-    return file_in.read_bytes()
-
-
-def _detect_input_format(file_in: Path, data: bytes) -> InputFormat:
-    if file_in.suffix.lower() == ".jsonl":
-        return "jsonl"
-    if file_in.suffix.lower() == ".json":
+def select_input_format(
+    *, source: Path, input_format: InputFormat | None
+) -> InputFormat:
+    """Resolve the input format without guessing from a stream or filename."""
+    if input_format is not None:
+        return input_format
+    if source.suffix.lower() == ".json":
         return "json"
-    stripped = data.strip()
-    if stripped.startswith(b"["):
-        return "json"
-    if b"\n" in stripped:
+    if source.suffix.lower() == ".jsonl":
         return "jsonl"
-    return "json"
-
-
-def parse_requests(
-    data: bytes, *, input_format: InputFormat | None, file_in: Path
-) -> tuple[list[RequestRecord], bool]:
-    """Decode input records and return whether the input was a batch."""
-    selected = input_format or _detect_input_format(file_in, data)
-
-    async def chunks() -> AsyncIterator[bytes]:
-        yield data
-
-    async def decode() -> tuple[list[RequestRecord], bool]:
-        if selected == "jsonl":
-            return [record async for record in decode_jsonl_records(chunks())], True
-        records: list[RequestRecord] = []
-        is_batch = False
-        async for event in decode_json_document(chunks()):
-            if isinstance(event, JsonDocumentStart):
-                is_batch = event.is_batch
-            else:
-                records.append(event)
-        return records, is_batch
-
-    return asyncio.run(decode())
+    raise ValueError("Specify --input-format for stdin or an unrecognized filename")

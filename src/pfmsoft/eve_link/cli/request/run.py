@@ -24,11 +24,10 @@ from pfmsoft.eve_link.cli.helpers import (
 )
 from pfmsoft.eve_link.cli.request.input import (
     open_json_requests,
+    select_input_format,
     stream_json_document,
     stream_jsonl_requests,
 )
-from pfmsoft.eve_link.cli.request.input import parse_requests as _parse_requests
-from pfmsoft.eve_link.cli.request.input import read_input as _read_input
 from pfmsoft.eve_link.cli.request.output import (
     ResultWriter,
     report_warnings,
@@ -131,44 +130,27 @@ def make_requests(
     except (OSError, ValueError) as error:
         typer.echo(f"Unable to prepare output: {error}", err=True)
         raise typer.Exit(code=1) from error
-    stream_jsonl = input_format == "jsonl" or (
-        input_format is None and file_in.suffix.lower() == ".jsonl"
-    )
-    stream_json = input_format == "json" or (
-        input_format is None and file_in.suffix.lower() == ".json"
-    )
-    if stream_jsonl:
-        requests = None
-        is_batch = True
-    elif stream_json:
-        requests = None
-        is_batch = False
-    else:
-        try:
-            requests, is_batch = _parse_requests(
-                _read_input(file_in),
-                input_format=input_format,
-                file_in=file_in,
-            )
-        except (OSError, ValueError) as error:
-            typer.echo(f"Unable to read request input: {error}", err=True)
-            raise typer.Exit(code=1) from error
+    try:
+        selected_input_format = select_input_format(
+            source=file_in, input_format=input_format
+        )
+    except ValueError as error:
+        typer.echo(f"Unable to prepare input: {error}", err=True)
+        raise typer.Exit(code=1) from error
 
     async def execute(
         stream: TextIO,
         update_progress: Callable[[int], None] | None = None,
     ) -> tuple[int, bool, EveLinkJobError | None]:
         async with AsyncExitStack() as stack:
-            if stream_json:
+            if selected_input_format == "json":
                 batch, source = await stack.enter_async_context(
                     open_json_requests(stream_json_document(file_in))
                 )
-            elif requests is None:
+            else:
                 batch = True
                 source = stream_jsonl_requests(file_in)
                 await stack.enter_async_context(aclosing(source))
-            else:
-                batch, source = is_batch, requests
             writer = ResultWriter(
                 stream=stream,
                 output_format=selected_output_format,
@@ -191,14 +173,8 @@ def make_requests(
                     prepare_auth(record)
                     yield record
 
-            if isinstance(source, AsyncGenerator):
-                prepared = streamed_requests(source)
-                await stack.enter_async_context(aclosing(prepared))
-                job_source = prepared
-            else:
-                for record in source:
-                    prepare_auth(record)
-                job_source = source
+            job_source = streamed_requests(source)
+            await stack.enter_async_context(aclosing(job_source))
 
             transport = HttpTransportAdapter(
                 user_agent=f"eve-link/{__version__} (https://github.com/DonalChilde/pfmsoft-eve-link)"
@@ -272,7 +248,7 @@ def make_requests(
                 ) as progress:
                     task = progress.add_task(
                         "Executing",
-                        total=len(requests) if requests is not None else None,
+                        total=None,
                     )
                     count, has_failure, job_error = asyncio.run(
                         execute(
@@ -282,7 +258,7 @@ def make_requests(
                             ),
                         )
                     )
-                    if requests is None and job_error is None:
+                    if job_error is None:
                         progress.update(task, total=count)
         if file_out != Path("-") and not quiet:
             typer.echo(f"EveLink result written to {file_out}", err=True)

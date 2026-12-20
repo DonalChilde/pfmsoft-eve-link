@@ -20,24 +20,28 @@ The result is a correlated envelope, for example:
 ```
 Because no schema was specified, the most recent cached schema was used. You should update the cached schemas when new ones come available.
 
-You can also pipe the request json into the command
+You can also pipe JSON into the command. Stdin and filenames without a `.json` or
+`.jsonl` extension require an explicit input format:
 ```bash
-cat ./status.request.json | eve-link run
+cat ./status.request.json | eve-link run --input-format json
 ```
 
 This can be useful when integrating with other scripts.
 
 output can also be saved to a file, or piped
 ```bash
-cat ./status.request.json | eve-link run --to ./status-response.json
+cat ./status.request.json | eve-link run --input-format json --to ./status-response.json
 # or
-cat ./status.request.json | eve-link run | foo-do-something
+cat ./status.request.json | eve-link run --input-format json | foo-do-something
 ```
 
 `run` and `validate` refuse to overwrite an existing output unless `--overwrite`
 is specified. They never replace their input file, including through symbolic or
 hard links. On Unix, output files are restricted to the owner; on other platforms,
 access follows the platform and destination directory controls.
+Both commands stream JSON and JSONL input and results. An explicit `--input-format`
+overrides the input filename extension; an explicit `--output-format` overrides the
+output extension.
 
 For a single EsiRequest, the --debug flag will output the complete EsiResonse|FailedEsiResponse object
 ```bash

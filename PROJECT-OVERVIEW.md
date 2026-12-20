@@ -87,8 +87,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   and sample generation. `run` and `validate` use rewrite result envelopes; the
   legacy `run-group` and `uuid` commands are not registered. Both commands use
   strict JSON/JSONL decoding and preserve batch output shape. Both commands stream
-  explicitly selected or extension-identified JSON and JSONL input; ambiguous
-  auto-detected input remains buffered. Completed
+  explicitly selected or extension-identified JSON and JSONL input. Stdin and
+  unrecognized input filenames require `--input-format`. Completed
   results stream to stdout or privately staged files. Output filenames without a
   `.json` or `.jsonl` extension require `--output-format`.
 - `src/pfmsoft/eve_link/cli/schema/` contains schema cache management, fetching,

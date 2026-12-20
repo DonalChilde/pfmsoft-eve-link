@@ -2219,8 +2219,8 @@ Verified implemented and tested:
   objects and reporting record errors without stopping subsequent requests;
 - CLI run and validate use strict JSON/JSONL decoding, preserve single versus batch
   JSON output shape, and continue after invalid JSONL records; both commands stream
-  selected or extension-identified JSON and JSONL input, while ambiguous
-  auto-detected input remains buffered;
+  selected or extension-identified JSON and JSONL input and require an explicit
+  input format for stdin or ambiguous filenames;
 - CLI run and validate stream completed results to stdout or privately staged files,
   cancel jobs on output errors, and publish finalized files atomically;
 - streamed execution updates progress per result; both commands report result
@@ -2269,7 +2269,8 @@ Remaining implementation priorities:
 - complete multi-batch CLI output and Ctrl-C broken-pipe integration tests;
 - wire the CLI `run` command to the response cache and complete rate-limit
   admission and per-page reservations;
-- stream CLI input with bounded buffering and invocation-error cleanup;
+- complete streamed CLI invocation-error and cancellation cleanup, including
+  cross-platform pipe support;
 - complete facade cache freshness handling and conditional revalidation edge cases;
   freshness metadata diagnostics remain incomplete;
 - complete unsupported-pagination detection, bounded concurrency, per-page rate

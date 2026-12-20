@@ -56,7 +56,7 @@ def test_validate_uses_supplied_schema_and_public_facade(tmp_path: Path) -> None
     )
     result = runner.invoke(
         app,
-        ["--quiet", "--schema", str(schema)],
+        ["--quiet", "--input-format", "json", "--schema", str(schema)],
         input='{"operation_id":"GetUniverseTypes"}',
         obj={SETTINGS_KEY: settings},
     )
@@ -69,7 +69,7 @@ def test_validate_accepts_valid_stdin_request(cli_settings: EveLinkSettings) -> 
     """A valid rewrite request returns an EsiValid result."""
     result = runner.invoke(
         app,
-        ["--quiet"],
+        ["--quiet", "--input-format", "json"],
         input='{"operation_id":"GetStatus"}',
         obj={SETTINGS_KEY: cli_settings},
     )
@@ -85,7 +85,15 @@ def test_validate_indent_applies_only_to_json(
     """Indent JSON documents while keeping JSONL records compact and single-line."""
     result = runner.invoke(
         app,
-        ["--quiet", "--indent", "2", "--output-format", output_format],
+        [
+            "--quiet",
+            "--input-format",
+            "json",
+            "--indent",
+            "2",
+            "--output-format",
+            output_format,
+        ],
         input='{"operation_id":"GetStatus"}',
         obj={SETTINGS_KEY: cli_settings},
     )
@@ -122,7 +130,7 @@ def test_validate_selects_cached_date_and_preserves_submitted_request(
     )
     result = runner.invoke(
         app,
-        ["--quiet", "--date", "2026-11-19"],
+        ["--quiet", "--input-format", "json", "--date", "2026-11-19"],
         input='{"operation_id":"GetStatus"}',
         obj={SETTINGS_KEY: cli_settings},
     )
@@ -135,7 +143,9 @@ def test_validate_selects_cached_date_and_preserves_submitted_request(
 
 def test_validate_rejects_missing_context_settings() -> None:
     """An embedded CLI without settings reports a clear initialization error."""
-    result = runner.invoke(app, ["--quiet"], input='{"operation_id":"GetStatus"}')
+    result = runner.invoke(
+        app, ["--quiet", "--input-format", "json"], input='{"operation_id":"GetStatus"}'
+    )
 
     assert result.exit_code != 0
     assert "settings" in result.stderr.lower()
@@ -185,7 +195,7 @@ def test_validate_initializes_missing_schema_cache(
     )
     result = runner.invoke(
         app,
-        ["--quiet"],
+        ["--quiet", "--input-format", "json"],
         input='{"operation_id":"GetStatus"}',
         obj={SETTINGS_KEY: settings},
     )
@@ -200,7 +210,7 @@ def test_validate_reports_invalid_request(cli_settings: EveLinkSettings) -> None
     """Unknown operations return invalid results and a nonzero exit."""
     result = runner.invoke(
         app,
-        ["--quiet"],
+        ["--quiet", "--input-format", "json"],
         input='{"operation_id":"Unknown"}',
         obj={SETTINGS_KEY: cli_settings},
     )
@@ -215,7 +225,7 @@ def test_validate_accepts_jsonl_and_rejects_mutual_selectors(
     """JSONL input yields one result per line and schema/date are exclusive."""
     valid = runner.invoke(
         app,
-        ["--quiet", "--output-format", "jsonl"],
+        ["--quiet", "--input-format", "jsonl", "--output-format", "jsonl"],
         input='{"operation_id":"GetStatus"}\n{"operation_id":"Unknown"}\n',
         obj={SETTINGS_KEY: cli_settings},
     )

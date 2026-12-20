@@ -87,7 +87,7 @@ def test_run_uses_selected_schema_and_real_transport_boundary(
     )
     result = runner.invoke(
         app,
-        ["--quiet", "--schema", str(schema)],
+        ["--quiet", "--input-format", "json", "--schema", str(schema)],
         input='{"operation_id":"GetUniverseTypes"}',
     )
 
@@ -110,7 +110,9 @@ def test_run_reports_transport_http_failure(
         return HttpResponse(status=400, data={"error": "bad request"})
 
     monkeypatch.setattr(request_services, "send", fail)
-    result = runner.invoke(app, ["--quiet"], input='{"operation_id":"GetStatus"}')
+    result = runner.invoke(
+        app, ["--quiet", "--input-format", "json"], input='{"operation_id":"GetStatus"}'
+    )
 
     assert result.exit_code == 1
     assert json.loads(result.stdout)["result"]["error"]["http_status"] == 400
@@ -124,7 +126,7 @@ def test_cli_redacts_rejected_authorization_header(
     """CLI result envelopes must not echo caller-provided authorization secrets."""
     result = runner.invoke(
         command,
-        ["--quiet"],
+        ["--quiet", "--input-format", "json"],
         input=(
             '{"operation_id":"GetStatus","header_parameters":'
             '{"Authorization":"Bearer secret-token"}}'
@@ -151,8 +153,9 @@ def test_run_persists_rate_limit_cooldown_between_invocations(
         )
 
     monkeypatch.setattr(request_services, "send", limited)
-    first = runner.invoke(app, ["--quiet"], input='{"operation_id":"GetStatus"}')
-    second = runner.invoke(app, ["--quiet"], input='{"operation_id":"GetStatus"}')
+    options = ["--quiet", "--input-format", "json"]
+    first = runner.invoke(app, options, input='{"operation_id":"GetStatus"}')
+    second = runner.invoke(app, options, input='{"operation_id":"GetStatus"}')
 
     assert first.exit_code == 1
     assert second.exit_code == 1
@@ -187,7 +190,7 @@ def test_run_uses_auth_manager_settings_without_exposing_token(
     monkeypatch.setattr(run_command, "EveAuthManagerAdapter", Auth, raising=False)
     result = runner.invoke(
         app,
-        ["--quiet"],
+        ["--quiet", "--input-format", "json"],
         input=(
             '{"operation_id":"GetStatus","authorization":'
             '{"credential_name":"app","character_id":42}}'
@@ -210,7 +213,7 @@ def test_run_reports_missing_auth_manager_settings(
     """Embedded applications must supply nested settings for authorized requests."""
     result = runner.invoke(
         app,
-        ["--quiet"],
+        ["--quiet", "--input-format", "json"],
         input=(
             '{"operation_id":"GetStatus","authorization":'
             '{"credential_name":"app","character_id":42}}'
@@ -243,7 +246,7 @@ def test_run_collects_declared_x_pages(
     monkeypatch.setattr(request_services, "send", pages)
     result = runner.invoke(
         app,
-        ["--quiet", "--schema", str(paged_schema)],
+        ["--quiet", "--input-format", "json", "--schema", str(paged_schema)],
         input='{"operation_id":"GetOrders"}',
     )
 
@@ -281,7 +284,7 @@ def test_paginated_rate_limit_persists_cooldown(
         )
 
     monkeypatch.setattr(request_services, "send", limited)
-    options = ["--quiet", "--schema", str(paged_schema)]
+    options = ["--quiet", "--input-format", "json", "--schema", str(paged_schema)]
     first = runner.invoke(app, options, input='{"operation_id":"GetOrders"}')
     second = runner.invoke(app, options, input='{"operation_id":"GetOrders"}')
 
@@ -299,7 +302,9 @@ def test_run_closes_transport_when_schema_is_invalid(
     schema = tmp_path / "invalid.json"
     schema.write_text("{}", encoding="utf-8")
     result = runner.invoke(
-        app, ["--quiet", "--schema", str(schema)], input='{"operation_id":"GetStatus"}'
+        app,
+        ["--quiet", "--input-format", "json", "--schema", str(schema)],
+        input='{"operation_id":"GetStatus"}',
     )
 
     assert result.exit_code != 0
@@ -313,7 +318,7 @@ def test_run_adapter_writes_rewrite_success_to_stdout(
     """The public run command emits one rewrite result to stdout."""
     result = runner.invoke(
         app,
-        ["--quiet", "--to", "-"],
+        ["--quiet", "--input-format", "json", "--to", "-"],
         input='{"operation_id":"GetStatus"}',
     )
 
@@ -325,7 +330,7 @@ def test_run_adapter_reports_invalid_request_nonzero(tmp_path: Path) -> None:
     """Invalid rewrite requests remain serialized and produce a nonzero exit."""
     result = runner.invoke(
         app,
-        ["--quiet", "--to", "-"],
+        ["--quiet", "--input-format", "json", "--to", "-"],
         input='{"operation_id":"Unknown"}',
     )
 
@@ -338,7 +343,17 @@ def test_run_adapter_can_write_plain_json_file(tmp_path: Path) -> None:
     output = tmp_path / "result.json"
     result = runner.invoke(
         app,
-        ["--from", "-", "--to", str(output), "--plain", "--quiet", "--overwrite"],
+        [
+            "--from",
+            "-",
+            "--input-format",
+            "json",
+            "--to",
+            str(output),
+            "--plain",
+            "--quiet",
+            "--overwrite",
+        ],
         input='{"operation_id":"GetStatus"}',
     )
 
@@ -675,7 +690,15 @@ def test_cli_explicit_output_format_overrides_filename(
     destination = tmp_path / "output.data"
     result = runner.invoke(
         command,
-        ["--quiet", "--to", str(destination), "--output-format", "jsonl"],
+        [
+            "--quiet",
+            "--input-format",
+            "json",
+            "--to",
+            str(destination),
+            "--output-format",
+            "jsonl",
+        ],
         input='{"operation_id":"GetStatus"}',
     )
 
@@ -728,15 +751,45 @@ def test_empty_batch_produces_empty_json_array(
     assert json.loads(result.stdout) == []
 
 
-def test_run_adapter_requires_format_for_unrecognized_stdin(tmp_path: Path) -> None:
-    """Unrecognized stdin content fails unless input-format is explicit."""
+@pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
+@pytest.mark.parametrize("source_type", ["stdin", "unrecognized"])
+def test_cli_requires_explicit_format_for_ambiguous_input(
+    tmp_path: Path,
+    command: typer.Typer,
+    request_services: _NetworkTransport,
+    source_type: str,
+) -> None:
+    """Stdin and unrecognized filenames must not be guessed from contents."""
+    arguments = ["--quiet"]
+    if source_type == "unrecognized":
+        source = tmp_path / "requests.data"
+        source.write_text('{"operation_id":"GetStatus"}', encoding="utf-8")
+        arguments.extend(["--from", str(source)])
     result = runner.invoke(
-        app,
-        ["--quiet"],
+        command,
+        arguments,
         input='{"operation_id":"GetStatus"}',
     )
 
-    assert result.exit_code == 0
+    assert result.exit_code == 1
+    assert "--input-format" in result.stderr
+    assert not result.stdout
+    assert not request_services.requests
+
+
+@pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
+def test_cli_input_format_overrides_filename(
+    tmp_path: Path, command: typer.Typer
+) -> None:
+    """An explicit input format takes precedence over a recognized suffix."""
+    source = tmp_path / "requests.json"
+    source.write_text('{"operation_id":"GetStatus"}\n', encoding="utf-8")
+    result = runner.invoke(
+        command, ["--quiet", "--from", str(source), "--input-format", "jsonl"]
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert len(json.loads(result.stdout)) == 1
 
 
 def test_run_adapter_debug_keeps_full_envelope_on_stdout(tmp_path: Path) -> None:
@@ -769,7 +822,11 @@ def test_cli_reports_result_warnings_even_when_quiet(
         return result
 
     monkeypatch.setattr(run_command.EveLink, method, with_warning)
-    result = runner.invoke(command, ["--quiet"], input='{"operation_id":"GetStatus"}')
+    result = runner.invoke(
+        command,
+        ["--quiet", "--input-format", "json"],
+        input='{"operation_id":"GetStatus"}',
+    )
 
     assert result.exit_code == 0, result.stderr
     assert "warning detail" in result.stderr
@@ -779,7 +836,11 @@ def test_cli_reports_result_warnings_even_when_quiet(
 @pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
 def test_cli_reports_failed_results_even_when_quiet(command: typer.Typer) -> None:
     """Quiet mode does not suppress diagnostics for unsuccessful results."""
-    result = runner.invoke(command, ["--quiet"], input='{"operation_id":"Unknown"}')
+    result = runner.invoke(
+        command,
+        ["--quiet", "--input-format", "json"],
+        input='{"operation_id":"Unknown"}',
+    )
 
     assert result.exit_code == 1
     assert json.loads(result.stdout)["result"]["status"] == "invalid"
@@ -929,7 +990,7 @@ def test_output_no_clobber_is_atomic_when_destination_appears(
     monkeypatch.setattr(os, "link", competing_link)
     result = runner.invoke(
         command,
-        ["--quiet", "--from", "-", "--to", str(destination)],
+        ["--quiet", "--from", "-", "--input-format", "json", "--to", str(destination)],
         input='{"operation_id":"GetStatus"}',
         obj={SETTINGS_KEY: cli_settings},
     )
@@ -963,8 +1024,13 @@ def test_existing_destination_is_rejected_before_reading_input(
         parsed = True
         return []
 
-    monkeypatch.setattr(module, "_parse_requests", unexpected_parse)
-    result = runner.invoke(command, ["--quiet", "--to", str(destination)], input="{}")
+    monkeypatch.setattr(module, "stream_json_document", unexpected_parse)
+    monkeypatch.setattr(module, "stream_jsonl_requests", unexpected_parse)
+    result = runner.invoke(
+        command,
+        ["--quiet", "--input-format", "json", "--to", str(destination)],
+        input="{}",
+    )
 
     assert result.exit_code != 0
     assert not parsed
@@ -983,7 +1049,7 @@ def test_output_permissions_remain_owner_only_with_overwrite(
 
     result = runner.invoke(
         command,
-        ["--quiet", "--to", str(destination), "--overwrite"],
+        ["--quiet", "--input-format", "json", "--to", str(destination), "--overwrite"],
         input='{"operation_id":"GetStatus"}',
         obj={SETTINGS_KEY: cli_settings},
     )
