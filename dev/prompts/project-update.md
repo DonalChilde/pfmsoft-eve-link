@@ -2336,15 +2336,14 @@ is authoritative for later rewrite work until a phase updates the implementation
   `eve-link config init/reset`, direct `eve-link schema list/check/refresh/doc/
   export/changelog`, and `eve-link version` without settings output.
 - **Implemented partially:** `run` uses a live HTTP transport and cached or explicitly
-  supplied schemas, including         X-Pages collection, nested auth, and persistent cooldowns for ordinary and
-  X-Pages requests; schema-fetch requests are not yet rate-coordinated.
-  It does not yet configure response caching or full shared rate-limit admission.
-  `validate` uses the public
-  facade and the same schema-selection mechanism.
+  supplied schemas, including X-Pages collection, nested auth, persistent
+  cooldowns, and eligible public response caching. Schema-fetch requests are not
+  yet rate-coordinated, and full shared rate-limit admission remains incomplete.
+  `validate` uses the public facade and the same schema-selection mechanism.
 - **Implemented partially:** both commands accept stdin/stdout, JSON arrays and
   JSONL, format overrides, and file destinations with owner-only atomic publication
-  and input-alias protection. They currently buffer and parse whole inputs and
-  outputs rather than using the strict incremental JSON boundaries. `run` catches
+  and input-alias protection. They use strict incremental input decoding and
+  stream completed results to stdout or privately staged files. `run` catches
   `KeyboardInterrupt`, but graceful result draining and OS-signal integration remain.
 - **Implemented directly:** `schema` commands replace the removed nested
   `eve-link schema cache` and `eve-link schema util` groups. `schema export`
