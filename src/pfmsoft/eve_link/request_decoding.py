@@ -94,11 +94,14 @@ def _invalid(
 
 
 def sanitize_submitted(submitted: dict[str, object]) -> dict[str, object]:
-    """Redact authorization headers from a representable submitted object."""
-    headers = submitted.get("header_parameters")
-    if not _is_json_object(headers):
+    """Redact authorization headers or an unrecognizable header map."""
+    if "header_parameters" not in submitted:
         return submitted
+    headers = submitted.get("header_parameters")
     sanitized = submitted.copy()
+    if not _is_json_object(headers):
+        sanitized["header_parameters"] = _REDACTED
+        return sanitized
     sanitized["header_parameters"] = {
         key: _REDACTED if key.casefold() == "authorization" else value
         for key, value in headers.items()

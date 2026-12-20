@@ -551,6 +551,7 @@ class EveLink:
                 ),
             )
 
+        safe_request = sanitize_submitted(msgspec.to_builtins(request))
         selected_index = self._schema_index
         try:
             if self._schema_selection is not None:
@@ -565,7 +566,7 @@ class EveLink:
         except SchemaSelectionError as error:
             return EsiResult(
                 input_index=input_index,
-                request=msgspec.to_builtins(request),
+                request=safe_request,
                 result=EsiInvalid(
                     errors=[EsiError(code="schema_error", message=str(error))]
                 ),
@@ -574,7 +575,7 @@ class EveLink:
         if selected_index is None:
             return EsiResult(
                 input_index=input_index,
-                request=msgspec.to_builtins(request),
+                request=safe_request,
                 result=EsiInvalid(
                     errors=[
                         EsiError(
@@ -588,7 +589,7 @@ class EveLink:
         errors = validate_request_parameters(request, index=selected_index)
         return EsiResult(
             input_index=input_index,
-            request=msgspec.to_builtins(request),
+            request=safe_request,
             result=EsiInvalid(errors=errors) if errors else EsiValid(),
         )
 
@@ -808,6 +809,7 @@ class EveLink:
                 ),
             )
 
+        safe_request = sanitize_submitted(msgspec.to_builtins(request))
         operation_id = request.operation_id
         selected_index = self._schema_index
         try:
@@ -823,7 +825,7 @@ class EveLink:
         except SchemaSelectionError as error:
             return EsiResult(
                 input_index=input_index,
-                request=msgspec.to_builtins(request),
+                request=safe_request,
                 result=EsiFailure(
                     error=EsiError(code="schema_error", message=str(error))
                 ),
@@ -834,7 +836,7 @@ class EveLink:
             if errors:
                 return EsiResult(
                     input_index=input_index,
-                    request=msgspec.to_builtins(request),
+                    request=safe_request,
                     result=EsiInvalid(errors=errors),
                 )
             try:
@@ -842,7 +844,7 @@ class EveLink:
             except Exception as error:
                 return EsiResult(
                     input_index=input_index,
-                    request=msgspec.to_builtins(request),
+                    request=safe_request,
                     result=EsiFailure(
                         error=EsiError(
                             code="validation_error",
@@ -867,7 +869,7 @@ class EveLink:
         if not isinstance(authorization, (EsiAuthorization, msgspec.UnsetType)):
             return EsiResult(
                 input_index=input_index,
-                request=msgspec.to_builtins(request),
+                request=safe_request,
                 result=EsiFailure(
                     error=EsiError(
                         code="auth_error",
@@ -880,7 +882,7 @@ class EveLink:
             if self._auth is None:
                 return EsiResult(
                     input_index=input_index,
-                    request=msgspec.to_builtins(request),
+                    request=safe_request,
                     result=EsiFailure(
                         error=EsiError(
                             code="auth_error",
@@ -896,7 +898,7 @@ class EveLink:
             except Exception:
                 return EsiResult(
                     input_index=input_index,
-                    request=msgspec.to_builtins(request),
+                    request=safe_request,
                     result=EsiFailure(
                         error=EsiError(
                             code="auth_error",
@@ -907,7 +909,7 @@ class EveLink:
             if not isinstance(token, str) or not token:
                 return EsiResult(
                     input_index=input_index,
-                    request=msgspec.to_builtins(request),
+                    request=safe_request,
                     result=EsiFailure(
                         error=EsiError(
                             code="auth_error",
@@ -968,7 +970,7 @@ class EveLink:
                     except Exception as error:
                         return EsiResult(
                             input_index=input_index,
-                            request=msgspec.to_builtins(request),
+                            request=safe_request,
                             result=EsiFailure(
                                 error=EsiError(
                                     code="rate_limit_error",
@@ -983,7 +985,7 @@ class EveLink:
                     if cooldown is not None:
                         return EsiResult(
                             input_index=input_index,
-                            request=msgspec.to_builtins(request),
+                            request=safe_request,
                             result=EsiFailure(
                                 error=EsiError(
                                     code="rate_limit_error",
@@ -1025,7 +1027,7 @@ class EveLink:
                 code = "http_error"
             return EsiResult(
                 input_index=input_index,
-                request=msgspec.to_builtins(request),
+                request=safe_request,
                 result=EsiFailure(
                     error=EsiError(
                         code=code,
@@ -1051,7 +1053,7 @@ class EveLink:
                 except Exception as error:
                     return EsiResult(
                         input_index=input_index,
-                        request=msgspec.to_builtins(request),
+                        request=safe_request,
                         result=EsiFailure(
                             error=EsiError(
                                 code="rate_limit_error",
@@ -1074,7 +1076,7 @@ class EveLink:
                 except Exception as error:
                     return EsiResult(
                         input_index=input_index,
-                        request=msgspec.to_builtins(request),
+                        request=safe_request,
                         result=EsiFailure(
                             error=EsiError(
                                 code="rate_limit_error",
@@ -1119,7 +1121,7 @@ class EveLink:
                     ]
             return EsiResult(
                 input_index=input_index,
-                request=msgspec.to_builtins(request),
+                request=safe_request,
                 result=EsiFailure(
                     error=EsiError(
                         code="rate_limit_error",
@@ -1141,7 +1143,7 @@ class EveLink:
             )
             return EsiResult(
                 input_index=input_index,
-                request=msgspec.to_builtins(request),
+                request=safe_request,
                 result=EsiFailure(
                     error=EsiError(
                         code="http_error",
@@ -1185,7 +1187,7 @@ class EveLink:
             except Exception as error:
                 return EsiResult(
                     input_index=input_index,
-                    request=msgspec.to_builtins(request),
+                    request=safe_request,
                     result=EsiFailure(
                         error=EsiError(
                             code="cache_error",
@@ -1196,7 +1198,7 @@ class EveLink:
 
         return EsiResult(
             input_index=input_index,
-            request=msgspec.to_builtins(request),
+            request=safe_request,
             result=EsiSuccess(
                 data=response.data,
                 http_status=response.status,

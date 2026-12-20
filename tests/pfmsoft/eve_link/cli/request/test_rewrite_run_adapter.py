@@ -106,6 +106,26 @@ def test_run_reports_transport_http_failure(
     assert request_services.closed
 
 
+@pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
+def test_cli_redacts_rejected_authorization_header(
+    command: typer.Typer, request_services: _NetworkTransport
+) -> None:
+    """CLI result envelopes must not echo caller-provided authorization secrets."""
+    result = runner.invoke(
+        command,
+        ["--quiet"],
+        input=(
+            '{"operation_id":"GetStatus","header_parameters":'
+            '{"Authorization":"Bearer secret-token"}}'
+        ),
+    )
+
+    assert result.exit_code == 1
+    assert "secret-token" not in result.stdout
+    assert "secret-token" not in result.stderr
+    assert not request_services.requests
+
+
 def test_run_persists_rate_limit_cooldown_between_invocations(
     request_services: _NetworkTransport, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -1511,6 +1511,51 @@ def test_authorized_backend_failures_do_not_expose_tokens(
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("method", ["run", "validate"])
+def test_invalid_authorization_header_is_redacted_from_results(
+    tmp_path: Path, method: str
+) -> None:
+    """Rejected caller-supplied authorization headers are never echoed."""
+
+    async def scenario() -> None:
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            schema_index=index,
+        )
+        request = EsiRequest(
+            operation_id="GetStatus",
+            header_parameters={"aUtHoRiZaTiOn": "Bearer secret-token"},
+        )
+        job = getattr(eve_link, method)(request)
+        results = [result async for result in job.results()]
+
+        assert isinstance(results[0].result, EsiInvalid)
+        assert "secret-token" not in msgspec.json.encode(results[0]).decode()
+        assert not transport.requests
+
+    asyncio.run(scenario())
+
+
 def test_state_changing_requests_do_not_use_response_cache(tmp_path: Path) -> None:
     """Repeated POST requests must each reach the transport."""
 

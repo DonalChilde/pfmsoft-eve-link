@@ -2203,6 +2203,8 @@ Verified implemented and tested:
 - recursive server-error redaction and runtime header/body request construction.
 - authenticated backend exceptions are withheld from result messages, and missing
   tokens are rejected before transport execution;
+- copied request envelopes redact caller-supplied authorization headers, including
+  malformed header maps, in both validation and execution results;
 - cancelled sent mutations report an unknown outcome; reservations for attempts
   that might have been sent are retained until their deadline;
 

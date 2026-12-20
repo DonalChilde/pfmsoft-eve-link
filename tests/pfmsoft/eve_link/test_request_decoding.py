@@ -127,6 +127,19 @@ def test_invalid_headers_are_redacted_before_any_error() -> None:
     assert "secret-two" not in decoded.error.message
 
 
+def test_malformed_header_map_is_redacted_before_any_error() -> None:
+    """Malformed header maps can contain secrets and cannot be echoed."""
+    decoded = decode_request_record(
+        '{"operation_id":"GetStatus",'
+        '"header_parameters":"Authorization: Bearer secret-token"}'
+    )
+
+    assert isinstance(decoded, InvalidRequestRecord)
+    assert decoded.submitted is not None
+    assert decoded.submitted["header_parameters"] == "[REDACTED]"
+    assert "secret-token" not in decoded.error.message
+
+
 @pytest.mark.parametrize(
     "headers",
     [
