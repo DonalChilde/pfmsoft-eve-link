@@ -69,14 +69,20 @@ class _FakeRateLimit:
         self.reserved: list[tuple[str, int]] = []
         self.released: list[object] = []
         self.cooldowns: list[object] = []
+        self.configured: list[tuple[str, int, object]] = []
+
+    async def configure_bucket(
+        self, *, bucket: str, max_tokens: int, window: object
+    ) -> None:
+        self.configured.append((bucket, max_tokens, window))
 
     async def reserve(self, *, bucket: str, cost: int) -> object:
         reservation = {"bucket": bucket, "cost": cost}
         self.reserved.append((bucket, cost))
         return reservation
 
-    async def release(self, reservation: object) -> bool:
-        self.released.append(reservation)
+    async def release(self, reservation: object, *, used: int | None = None) -> bool:
+        self.released.append((reservation, used))
         return True
 
     async def set_cooldown(self, *, bucket: str, deadline: object) -> None:
@@ -272,7 +278,9 @@ def test_rate_limit_release_failure_does_not_retry_received_request(
 
     async def scenario() -> None:
         class FailingRelease(_FakeRateLimit):
-            async def release(self, reservation: object) -> bool:
+            async def release(
+                self, reservation: object, *, used: int | None = None
+            ) -> bool:
                 if release_result == "raise":
                     raise OSError("reservation store unavailable")
                 return False
@@ -384,7 +392,9 @@ def test_rate_limit_cooldown_survives_reservation_release_failure(
                 )
 
         class FailingRelease(_FakeRateLimit):
-            async def release(self, reservation: object) -> bool:
+            async def release(
+                self, reservation: object, *, used: int | None = None
+            ) -> bool:
                 raise OSError("reservation store unavailable")
 
         rate_limit = FailingRelease()
@@ -860,8 +870,70 @@ def test_run_reserves_and_releases_rate_limit(tmp_path: Path) -> None:
         results = [result async for result in job.results()]
 
         assert isinstance(results[0].result, EsiSuccess)
-        assert rate_limit.reserved == [("esi:public:GetStatus", 1)]
+        assert rate_limit.reserved == [("esi:public:GetStatus", 5)]
         assert len(rate_limit.released) == 1
+
+    asyncio.run(scenario())
+
+
+def test_schema_rate_limit_configures_group_admission(tmp_path: Path) -> None:
+    """Schema limits select the shared group and reserve worst-case cost."""
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/markets/{region_id}/history/": {
+                    "get": {
+                        "operationId": "GetMarketHistory",
+                        "parameters": [
+                            {
+                                "name": "region_id",
+                                "in": "path",
+                                "required": True,
+                                "schema": {"type": "integer"},
+                            }
+                        ],
+                        "x-rate-limit": {
+                            "group": "market",
+                            "max-tokens": 600,
+                            "window-size": "15m",
+                        },
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+
+    async def scenario() -> None:
+        rate_limit = _FakeRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            rate_limit=rate_limit,
+            schema_index=index,
+        )
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(
+                    operation_id="GetMarketHistory",
+                    path_parameters={"region_id": 10000002},
+                )
+            ).results()
+        ]
+
+        assert isinstance(results[0].result, EsiSuccess)
+        assert rate_limit.configured == [
+            ("esi:group:market:public", 600, timedelta(minutes=15))
+        ]
+        assert rate_limit.reserved == [("esi:group:market:public", 5)]
+        assert rate_limit.released[0][1] == 2
 
     asyncio.run(scenario())
 

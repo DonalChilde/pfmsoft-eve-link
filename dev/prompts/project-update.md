@@ -2253,8 +2253,10 @@ Verified implemented and tested:
   retries; page fetching remains sequential pending shared scheduler coordination;
 - schema operation indexes retain declared rate-limit groups, capacities, and raw
   window specifications and reject structurally invalid declared metadata;
-  documented minute/hour windows can be interpreted on demand, but these limits
-  are not yet enforced by the reservation ledger;
+  documented minute/hour windows can be interpreted on demand and schema-selected
+  public groups now enforce persistent floating-window capacity with five-percent
+  headroom. The facade reserves the worst-case five-token cost and reconciles the
+  documented status-class cost after each received response;
 - CLI transports identify eve-link by name, version, and project URL; embedded
   transports can use `build_eve_link_user_agent` to prepend a validated host chain;
 - recursive server-error redaction and runtime header/body request construction.
@@ -2285,8 +2287,9 @@ Remaining implementation priorities:
   skip the response cache to prevent cross-identity reuse;
 - complete known-token redaction so authenticated HTTP error details can be
   included safely; they are currently omitted rather than exposing tokens;
-- implement rate-limit admission and usage accounting against the persistent
-  ledger; atomic reservation storage alone does not enforce a capacity;
+- complete rate-limit waits, server-observed remaining-token caps, multiple
+  applicable groups, authenticated identity discovery, and uncertain-usage
+  reconciliation against the persistent ledger;
 - complete multi-batch CLI output and Ctrl-C broken-pipe integration tests;
 - complete rate-limit admission and per-page accounting for CLI `run`;
 - complete streamed CLI invocation-error and cancellation cleanup, including

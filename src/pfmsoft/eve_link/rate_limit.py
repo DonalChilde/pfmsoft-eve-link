@@ -388,10 +388,16 @@ class PersistentRateLimitState:
     async def release(
         self,
         reservation: object,
+        *,
+        used: int | None = None,
     ) -> bool:
-        """Release one reservation atomically."""
+        """Release one reservation and reconcile its reported token use."""
         if not isinstance(reservation, RateLimitReservation):
             raise RateLimitStateError("Invalid rate-limit reservation")
+        if used is None:
+            used = reservation.cost
+        if type(used) is not int or used < 0:
+            raise RateLimitStateError("Rate-limit usage cost must be nonnegative")
 
         def release_sync() -> bool:
             ledger_key = f"eve-link:rate-limit:ledger:{reservation.bucket}"
@@ -439,9 +445,8 @@ class PersistentRateLimitState:
                                 > now
                             )
                         ]
-                        usage.append(
-                            (reservation.admitted_at.isoformat(), reservation.cost)
-                        )
+                        if used:
+                            usage.append((reservation.admitted_at.isoformat(), used))
                         self._cache.set(
                             usage_key,
                             usage,

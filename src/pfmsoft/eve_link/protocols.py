@@ -121,10 +121,15 @@ class ManagedPaginationBackend(PaginationBackend, Protocol):
 class RateLimitBackend(Protocol):
     """Persistent rate-limit reservation and cooldown boundary."""
 
+    async def configure_bucket(
+        self, *, bucket: str, max_tokens: int, window: object
+    ) -> None:
+        """Publish a bucket's token capacity and floating-window duration."""
+
     async def reserve(self, *, bucket: str, cost: int) -> object:
         """Atomically check applicable cooldowns and reserve bucket capacity."""
 
-    async def release(self, reservation: object) -> bool:
+    async def release(self, reservation: object, *, used: int | None = None) -> bool:
         """Release an existing reservation."""
 
     async def set_cooldown(self, *, bucket: str, deadline: object) -> None:

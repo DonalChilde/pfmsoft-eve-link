@@ -89,11 +89,18 @@ class _LazyCliRateLimit:
             self._state = PersistentRateLimitState(directory=self._directory)
         return self._state
 
+    async def configure_bucket(
+        self, *, bucket: str, max_tokens: int, window: object
+    ) -> None:
+        await self._get_state().configure_bucket(
+            bucket=bucket, max_tokens=max_tokens, window=window
+        )
+
     async def reserve(self, *, bucket: str, cost: int) -> object:
         return await self._get_state().reserve(bucket=bucket, cost=cost)
 
-    async def release(self, reservation: object) -> bool:
-        return await self._get_state().release(reservation)
+    async def release(self, reservation: object, *, used: int | None = None) -> bool:
+        return await self._get_state().release(reservation, used=used)
 
     async def set_cooldown(self, *, bucket: str, deadline: object) -> None:
         await self._get_state().set_cooldown(bucket=bucket, deadline=deadline)
@@ -202,9 +209,7 @@ def make_requests(
             job_source = streamed_requests(source)
             await stack.enter_async_context(aclosing(job_source))
 
-            transport = HttpTransportAdapter(
-                user_agent=build_eve_link_user_agent()
-            )
+            transport = HttpTransportAdapter(user_agent=build_eve_link_user_agent())
             rate_limit = _LazyCliRateLimit(
                 directory=settings.application_directory / "rate_limit"
             )

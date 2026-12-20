@@ -91,6 +91,16 @@ def _raise_if_cancelling() -> None:
         raise asyncio.CancelledError
 
 
+def _response_token_cost(status: int) -> int:
+    if status >= 500 or status == 429:
+        return 0
+    if 400 <= status < 500:
+        return 5
+    if 300 <= status < 400:
+        return 1
+    return 2
+
+
 def _cancelled_request(submitted: object) -> dict[str, object] | None:
     if isinstance(submitted, (DecodedRequest, InvalidRequestRecord)):
         if submitted.submitted is None:
@@ -1018,7 +1028,7 @@ class EveLink:
         if rate_limit is None:
             raise RateLimitOperationError("No rate-limit backend is configured")
         try:
-            reservation = await rate_limit.reserve(bucket=bucket, cost=1)
+            reservation = await rate_limit.reserve(bucket=bucket, cost=5)
         except Exception as error:
             raise RateLimitOperationError(
                 f"Unable to reserve rate-limit bucket '{bucket}': {error}"
@@ -1034,7 +1044,9 @@ class EveLink:
                 "No rate-limit backend is configured", http_status=status
             )
         try:
-            released = await rate_limit.release(reservation)
+            released = await rate_limit.release(
+                reservation, used=_response_token_cost(status)
+            )
         except Exception as error:
             raise RateLimitOperationError(
                 f"Unable to release rate-limit reservation: {error}",
@@ -1339,6 +1351,23 @@ class EveLink:
                 bucket = f"esi:public:{operation_id}"
                 if self._rate_limit is not None:
                     try:
+                        rate_limit_metadata = (
+                            selected_index.operations[operation_id].rate_limit
+                            if selected_index is not None
+                            else None
+                        )
+                        if rate_limit_metadata is not None:
+                            identity = (
+                                f"character:{authorization.character_id}"
+                                if isinstance(authorization, EsiAuthorization)
+                                else "public"
+                            )
+                            bucket = f"esi:group:{rate_limit_metadata.group}:{identity}"
+                            await self._rate_limit.configure_bucket(
+                                bucket=bucket,
+                                max_tokens=rate_limit_metadata.max_tokens,
+                                window=rate_limit_metadata.window_duration,
+                            )
                         active_bucket: str | None = None
                         for scope in (GLOBAL_ERROR_LIMIT_BUCKET, bucket):
                             if (

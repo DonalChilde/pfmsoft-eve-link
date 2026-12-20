@@ -52,6 +52,7 @@ from pfmsoft.eve_link.protocols import (
 )
 from pfmsoft.eve_link.rate_limit import (
     PersistentRateLimitState,
+    RateLimitCapacityError,
     RateLimitReservation,
     RateLimitStateError,
 )
@@ -102,6 +103,7 @@ __all__ = [
     "build_runtime_http_request",
     "PersistentRateLimitState",
     "RateLimitReservation",
+    "RateLimitCapacityError",
     "RateLimitStateError",
     "SchemaSelection",
     "SchemaSelectionError",
