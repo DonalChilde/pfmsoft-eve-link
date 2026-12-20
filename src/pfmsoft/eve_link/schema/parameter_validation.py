@@ -17,7 +17,7 @@ from pfmsoft.eve_link.schema.operation_index import (
 )
 from pfmsoft.eve_link.schema.references import SchemaReferenceError
 
-type _Kind = Literal["string", "integer", "number", "boolean", "array"]
+type _Kind = Literal["string", "integer", "number", "boolean", "array", "object"]
 type _Number = int | float
 type _Dialect = Literal["3.0", "3.1"]
 
@@ -38,6 +38,9 @@ class _CompiledSchema:
     max_size: int | None = None
     integer_format: str | None = None
     items: _CompiledSchema | None = None
+    properties: Mapping[str, _CompiledSchema] | None = None
+    required: frozenset[str] = frozenset()
+    additional_properties: bool = True
 
 
 _COMMON_KEYS = frozenset(
@@ -60,6 +63,15 @@ _TYPE_KEYS: dict[_Kind, frozenset[str]] = {
     "number": frozenset({"minimum", "maximum"}),
     "boolean": frozenset(),
     "array": frozenset({"items", "minItems", "maxItems"}),
+    "object": frozenset(
+        {
+            "properties",
+            "required",
+            "additionalProperties",
+            "minProperties",
+            "maxProperties",
+        }
+    ),
 }
 
 
@@ -167,8 +179,46 @@ def _compile(
             dialect=dialect,
         )
 
-    min_key = "minLength" if kind == "string" else "minItems"
-    max_key = "maxLength" if kind == "string" else "maxItems"
+    properties: dict[str, _CompiledSchema] | None = None
+    required: frozenset[str] = frozenset()
+    additional_properties = True
+    if kind == "object":
+        raw_properties = schema.get("properties", {})
+        if not isinstance(raw_properties, Mapping):
+            raise ParameterSchemaError("Object properties must be a mapping")
+        properties = {}
+        for name, property_schema in cast(
+            Mapping[object, object], raw_properties
+        ).items():
+            if not isinstance(name, str) or not isinstance(property_schema, Mapping):
+                raise ParameterSchemaError("Invalid object property schema")
+            properties[name] = _compile(
+                cast(Mapping[str, FrozenJson], property_schema),
+                index=index,
+                references=references,
+                dialect=dialect,
+            )
+        raw_required = schema.get("required", ())
+        if (
+            not isinstance(raw_required, tuple)
+            or not all(isinstance(name, str) for name in raw_required)
+            or len(set(raw_required)) != len(raw_required)
+        ):
+            raise ParameterSchemaError("Invalid object required property list")
+        required = frozenset(cast(tuple[str, ...], raw_required))
+        if not required.issubset(properties):
+            raise ParameterSchemaError("Required object property is undeclared")
+        raw_additional = schema.get("additionalProperties", True)
+        if not isinstance(raw_additional, bool):
+            raise ParameterSchemaError("Object additionalProperties must be boolean")
+        additional_properties = raw_additional
+
+    size_keys = {
+        "string": ("minLength", "maxLength"),
+        "array": ("minItems", "maxItems"),
+        "object": ("minProperties", "maxProperties"),
+    }
+    min_key, max_key = size_keys.get(kind, ("minItems", "maxItems"))
     return _CompiledSchema(
         kind=kind,
         nullable=nullable,
@@ -180,6 +230,9 @@ def _compile(
         max_size=_size(schema, max_key),
         integer_format=integer_format,
         items=items,
+        properties=properties,
+        required=required,
+        additional_properties=additional_properties,
     )
 
 
@@ -228,6 +281,8 @@ def _validate(value: object, schema: _CompiledSchema) -> EsiError | None:
                 valid_type = isinstance(value, bool)
             case "array":
                 valid_type = isinstance(value, list)
+            case "object":
+                valid_type = isinstance(value, dict)
         if not valid_type:
             return EsiError(code="validation_error", message="Invalid parameter type")
 
@@ -255,8 +310,8 @@ def _validate(value: object, schema: _CompiledSchema) -> EsiError | None:
                     code="validation_error", message="Integer is outside its format"
                 )
 
-    if schema.kind in ("string", "array"):
-        sized = cast(str | list[object], value)
+    if schema.kind in ("string", "array", "object"):
+        sized = cast(str | list[object] | dict[object, object], value)
         if (schema.min_size is not None and len(sized) < schema.min_size) or (
             schema.max_size is not None and len(sized) > schema.max_size
         ):
@@ -269,6 +324,30 @@ def _validate(value: object, schema: _CompiledSchema) -> EsiError | None:
             error = _validate(item, schema.items)
             if error is not None:
                 return error
+    if schema.kind == "object":
+        actual = cast(dict[object, object], value)
+        if any(not isinstance(key, str) for key in actual):
+            return EsiError(
+                code="validation_error", message="Object keys must be strings"
+            )
+        string_object = cast(dict[str, object], actual)
+        assert schema.properties is not None
+        if not schema.required.issubset(string_object):
+            return EsiError(
+                code="validation_error",
+                message="Object is missing a required property",
+            )
+        if not schema.additional_properties and not set(string_object).issubset(
+            schema.properties
+        ):
+            return EsiError(
+                code="validation_error", message="Object has an unknown property"
+            )
+        for name, property_schema in schema.properties.items():
+            if name in string_object:
+                error = _validate(string_object[name], property_schema)
+                if error is not None:
+                    return error
     return None
 
 
@@ -322,3 +401,20 @@ def validate_parameter_value(
         return EsiError(
             code="validation_error", message="Parameter is too deeply nested"
         )
+
+
+def validate_schema_value(
+    value: object, *, schema: Mapping[str, FrozenJson], index: OperationIndex
+) -> EsiError | None:
+    """Validate a JSON value against a supported schema from the pinned index."""
+    dialect = _dialect(index)
+    try:
+        compiled = _compile(
+            schema, index=index, references=frozenset(), dialect=dialect
+        )
+    except RecursionError as exc:
+        raise ParameterSchemaError("Schema is too deeply nested") from exc
+    try:
+        return _validate(value, compiled)
+    except RecursionError:
+        return EsiError(code="validation_error", message="Value is too deeply nested")

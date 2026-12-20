@@ -446,3 +446,69 @@ def test_json_body_schema_is_validated(body: object, message: str) -> None:
     )
 
     assert [error.message for error in errors] == [message]
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ({}, "Invalid request body"),
+        ({"quantity": "4"}, "Invalid request body"),
+        ({"quantity": 4, "unexpected": True}, "Invalid request body"),
+        ({"quantity": 4, "details": {"count": 0}}, "Invalid request body"),
+    ],
+)
+def test_json_object_body_validates_nested_properties(
+    body: object, message: str
+) -> None:
+    """Object request bodies enforce required, typed, nested, and extra fields."""
+    index = _body_index(
+        required=True,
+        schema={
+            "type": "object",
+            "required": ["quantity"],
+            "additionalProperties": False,
+            "properties": {
+                "quantity": {"type": "integer", "minimum": 1},
+                "details": {
+                    "type": "object",
+                    "required": ["count"],
+                    "properties": {"count": {"type": "integer", "minimum": 1}},
+                },
+            },
+        },
+    )
+
+    errors = validate_request_parameters(
+        EsiRequest(operation_id="PostNames", request_body=body),
+        index=index,
+    )
+
+    assert [error.message for error in errors] == [message]
+
+
+def test_json_object_body_accepts_valid_nested_values() -> None:
+    """Valid nested object bodies remain accepted."""
+    index = _body_index(
+        required=True,
+        schema={
+            "type": "object",
+            "required": ["quantity"],
+            "properties": {
+                "quantity": {"type": "integer", "minimum": 1},
+                "details": {
+                    "type": "object",
+                    "properties": {"count": {"type": "integer"}},
+                },
+            },
+        },
+    )
+
+    errors = validate_request_parameters(
+        EsiRequest(
+            operation_id="PostNames",
+            request_body={"quantity": 2, "details": {"count": 4}},
+        ),
+        index=index,
+    )
+
+    assert errors == []

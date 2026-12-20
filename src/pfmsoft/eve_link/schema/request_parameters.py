@@ -1,6 +1,5 @@
 """Validate submitted parameter maps against a selected schema snapshot."""
 
-from collections.abc import Mapping
 from typing import cast
 
 import msgspec
@@ -19,6 +18,7 @@ from pfmsoft.eve_link.schema.operation_index import (
 from pfmsoft.eve_link.schema.parameter_validation import (
     ParameterSchemaError,
     validate_parameter_value,
+    validate_schema_value,
 )
 from pfmsoft.eve_link.schema.references import SchemaReferenceError
 
@@ -131,11 +131,10 @@ def _validate_pagination_contract(
 def validate_request_parameters(
     request: EsiRequest, *, index: OperationIndex
 ) -> list[EsiError]:
-    """Validate parameter maps only, using the caller-selected schema snapshot.
+    """Validate parameter maps and JSON request bodies from the pinned snapshot.
 
-    An empty list does not certify the complete request: authorization, request
-    bodies, schema selection, and runtime pagination require separate validation.
-    Unsupported or malformed parameter schemas raise ParameterSchemaError.
+    Authorization and runtime pagination require separate validation. Unsupported
+    or malformed request schemas raise ParameterSchemaError.
     """
     operation_id = request.operation_id
     if type(operation_id) is not str:
@@ -176,32 +175,13 @@ def validate_request_parameters(
         and request.request_body is not None
         and operation.request_body_schema is not None
     ):
-        body_schema = operation.request_body_schema
-        body_type = body_schema.get("type")
-        if body_type == "array" and not isinstance(request.request_body, list):
-            errors.append(_error("Invalid request body"))
-        elif body_type == "array" and isinstance(request.request_body, list):
-            items = body_schema.get("items")
-            if isinstance(items, Mapping) and items.get("type") == "integer":
-                if any(
-                    not isinstance(item, int) or isinstance(item, bool)
-                    for item in request.request_body
-                ):
-                    errors.append(_error("Invalid request body"))
-        elif body_type == "object" and not isinstance(request.request_body, dict):
-            errors.append(_error("Invalid request body"))
-        elif body_type == "string" and not isinstance(request.request_body, str):
-            errors.append(_error("Invalid request body"))
-        elif body_type == "integer" and (
-            not isinstance(request.request_body, int)
-            or isinstance(request.request_body, bool)
+        if (
+            validate_schema_value(
+                request.request_body,
+                schema=operation.request_body_schema,
+                index=index,
+            )
+            is not None
         ):
-            errors.append(_error("Invalid request body"))
-        elif body_type == "number" and (
-            not isinstance(request.request_body, (int, float))
-            or isinstance(request.request_body, bool)
-        ):
-            errors.append(_error("Invalid request body"))
-        elif body_type == "boolean" and not isinstance(request.request_body, bool):
             errors.append(_error("Invalid request body"))
     return errors
