@@ -1584,6 +1584,7 @@ class EveLink:
             )
         authorized = isinstance(authorization, EsiAuthorization)
         credential_id: str | None = None
+        token: str | None = None
         if isinstance(authorization, EsiAuthorization):
             if self._auth is None:
                 return EsiResult(
@@ -2069,8 +2070,15 @@ class EveLink:
                         code="rate_limit_error",
                         message=message,
                         http_status=response.status,
-                        server_error=redact_server_error(response.data)
-                        if isinstance(request.authorization, msgspec.UnsetType)
+                        server_error=(
+                            safe_error := redact_server_error(
+                                response.data,
+                                sensitive_values=(
+                                    (token,) if token is not None else ()
+                                ),
+                            )
+                        )
+                        if safe_error is not None
                         else msgspec.UNSET,
                     )
                 ),
@@ -2078,10 +2086,9 @@ class EveLink:
             )
 
         if not 200 <= response.status < 300:
-            server_error = (
-                redact_server_error(response.data)
-                if isinstance(request.authorization, msgspec.UnsetType)
-                else None
+            server_error = redact_server_error(
+                response.data,
+                sensitive_values=(token,) if token is not None else (),
             )
             return EsiResult(
                 input_index=input_index,

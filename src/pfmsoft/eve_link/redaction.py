@@ -29,10 +29,14 @@ def _is_json_value(value: object) -> bool:
     return False
 
 
-def redact_server_error(value: object) -> Any | None:
+def redact_server_error(
+    value: object, *, sensitive_values: tuple[str, ...] = ()
+) -> Any | None:
     """Return sanitized JSON or None for non-JSON/non-object server values."""
     if not _is_json_value(value):
         return None
+
+    secrets = tuple(value for value in sensitive_values if value)
 
     def redact(item: object) -> object:
         if isinstance(item, Mapping):
@@ -44,6 +48,9 @@ def redact_server_error(value: object) -> Any | None:
             }
         if isinstance(item, list):
             return [redact(child) for child in item]
+        if isinstance(item, str):
+            for secret in secrets:
+                item = item.replace(secret, REDACTED)
         return item
 
     if not isinstance(value, (dict, list)):

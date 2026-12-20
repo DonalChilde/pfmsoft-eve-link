@@ -263,3 +263,21 @@ def test_server_error_redaction_rejects_non_json_values() -> None:
 
     assert redact_server_error("plain text") is None
     assert redact_server_error(b"bytes") is None
+
+
+def test_server_error_redaction_replaces_known_token_values() -> None:
+    """Caller-held secrets are not echoed inside otherwise safe JSON strings."""
+    from pfmsoft.eve_link.redaction import redact_server_error
+
+    redacted = redact_server_error(
+        {
+            "error": "Authorization Bearer secret-token",
+            "nested": ["secret-token", "safe"],
+        },
+        sensitive_values=("secret-token",),
+    )
+
+    assert redacted == {
+        "error": "Authorization Bearer [REDACTED]",
+        "nested": ["[REDACTED]", "safe"],
+    }

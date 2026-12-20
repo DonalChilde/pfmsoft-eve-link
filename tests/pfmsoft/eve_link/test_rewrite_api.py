@@ -2947,6 +2947,48 @@ def test_authorized_backend_failures_do_not_expose_tokens(
     asyncio.run(scenario())
 
 
+def test_authorized_server_error_is_returned_after_token_redaction(
+    tmp_path: Path,
+) -> None:
+    """Useful authorized JSON errors are retained without echoing the token."""
+
+    async def scenario() -> None:
+        class ErrorTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                return HttpResponse(
+                    status=400,
+                    data={"error": "Bearer secret-token"},
+                    headers={},
+                )
+
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=ErrorTransport(),
+            auth=_FakeAuth("secret-token"),
+        )
+        result = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(
+                    operation_id="GetStatus",
+                    authorization=EsiAuthorization(
+                        credential_name="app", character_id=1
+                    ),
+                )
+            ).results()
+        ][0]
+
+        assert isinstance(result.result, EsiFailure)
+        assert result.result.error.server_error == {"error": "Bearer [REDACTED]"}
+        assert "secret-token" not in msgspec.json.encode(result).decode()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("method", ["run", "validate"])
 def test_invalid_authorization_header_is_redacted_from_results(
     tmp_path: Path, method: str
