@@ -6,6 +6,7 @@ import uuid
 from collections.abc import AsyncIterable, AsyncIterator, Iterable, Mapping
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from types import TracebackType
 from typing import Any, Protocol, Self
 
@@ -267,6 +268,8 @@ class EveLinkJob:
         self._stream_consumers = 0
         self._closed = False
         self._progress = ProgressSnapshot()
+        self._started_at = monotonic()
+        self._finished_at: float | None = None
         self.error: EsiError | None = None
         self._warning_420_seen = False
         self._warning_429_seen = False
@@ -276,7 +279,10 @@ class EveLinkJob:
     @property
     def progress(self) -> ProgressSnapshot:
         """Return the latest progress snapshot."""
-        return self._progress
+        end = self._finished_at if self._finished_at is not None else monotonic()
+        return msgspec.structs.replace(
+            self._progress, elapsed_seconds=end - self._started_at
+        )
 
     async def cancel(self) -> None:
         """Request cancellation and wait for job cleanup."""
@@ -291,6 +297,7 @@ class EveLinkJob:
 
     def _finish(self) -> None:
         if not self._terminal_enqueued:
+            self._finished_at = monotonic()
             if self.error is not None:
                 state = "failed"
             elif self._task is not None and self._task.cancelling():

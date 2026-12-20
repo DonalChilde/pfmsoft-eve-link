@@ -9,6 +9,7 @@ from pathlib import Path
 import msgspec
 import pytest
 
+import pfmsoft.eve_link.api as api
 from pfmsoft.eve_link.api import EveLink
 from pfmsoft.eve_link.configuration import (
     EveLinkSettings,
@@ -160,6 +161,33 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
         assert job.progress.accepted == 1
         assert job.progress.completed == 1
         assert job.progress.state == "completed"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("method", ["run", "validate"])
+def test_job_progress_elapsed_time_stops_at_completion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """Elapsed progress advances while running and remains fixed afterward."""
+
+    async def scenario() -> None:
+        now = 100.0
+        monkeypatch.setattr(api, "monotonic", lambda: now)
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+        )
+        job = getattr(eve_link, method)(EsiRequest(operation_id="GetStatus"))
+        now = 102.5
+        assert job.progress.elapsed_seconds == 2.5
+        _ = [result async for result in job.results()]
+        now = 110.0
+        assert job.progress.elapsed_seconds == 2.5
 
     asyncio.run(scenario())
 

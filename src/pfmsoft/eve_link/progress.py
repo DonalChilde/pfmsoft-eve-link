@@ -6,13 +6,18 @@ import msgspec
 
 
 class ProgressSnapshot(msgspec.Struct, kw_only=True, frozen=True):
-    """Current state and counts; failed and cancelled are subsets of completed."""
+    """Current state, counts, and elapsed seconds from a monotonic clock.
+
+    Failed and cancelled counts are subsets of completed. Elapsed time stops
+    advancing when the job terminates.
+    """
 
     state: Literal["running", "completed", "cancelled", "failed"] = "running"
     accepted: int = 0
     completed: int = 0
     failed: int = 0
     cancelled: int = 0
+    elapsed_seconds: float = 0.0
     rate_limit_420_count: int = 0
     rate_limit_429_count: int = 0
     cumulative_rate_limit_wait_seconds: float = 0.0
