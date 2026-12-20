@@ -2316,8 +2316,6 @@ Remaining follow-up verification:
   They validate normally, execute exactly one network request, return the server
   response unchanged, and bypass the HTTP cache. Eve-link does not follow their
   continuation values or assemble a complete dataset.
-- Nested eve-auth databases from an earlier incompatible rewrite schema are erased
-  during initialization so eve-auth can recreate the current empty schema.
 - Request-body validation intentionally rejects unsupported OpenAPI constraints
   instead of claiming complete dialect support.
 - Synthetic one-page, many-page, and cache-miss benchmark fixtures exist; their

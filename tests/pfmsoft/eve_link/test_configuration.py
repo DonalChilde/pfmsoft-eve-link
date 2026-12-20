@@ -3,7 +3,6 @@
 import multiprocessing
 import os
 import re
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from importlib.resources import files
 from multiprocessing.synchronize import Event
@@ -11,7 +10,6 @@ from pathlib import Path
 from threading import Event as ThreadEvent
 
 import pytest
-from pfmsoft.eve_auth_manager.service import EveAuthManager
 
 from pfmsoft.eve_link import configuration
 from pfmsoft.eve_link.configuration import (
@@ -491,95 +489,6 @@ def test_initialize_nested_configuration_uses_eve_auth_own_api(
     assert eve_auth_settings.application_directory == app_dir / "eve_auth_manager"
     assert (eve_auth_settings.application_directory / "config.toml").is_file()
     assert eve_auth_settings.logging_directory.is_dir()
-
-
-def test_initialize_nested_configuration_resets_legacy_eve_auth_database(
-    tmp_path: Path,
-) -> None:
-    """Legacy eve-auth databases are erased so eve-auth recreates its schema."""
-    app_dir = tmp_path / "app"
-    auth_dir = app_dir / "eve_auth_manager"
-    auth_dir.mkdir(parents=True)
-    database = auth_dir / "eve_auth_manager.sqlite"
-    with sqlite3.connect(database) as connection:
-        connection.executescript(
-            """
-            CREATE TABLE credentials (
-                row_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                cred_id TEXT NOT NULL UNIQUE,
-                name TEXT NOT NULL UNIQUE,
-                description TEXT,
-                client_id TEXT NOT NULL,
-                client_secret TEXT NOT NULL,
-                callback_url TEXT NOT NULL,
-                scopes TEXT NOT NULL,
-                created_at INTEGER NOT NULL
-            );
-            CREATE TABLE authorized_characters (
-                row_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                cred_id TEXT NOT NULL,
-                character_id INTEGER NOT NULL,
-                character_name TEXT NOT NULL,
-                expires_at INTEGER NOT NULL,
-                oauth_token TEXT NOT NULL,
-                FOREIGN KEY (cred_id) REFERENCES credentials (cred_id)
-                    ON DELETE CASCADE,
-                UNIQUE (cred_id, character_id)
-            );
-            INSERT INTO credentials (
-                cred_id, name, client_id, client_secret, callback_url, scopes,
-                created_at
-            ) VALUES (
-                'credential-id', 'Legacy App', 'client', 'secret',
-                'http://localhost/callback', '[]', 1
-            );
-            INSERT INTO authorized_characters (
-                cred_id, character_id, character_name, expires_at, oauth_token
-            ) VALUES (
-                'credential-id', 90000001, 'Legacy Pilot', 1, '{}'
-            );
-            """
-        )
-
-    _, auth_settings = configuration.initialize_nested_configuration(app_dir)
-
-    assert not auth_settings.authorization_database_path.exists()
-    with EveAuthManager(auth_settings.authorization_database_path) as manager:
-        assert manager.list_credentials() == []
-    with sqlite3.connect(auth_settings.authorization_database_path) as connection:
-        credential_columns = {
-            row[1] for row in connection.execute("PRAGMA table_info(credentials)")
-        }
-        character_columns = {
-            row[1]
-            for row in connection.execute("PRAGMA table_info(authorized_characters)")
-        }
-        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert connection.execute("SELECT COUNT(*) FROM credentials").fetchone() == (0,)
-    assert "credential_id" in credential_columns
-    assert "credential_id" in character_columns
-
-
-def test_initialize_nested_configuration_preserves_current_eve_auth_database(
-    tmp_path: Path,
-) -> None:
-    """A current eve-auth schema and its rows survive normal initialization."""
-    app_dir = tmp_path / "app"
-    _, auth_settings = configuration.initialize_nested_configuration(app_dir)
-    with sqlite3.connect(auth_settings.authorization_database_path) as connection:
-        connection.execute("CREATE TABLE IF NOT EXISTS unrelated (value INTEGER)")
-    with EveAuthManager(auth_settings.authorization_database_path):
-        pass
-
-    database_before = auth_settings.authorization_database_path.read_bytes()
-    configuration.initialize_nested_configuration(app_dir)
-    database_after = auth_settings.authorization_database_path.read_bytes()
-
-    assert database_after == database_before
-    with sqlite3.connect(auth_settings.authorization_database_path) as connection:
-        assert connection.execute(
-            "SELECT name FROM sqlite_master WHERE name = 'unrelated'"
-        ).fetchone() == ("unrelated",)
 
 
 def _reset_in_process(directory: Path, started: Event) -> None:
