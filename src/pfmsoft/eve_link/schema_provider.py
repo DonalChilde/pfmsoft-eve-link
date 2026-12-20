@@ -1,5 +1,7 @@
 """Live and cached ESI schema provider for the rewrite."""
 
+import shutil
+import tempfile
 from pathlib import Path
 
 from pfmsoft.eve_link.errors import EveLinkError
@@ -58,7 +60,7 @@ class SchemaProvider:
         )
 
     async def refresh(self, transport: HttpTransport) -> tuple[str, ...]:
-        """Fetch compatibility dates and cache every missing advertised schema."""
+        """Stage every advertised schema and publish one coherent cache set."""
         dates_response = await transport.send(
             HttpRequest(
                 method="GET",
@@ -80,34 +82,52 @@ class SchemaProvider:
             raise SchemaProviderError("ESI returned an invalid compatibility date")
 
         dates = tuple(raw_dates)
-        cached_dates = {
-            entry.compatibility_date for entry in self._manager.list_entries()
-        }
-        for compatibility_date in dates:
-            if compatibility_date in cached_dates:
-                continue
-            schema_response = await transport.send(
-                HttpRequest(
-                    method="GET",
-                    url=self.SCHEMA_URL,
-                    headers={"X-Compatibility-Date": compatibility_date},
-                )
+        live_directory = self._manager.cache_directory
+        live_directory.parent.mkdir(parents=True, exist_ok=True)
+        staged_directory = Path(
+            tempfile.mkdtemp(
+                dir=live_directory.parent,
+                prefix=f".{live_directory.name}.stage-",
             )
-            if schema_response.status != 200:
-                raise SchemaProviderError(
-                    f"Schema refresh for {compatibility_date} returned "
-                    f"HTTP {schema_response.status}"
+        )
+        staged_manager = SchemaCacheManager(cache_directory=staged_directory)
+        try:
+            for compatibility_date in dates:
+                schema_response = await transport.send(
+                    HttpRequest(
+                        method="GET",
+                        url=self.SCHEMA_URL,
+                        headers={"X-Compatibility-Date": compatibility_date},
+                    )
                 )
-            if not isinstance(schema_response.data, dict):
-                raise SchemaProviderError(
-                    f"Schema refresh for {compatibility_date} returned no JSON object"
-                )
-            raw_schema = dict(schema_response.data)
-            raw_schema.setdefault("info", {})
-            info = raw_schema["info"]
-            if not isinstance(info, dict) or info.get("version") != compatibility_date:
-                raise SchemaProviderError(
-                    f"Schema response date does not match {compatibility_date}"
-                )
-            self.save_raw_schema(raw_schema)
+                if schema_response.status != 200:
+                    raise SchemaProviderError(
+                        f"Schema refresh for {compatibility_date} returned "
+                        f"HTTP {schema_response.status}"
+                    )
+                if not isinstance(schema_response.data, dict):
+                    raise SchemaProviderError(
+                        f"Schema refresh for {compatibility_date} returned no JSON object"
+                    )
+                raw_schema = dict(schema_response.data)
+                raw_schema.setdefault("info", {})
+                info = raw_schema["info"]
+                if (
+                    not isinstance(info, dict)
+                    or info.get("version") != compatibility_date
+                ):
+                    raise SchemaProviderError(
+                        f"Schema response date does not match {compatibility_date}"
+                    )
+                try:
+                    staged_manager.save(schema=EsiSchema.from_raw_schema(raw_schema))
+                except Exception as error:
+                    raise SchemaProviderError(
+                        f"Unable to stage schema {compatibility_date}: {error}"
+                    ) from error
+            self._manager.publish_directory(staged_directory)
+        except Exception:
+            if staged_directory.exists():
+                shutil.rmtree(staged_directory)
+            raise
         return dates

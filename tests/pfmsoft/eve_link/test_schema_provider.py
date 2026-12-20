@@ -98,3 +98,53 @@ def test_provider_reports_empty_advertised_set(tmp_path: Path) -> None:
 
     with pytest.raises(SchemaProviderError, match="compatibility dates"):
         asyncio.run(provider.refresh(transport))
+
+
+def test_failed_refresh_preserves_complete_live_schema_set(tmp_path: Path) -> None:
+    """A later schema failure cannot publish a partial replacement."""
+    provider = SchemaProvider(cache_directory=tmp_path / "schemas")
+    provider.save_raw_schema(_schema("2026-10-21"))
+
+    class FailingTransport(_Transport):
+        async def send(self, request: HttpRequest) -> HttpResponse:
+            self.requests.append(request)
+            if request.url.endswith("compatibility-dates"):
+                return HttpResponse(
+                    status=200,
+                    data={"compatibility_dates": ["2026-11-19", "2026-12-10"]},
+                    headers={},
+                )
+            date = request.headers["X-Compatibility-Date"]
+            if date == "2026-12-10":
+                return HttpResponse(status=503, data=None)
+            return HttpResponse(status=200, data=_schema(date), headers={})
+
+    with pytest.raises(SchemaProviderError, match="2026-12-10"):
+        asyncio.run(provider.refresh(FailingTransport({})))
+
+    selection = asyncio.run(provider.initialize())
+    assert selection.available_dates == ("2026-10-21",)
+
+
+def test_refresh_refetches_complete_advertised_set(tmp_path: Path) -> None:
+    """Cached dates are refreshed so backported constraints are not retained."""
+    provider = SchemaProvider(cache_directory=tmp_path / "schemas")
+    provider.save_raw_schema(_schema("2026-11-19"))
+    transport = _Transport(
+        {
+            "https://esi.evetech.net/meta/compatibility-dates": HttpResponse(
+                status=200,
+                data={"compatibility_dates": ["2026-11-19"]},
+                headers={},
+            )
+        }
+    )
+
+    asyncio.run(provider.refresh(transport))
+
+    schema_requests = [
+        request
+        for request in transport.requests
+        if request.url.endswith("openapi.json")
+    ]
+    assert len(schema_requests) == 1
