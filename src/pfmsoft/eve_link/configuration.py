@@ -1,6 +1,7 @@
 """Settings resolution and configuration lifecycle for the eve-link rewrite."""
 
 import os
+import sqlite3
 import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -28,6 +29,7 @@ from pfmsoft.eve_link.snippets import toml_config
 _APPLICATION_DIRECTORY_ENV = "PFMSOFT_EVE_LINK_APPLICATION_DIRECTORY"
 _LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 SETTINGS_KEY = "pfmsoft-eve-link-settings"
+_EVE_AUTH_CURRENT_CREDENTIAL_COLUMN = "credential_id"
 
 
 def _normalize_logging_level(value: object) -> str:
@@ -338,4 +340,34 @@ def initialize_nested_configuration(
     eve_auth_directory = eve_link_settings.application_directory / "eve_auth_manager"
     eve_auth_settings = get_eve_auth_settings(eve_auth_directory)
     eve_auth_settings = initialize_eve_auth_app(eve_auth_settings)
+    _reset_incompatible_eve_auth_database(eve_auth_settings.authorization_database_path)
     return eve_link_settings, eve_auth_settings
+
+
+def _reset_incompatible_eve_auth_database(database_path: Path) -> None:
+    """Erase an eve-auth database left from a previous rewrite schema."""
+    if not database_path.exists():
+        return
+    try:
+        with sqlite3.connect(database_path) as connection:
+            columns = {
+                table: {
+                    row[1] for row in connection.execute(f"PRAGMA table_info({table})")
+                }
+                for table in ("credentials", "authorized_characters")
+            }
+    except sqlite3.Error as error:
+        raise OSError(
+            f"Unable to inspect eve-auth database '{database_path}': {error}"
+        ) from error
+
+    if all(_EVE_AUTH_CURRENT_CREDENTIAL_COLUMN in names for names in columns.values()):
+        return
+    try:
+        database_path.unlink()
+        for suffix in ("-journal", "-shm", "-wal"):
+            database_path.with_name(database_path.name + suffix).unlink(missing_ok=True)
+    except OSError as error:
+        raise OSError(
+            f"Unable to reset incompatible eve-auth database '{database_path}': {error}"
+        ) from error

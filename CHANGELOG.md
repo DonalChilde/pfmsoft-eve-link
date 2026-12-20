@@ -50,6 +50,8 @@ validated, cached, paginated, authenticated, and rate-limited ESI requests.
 
 - Fixed cancellation, backpressure, pagination consistency, cache publication,
   request deadline, and out-of-order batch result handling.
+- Fixed embedded eve-auth credential failures by resetting nested authorization
+  databases that use an incompatible pre-rewrite schema.
 
 ### Security
 
