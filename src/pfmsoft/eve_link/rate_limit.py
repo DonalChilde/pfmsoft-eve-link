@@ -1,6 +1,5 @@
 """Persistent, protocol-oriented ESI rate-limit state."""
 
-import asyncio
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -9,6 +8,7 @@ from typing import cast
 
 from diskcache_oxide import Cache
 
+from pfmsoft.eve_link.blocking import run_blocking
 from pfmsoft.eve_link.errors import EveLinkError
 
 
@@ -129,7 +129,7 @@ class PersistentRateLimitState:
             )
 
         try:
-            return await asyncio.to_thread(reserve_sync)
+            return await run_blocking("reserving rate-limit capacity", reserve_sync)
         except RateLimitStateError:
             raise
         except Exception as error:
@@ -168,7 +168,9 @@ class PersistentRateLimitState:
             return result
 
         try:
-            return await asyncio.to_thread(release_sync)
+            return await run_blocking(
+                "releasing a rate-limit reservation", release_sync
+            )
         except Exception as error:
             raise RateLimitStateError(
                 f"Unable to release reservation '{reservation.reservation_id}': {error}"
@@ -219,7 +221,7 @@ class PersistentRateLimitState:
                 )
 
         try:
-            await asyncio.to_thread(persist_cooldown)
+            await run_blocking("writing a rate-limit cooldown", persist_cooldown)
         except RateLimitStateError:
             raise
         except Exception as error:
@@ -236,7 +238,9 @@ class PersistentRateLimitState:
         key = f"eve-link:rate-limit:cooldown:{bucket}"
         missing = object()
         try:
-            value = await asyncio.to_thread(self._cache.get, key, missing)
+            value = await run_blocking(
+                "reading a rate-limit cooldown", self._cache.get, key, missing
+            )
         except Exception as error:
             raise RateLimitStateError(
                 f"Unable to read cooldown for '{bucket}': {error}"
@@ -258,4 +262,4 @@ class PersistentRateLimitState:
 
     async def close(self) -> None:
         """Close the persistent state handle."""
-        await asyncio.to_thread(self._cache.close)
+        await run_blocking("closing rate-limit state", self._cache.close)

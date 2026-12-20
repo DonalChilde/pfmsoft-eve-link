@@ -1,11 +1,11 @@
 """eve-auth 0.5.0 adapter behind eve-link authentication protocols."""
 
-import asyncio
 from pathlib import Path
 from typing import Any
 
 from pfmsoft.eve_auth_manager.service import EveAuthManager
 
+from pfmsoft.eve_link.blocking import run_blocking
 from pfmsoft.eve_link.errors import EveLinkError
 
 
@@ -36,7 +36,8 @@ class EveAuthManagerAdapter:
     ) -> str | None:
         """Return a locally usable token without exposing the payload."""
         try:
-            payload = await asyncio.to_thread(
+            payload = await run_blocking(
+                "obtaining authorization",
                 self._manager.get_authorization_payload,
                 character_id=character_id,
                 credential_name=credential_name,

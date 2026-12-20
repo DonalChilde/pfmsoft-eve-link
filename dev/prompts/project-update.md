@@ -2209,6 +2209,10 @@ Verified implemented and tested:
   malformed 420/429 bodies retain cooldown headers and do not bypass cooldowns;
 - HTTP transport enforces a total network deadline per attempt; incorporating the
   final reservation write into that same deadline remains unfinished;
+- cache, rate-limit, and authentication worker calls finish before cancellation
+  cleanup completes, including repeated cancellation; failures are reported without
+  exposing backend exception text. Submission is not yet globally bounded, and
+  reservations cancelled before send are conservatively retained;
 - JSON/JSONL parsing components, sample generation, direct schema commands,
   configuration init/reset, and rewrite result envelopes;
 - CLI `validate` calls the public facade using cached or explicitly supplied schemas;

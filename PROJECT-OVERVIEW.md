@@ -43,6 +43,9 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     compatibility dates through the protocol HTTP transport.
   - `auth.py` adapts eve-auth 0.5.0 payload lookup to the async authentication
     protocol without exposing tokens in public results.
+  - `blocking.py` keeps cache, rate-limit, and authentication worker calls alive
+    through cancellation until their cleanup completes; worker failures during
+    cancellation are surfaced without exposing backend error text.
   - `api.py` provides EveLinkJob cancellation, progress snapshots, one-active-stream
     enforcement, and explicit close behavior for queued results.
   - `snippets/` contains externally maintained code snippets. Do not edit files in

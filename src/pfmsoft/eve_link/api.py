@@ -11,6 +11,7 @@ from typing import Any, Protocol, Self
 
 import msgspec
 
+from pfmsoft.eve_link.blocking import BlockingOperationCancelled
 from pfmsoft.eve_link.configuration import EveLinkSettings
 from pfmsoft.eve_link.errors import EveLinkError, EveLinkJobError
 from pfmsoft.eve_link.http import (
@@ -596,7 +597,9 @@ class EveLink:
                         rate_limit_429_count=rate_limit_429_count,
                         cumulative_rate_limit_wait_seconds=cumulative_wait,
                     )
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as error:
+            if isinstance(error, BlockingOperationCancelled):
+                job.error = EsiError(code="backend_error", message=str(error))
             if pending_result is not None:
                 queue.put_nowait(pending_result)
                 completed += 1
@@ -757,7 +760,9 @@ class EveLink:
                         rate_limit_429_count=rate_limit_429_count,
                         cumulative_rate_limit_wait_seconds=cumulative_wait,
                     )
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as error:
+            if isinstance(error, BlockingOperationCancelled):
+                job.error = EsiError(code="backend_error", message=str(error))
             if pending_result is not None:
                 queue.put_nowait(pending_result)
                 completed += 1

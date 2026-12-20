@@ -1,6 +1,7 @@
 """Tests for the eve-link rewrite public facade boundary."""
 
 import asyncio
+import threading
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -2768,6 +2769,58 @@ def test_facade_does_not_retain_finished_jobs(tmp_path: Path, operation: str) ->
             _ = [result async for result in job.results()]
         await asyncio.sleep(0)
         assert not eve_link._jobs
+
+    asyncio.run(scenario())
+
+
+def test_cancel_waits_for_failed_cache_write_and_reports_failure(
+    tmp_path: Path,
+) -> None:
+    """A cancelled job waits for a started cache write and exposes its failure."""
+
+    async def scenario() -> None:
+        started = threading.Event()
+        release = threading.Event()
+
+        def fail_serialization(value: object) -> bytes:
+            started.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("test worker was not released")
+            raise OSError("sensitive storage details")
+
+        cache = DiskCacheBackend(
+            directory=tmp_path / "cache", serializer=fail_serialization
+        )
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            cache=cache,
+        )
+        job = eve_link.run(EsiRequest(operation_id="GetStatus"))
+        assert await asyncio.to_thread(started.wait, 1)
+        cancelling = asyncio.create_task(job.cancel())
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        returned_early = cancelling.done()
+        release.set()
+        await cancelling
+        stream = job.results()
+        cancelled = await stream.__anext__()
+        with pytest.raises(EveLinkJobError):
+            await stream.__anext__()
+
+        assert not returned_early
+        assert isinstance(cancelled.result, EsiFailure)
+        assert cancelled.result.error.code == "cancelled"
+        assert job.error is not None
+        assert job.error.code == "backend_error"
+        assert "OSError" in job.error.message
+        assert "sensitive storage details" not in job.error.message
+        await cache.close()
 
     asyncio.run(scenario())
 

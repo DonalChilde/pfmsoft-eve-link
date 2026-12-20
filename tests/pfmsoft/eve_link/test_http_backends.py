@@ -44,6 +44,35 @@ def test_disk_cache_round_trips_typed_cached_response(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_cache_set_offloads_serialization_and_waits_on_cancel(tmp_path: Path) -> None:
+    """A cancelled set waits for its serialization and write worker to finish."""
+
+    async def scenario() -> None:
+        started = threading.Event()
+        release = threading.Event()
+
+        def serialize(value: object) -> bytes:
+            started.set()
+            if not release.wait(timeout=2):
+                raise TimeoutError("test serializer was not released")
+            return b"serialized"
+
+        cache = DiskCacheBackend(directory=tmp_path / "cache", serializer=serialize)
+        task = asyncio.create_task(cache.set("key", "value"))
+        await asyncio.sleep(0)
+        assert await asyncio.to_thread(started.wait, 1)
+        task.cancel()
+        await asyncio.sleep(0)
+        returned_early = task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not returned_early
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
 def test_unusable_304_retries_once_without_conditions() -> None:
     """A 304 with no cache entry triggers one unconditional retry."""
 

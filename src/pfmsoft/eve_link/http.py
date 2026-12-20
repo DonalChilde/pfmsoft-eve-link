@@ -14,6 +14,7 @@ import msgspec
 from diskcache_oxide import Cache
 from httpx2 import AsyncClient
 
+from pfmsoft.eve_link.blocking import run_blocking
 from pfmsoft.eve_link.errors import EveLinkError
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 
@@ -119,33 +120,36 @@ class DiskCacheBackend:
 
     async def get(self, key: str) -> object | None:
         """Read a cache entry without converting an ordinary miss to a failure."""
-        try:
-            value = await asyncio.to_thread(self._cache.get, key, None)
-        except Exception as error:
-            raise CacheBackendError(
-                f"Unable to read cache key '{key}': {error}"
-            ) from error
-        if value is None:
-            return None
-        try:
-            return self._decode(value)
-        except CacheBackendError:
-            raise
-        except Exception as error:
-            raise CacheBackendError(
-                f"Unable to decode cache key '{key}': {error}"
-            ) from error
+
+        def read_and_decode() -> object | None:
+            try:
+                value = self._cache.get(key, None)
+            except Exception as error:
+                raise CacheBackendError(
+                    f"Unable to read cache key '{key}': {error}"
+                ) from error
+            if value is None:
+                return None
+            try:
+                return self._decode(value)
+            except CacheBackendError:
+                raise
+            except Exception as error:
+                raise CacheBackendError(
+                    f"Unable to decode cache key '{key}': {error}"
+                ) from error
+
+        return await run_blocking("reading the HTTP cache", read_and_decode)
 
     async def set(self, key: str, value: object) -> None:
         """Persist a cache entry with bounded expiry."""
-        try:
+
+        def encode_and_set() -> None:
             encoded = self._encode(value)
-            await asyncio.to_thread(
-                self._cache.set,
-                key,
-                encoded,
-                expire=self._expire_seconds,
-            )
+            self._cache.set(key, encoded, expire=self._expire_seconds)
+
+        try:
+            await run_blocking("writing the HTTP cache", encode_and_set)
         except CacheBackendError:
             raise
         except Exception as error:
@@ -211,7 +215,7 @@ class DiskCacheBackend:
             return result
 
         try:
-            return await asyncio.to_thread(compare_and_set)
+            return await run_blocking("publishing the HTTP cache", compare_and_set)
         except CacheBackendError:
             raise
         except Exception as error:
@@ -247,7 +251,7 @@ class DiskCacheBackend:
             return result
 
         try:
-            return await asyncio.to_thread(compare_and_delete)
+            return await run_blocking("removing a cached response", compare_and_delete)
         except Exception as error:
             raise CacheBackendError(
                 f"Unable to remove cache key '{key}': {error}"
@@ -255,12 +259,12 @@ class DiskCacheBackend:
 
     async def close(self) -> None:
         """Close the cache handle."""
-        await asyncio.to_thread(self._cache.close)
+        await run_blocking("closing the HTTP cache", self._cache.close)
 
     async def delete(self, key: str) -> None:
         """Remove a cache entry."""
         try:
-            await asyncio.to_thread(self._cache.delete, key)
+            await run_blocking("removing a cached response", self._cache.delete, key)
         except Exception as error:
             raise CacheBackendError(
                 f"Unable to remove cache key '{key}': {error}"
@@ -269,8 +273,11 @@ class DiskCacheBackend:
     async def target_generation(self, target_uri: str) -> str | None:
         """Read the persistent invalidation generation for an exact target URI."""
         try:
-            generation = await asyncio.to_thread(
-                self._cache.get, f"eve-link:fence:{_target_digest(target_uri)}", None
+            generation = await run_blocking(
+                "reading the cache generation",
+                self._cache.get,
+                f"eve-link:fence:{_target_digest(target_uri)}",
+                None,
             )
         except Exception as error:
             raise CacheBackendError(
@@ -302,7 +309,7 @@ class DiskCacheBackend:
                         self._cache.delete(key)
 
         try:
-            await asyncio.to_thread(invalidate)
+            await run_blocking("invalidating the HTTP cache", invalidate)
         except CacheBackendError:
             raise
         except Exception as error:
