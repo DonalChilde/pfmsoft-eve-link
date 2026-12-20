@@ -2224,8 +2224,8 @@ Remaining implementation priorities:
 - integrate strict JSON framing into both CLI commands and stream input and output;
 - complete facade cache freshness handling, conditional revalidation, and
   invalidation fences; freshness metadata diagnostics remain incomplete;
-- complete unsupported-pagination detection, bounded concurrency, zero-page
-  handling, per-page rate limiting, and restart backoff;
+- complete unsupported-pagination detection, bounded concurrency, per-page rate
+  limiting, and restart backoff;
 - full request-body schema validation and complete response redaction;
 - cross-process schema/HTTP/rate-limit atomic publication benchmarks.
 

@@ -19,11 +19,16 @@ class _PageTransport(Protocol):
 def _page_metadata(response: HttpResponse, *, page: int) -> tuple[int, datetime]:
     headers = {key.lower(): value for key, value in response.headers.items()}
     raw_pages = headers.get("x-pages")
+    if raw_pages is None:
+        raise PaginationError(f"Page {page} has missing or invalid X-Pages metadata")
     try:
-        page_count = int(raw_pages) if raw_pages is not None else 0
+        page_count = int(raw_pages)
     except ValueError as error:
         raise PaginationError(f"Page {page} has invalid X-Pages metadata") from error
-    if page_count < 1:
+    if page_count < 0 or (
+        page_count == 0
+        and (page != 1 or not isinstance(response.data, list) or response.data)
+    ):
         raise PaginationError(f"Page {page} has missing or invalid X-Pages metadata")
     try:
         last_modified = parsedate_to_datetime(headers.get("last-modified", ""))

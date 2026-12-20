@@ -56,6 +56,38 @@ def test_collects_all_x_pages_with_page_parameter() -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(("data", "accepted"), [([], True), ([{"id": 1}], False)])
+def test_zero_pages_requires_empty_page_one(data: list[object], accepted: bool) -> None:
+    """Zero pages are a complete collection only when page 1 is empty."""
+
+    async def scenario() -> None:
+        class ZeroPageTransport(_PageTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=200,
+                    data=data,
+                    headers={
+                        "x-pages": "0",
+                        "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                    },
+                )
+
+        transport = ZeroPageTransport()
+        collector = XPagesCollector(transport=transport)
+        request = HttpRequest(method="GET", url="https://esi.evetech.net/orders")
+        if accepted:
+            response = await collector.collect(request)
+            assert response.data == []
+            assert response.page_count == 0
+            assert [item.query["page"] for item in transport.requests] == [1, 1]
+        else:
+            with pytest.raises(PaginationError, match="X-Pages"):
+                await collector.collect(request)
+
+    asyncio.run(scenario())
+
+
 def test_page_count_change_restarts_collection_once() -> None:
     """A changed X-Pages count restarts the collection once."""
 
