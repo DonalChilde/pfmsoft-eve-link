@@ -709,6 +709,16 @@ def test_cli_reports_result_warnings_even_when_quiet(
     assert json.loads(result.stdout)["warnings"][0]["code"] == "example"
 
 
+@pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
+def test_cli_reports_failed_results_even_when_quiet(command: typer.Typer) -> None:
+    """Quiet mode does not suppress diagnostics for unsuccessful results."""
+    result = runner.invoke(command, ["--quiet"], input='{"operation_id":"Unknown"}')
+
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["result"]["status"] == "invalid"
+    assert "failed" in result.stderr.lower()
+
+
 def test_run_adapter_progress_is_not_structured_stdout(tmp_path: Path) -> None:
     """Terminal progress text never becomes part of JSON stdout."""
     result = runner.invoke(

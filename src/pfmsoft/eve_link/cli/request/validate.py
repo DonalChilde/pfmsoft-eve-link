@@ -167,4 +167,5 @@ def validate_requests(
             err=True,
         )
     if has_failure:
+        typer.echo("One or more request validations failed.", err=True)
         raise typer.Exit(code=1)

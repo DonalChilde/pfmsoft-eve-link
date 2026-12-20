@@ -272,6 +272,5 @@ def make_requests(
         typer.echo(f"Unable to execute request: {job_error}", err=True)
         raise typer.Exit(code=1)
     if has_failure:
-        if not quiet:
-            typer.echo("One or more rewrite requests failed.", err=True)
+        typer.echo("One or more rewrite requests failed.", err=True)
         raise typer.Exit(code=1)
