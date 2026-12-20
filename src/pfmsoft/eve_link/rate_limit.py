@@ -28,6 +28,15 @@ class RateLimitOperationError(RateLimitStateError):
         self.http_status = http_status
 
 
+class RateLimitCapacityError(RateLimitStateError):
+    """Report temporary bucket exhaustion with its next known opportunity."""
+
+    def __init__(self, message: str, *, available_at: datetime) -> None:
+        """Retain the earliest UTC deadline that may release capacity."""
+        super().__init__(message)
+        self.available_at = available_at
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RateLimitReservation:
     """One restart-safe request reservation."""
@@ -35,6 +44,7 @@ class RateLimitReservation:
     reservation_id: str
     bucket: str
     cost: int
+    admitted_at: datetime
     deadline: datetime
 
 
@@ -52,23 +62,96 @@ def _validated_cooldown(value: object, *, bucket: str) -> datetime:
     return deadline.astimezone(UTC)
 
 
-def _validated_ledger(value: object, *, bucket: str) -> dict[str, str]:
+def _validated_datetime(value: object, *, label: str) -> datetime:
+    if not isinstance(value, str):
+        raise RateLimitStateError(f"Invalid {label}")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as error:
+        raise RateLimitStateError(f"Invalid {label}") from error
+    if parsed.utcoffset() is None:
+        raise RateLimitStateError(f"Invalid {label}")
+    return parsed.astimezone(UTC)
+
+
+def _validated_ledger(value: object, *, bucket: str) -> dict[str, tuple[str, int]]:
     if not isinstance(value, dict):
         raise RateLimitStateError(f"Invalid reservation ledger for '{bucket}'")
-    reservations: dict[str, str] = {}
-    for key, deadline in cast(dict[object, object], value).items():
-        if not isinstance(key, str) or not isinstance(deadline, str):
+    reservations: dict[str, tuple[str, int]] = {}
+    for key, record in cast(dict[object, object], value).items():
+        if not isinstance(key, str):
             raise RateLimitStateError(f"Invalid reservation ledger for '{bucket}'")
-        try:
-            parsed = datetime.fromisoformat(deadline)
-        except ValueError as error:
-            raise RateLimitStateError(
-                f"Invalid reservation ledger for '{bucket}'"
-            ) from error
-        if parsed.utcoffset() is None:
+        if isinstance(record, str):
+            deadline, cost = record, 1
+        elif (
+            isinstance(record, (list, tuple))
+            and len(record) == 2
+            and isinstance(record[0], str)
+            and type(record[1]) is int
+            and record[1] > 0
+        ):
+            deadline, cost = record
+        else:
             raise RateLimitStateError(f"Invalid reservation ledger for '{bucket}'")
-        reservations[key] = deadline
+        _validated_datetime(deadline, label=f"reservation ledger for '{bucket}'")
+        reservations[key] = (deadline, cost)
     return reservations
+
+
+def _validated_usage(value: object, *, bucket: str) -> list[tuple[str, int]]:
+    if not isinstance(value, (list, tuple)):
+        raise RateLimitStateError(f"Invalid usage ledger for '{bucket}'")
+    usage: list[tuple[str, int]] = []
+    for item in cast(list[object] | tuple[object, ...], value):
+        if (
+            not isinstance(item, (list, tuple))
+            or len(item) != 2
+            or not isinstance(item[0], str)
+            or type(item[1]) is not int
+            or item[1] <= 0
+        ):
+            raise RateLimitStateError(f"Invalid usage ledger for '{bucket}'")
+        _validated_datetime(item[0], label=f"usage ledger for '{bucket}'")
+        usage.append((item[0], item[1]))
+    return usage
+
+
+def _validated_policy(value: object, *, bucket: str) -> tuple[int, float]:
+    if (
+        not isinstance(value, (list, tuple))
+        or len(value) != 2
+        or type(value[0]) is not int
+        or value[0] <= 0
+        or type(value[1]) not in (int, float)
+        or not math.isfinite(value[1])
+        or value[1] <= 0
+    ):
+        raise RateLimitStateError(f"Invalid bucket limit for '{bucket}'")
+    return value[0], float(value[1])
+
+
+def _store_expiry(
+    *,
+    reservations: dict[str, tuple[str, int]],
+    usage: list[tuple[str, int]],
+    window_seconds: float | None,
+) -> float:
+    deadlines = [
+        _validated_datetime(deadline, label="reservation deadline")
+        for deadline, _ in reservations.values()
+    ]
+    if window_seconds is not None:
+        deadlines.extend(
+            _validated_datetime(timestamp, label="usage timestamp")
+            + timedelta(seconds=window_seconds)
+            for timestamp, _ in usage
+        )
+    if not deadlines:
+        return 0.0
+    return max(
+        0.001,
+        (max(deadlines) - datetime.now(UTC)).total_seconds(),
+    )
 
 
 class PersistentRateLimitState:
@@ -117,6 +200,48 @@ class PersistentRateLimitState:
                 f"Unable to open rate-limit state '{path}': {error}"
             ) from error
 
+    async def configure_bucket(
+        self,
+        *,
+        bucket: str,
+        max_tokens: object,
+        window: object,
+    ) -> None:
+        """Publish a schema or response-observed bucket limit."""
+        if type(max_tokens) is not int or max_tokens <= 0:
+            raise RateLimitStateError("Invalid bucket limit: max_tokens")
+        if not isinstance(window, timedelta) or window <= timedelta(0):
+            raise RateLimitStateError("Invalid bucket limit: window")
+        window_seconds = window.total_seconds()
+        if not math.isfinite(window_seconds):
+            raise RateLimitStateError("Invalid bucket limit: window")
+        key = f"eve-link:rate-limit:policy:{bucket}"
+
+        def configure_sync() -> None:
+            with self._cache.transact():
+                missing = object()
+                current = self._cache.get(key, missing)
+                if current is not missing:
+                    current_max, current_window = _validated_policy(
+                        current, bucket=bucket
+                    )
+                    if current_max == max_tokens and current_window == window_seconds:
+                        return
+                    if current_max < max_tokens or current_window > window_seconds:
+                        raise RateLimitStateError(
+                            f"Conflicting bucket limit for '{bucket}'"
+                        )
+                self._cache.set(key, (max_tokens, window_seconds))
+
+        try:
+            await run_blocking("configuring rate-limit bucket", configure_sync)
+        except RateLimitStateError:
+            raise
+        except Exception as error:
+            raise RateLimitStateError(
+                f"Unable to configure rate-limit bucket '{bucket}': {error}"
+            ) from error
+
     async def reserve(
         self,
         *,
@@ -132,6 +257,8 @@ class PersistentRateLimitState:
         def reserve_sync() -> RateLimitReservation:
             reservation_id = str(uuid.uuid4())
             ledger_key = f"eve-link:rate-limit:ledger:{bucket}"
+            policy_key = f"eve-link:rate-limit:policy:{bucket}"
+            usage_key = f"eve-link:rate-limit:usage:{bucket}"
             deadline: datetime | None = None
             with self._cache.transact():
                 now = datetime.now(UTC)
@@ -147,23 +274,95 @@ class PersistentRateLimitState:
                             f"Rate-limit cooldown active for '{cooldown_bucket}'"
                         )
                 candidate_deadline = now + self._attempt_timeout
+                policy_value = self._cache.get(policy_key, None)
+                policy = (
+                    None
+                    if policy_value is None
+                    else _validated_policy(policy_value, bucket=bucket)
+                )
                 reservations = _validated_ledger(
                     self._cache.get(ledger_key, {}), bucket=bucket
                 )
                 reservations = {
                     key: value
                     for key, value in reservations.items()
-                    if datetime.fromisoformat(value) > now
+                    if _validated_datetime(
+                        value[0], label=f"reservation ledger for '{bucket}'"
+                    )
+                    > now
                 }
-                reservations[reservation_id] = candidate_deadline.isoformat()
-                expiry = max(
-                    datetime.fromisoformat(value) for value in reservations.values()
+                usage = _validated_usage(self._cache.get(usage_key, []), bucket=bucket)
+                if policy is not None:
+                    max_tokens, window_seconds = policy
+                    usage = [
+                        item
+                        for item in usage
+                        if (
+                            _validated_datetime(
+                                item[0], label=f"usage ledger for '{bucket}'"
+                            )
+                            + timedelta(seconds=window_seconds)
+                            > now
+                        )
+                    ]
+                    usable = math.floor(max_tokens * 0.95)
+                    if usable <= 0 or cost > usable:
+                        raise RateLimitStateError(
+                            f"Reservation cost {cost} exceeds usable capacity "
+                            f"{usable} for '{bucket}'"
+                        )
+                    consumed = sum(item[1] for item in usage) + sum(
+                        item[1] for item in reservations.values()
+                    )
+                    if consumed + cost > usable:
+                        candidates = [
+                            _validated_datetime(
+                                item[0], label=f"usage ledger for '{bucket}'"
+                            )
+                            + timedelta(seconds=window_seconds)
+                            for item in usage
+                        ]
+                        candidates.extend(
+                            _validated_datetime(
+                                item[0],
+                                label=f"reservation ledger for '{bucket}'",
+                            )
+                            for item in reservations.values()
+                        )
+                        available_at = min(candidates) if candidates else now
+                        raise RateLimitCapacityError(
+                            f"Rate-limit capacity unavailable for '{bucket}'",
+                            available_at=max(now, available_at),
+                        )
+                reservations[reservation_id] = (
+                    candidate_deadline.isoformat(),
+                    cost,
+                )
+                expiry = _store_expiry(
+                    reservations=reservations,
+                    usage=[],
+                    window_seconds=None,
                 )
                 self._cache.set(
                     ledger_key,
                     reservations,
-                    expire=(expiry - now).total_seconds(),
+                    expire=expiry,
                 )
+                if usage:
+                    window_seconds = (
+                        policy[1]
+                        if policy is not None
+                        else max(self._attempt_timeout.total_seconds(), 1.0)
+                    )
+                    self._cache.set(
+                        usage_key,
+                        usage,
+                        expire=_store_expiry(
+                            reservations={},
+                            usage=usage,
+                            window_seconds=window_seconds,
+                        ),
+                    )
                 deadline = candidate_deadline
             if deadline is None:
                 raise RateLimitStateError(
@@ -173,6 +372,7 @@ class PersistentRateLimitState:
                 reservation_id=reservation_id,
                 bucket=bucket,
                 cost=cost,
+                admitted_at=deadline - self._attempt_timeout,
                 deadline=deadline,
             )
 
@@ -207,14 +407,59 @@ class PersistentRateLimitState:
                     live = {
                         key: value
                         for key, value in ledger.items()
-                        if datetime.fromisoformat(value) > now
+                        if _validated_datetime(
+                            value[0],
+                            label=f"reservation ledger for '{reservation.bucket}'",
+                        )
+                        > now
                     }
-                    if live:
-                        expiry = max(
-                            datetime.fromisoformat(value) for value in live.values()
+                    usage_key = f"eve-link:rate-limit:usage:{reservation.bucket}"
+                    usage = _validated_usage(
+                        self._cache.get(usage_key, []), bucket=reservation.bucket
+                    )
+                    policy_key = f"eve-link:rate-limit:policy:{reservation.bucket}"
+                    policy_value = self._cache.get(policy_key, None)
+                    window_seconds = (
+                        None
+                        if policy_value is None
+                        else _validated_policy(policy_value, bucket=reservation.bucket)[
+                            1
+                        ]
+                    )
+                    if window_seconds is not None:
+                        usage = [
+                            item
+                            for item in usage
+                            if (
+                                _validated_datetime(
+                                    item[0],
+                                    label=f"usage ledger for '{reservation.bucket}'",
+                                )
+                                + timedelta(seconds=window_seconds)
+                                > now
+                            )
+                        ]
+                        usage.append(
+                            (reservation.admitted_at.isoformat(), reservation.cost)
                         )
                         self._cache.set(
-                            ledger_key, live, expire=(expiry - now).total_seconds()
+                            usage_key,
+                            usage,
+                            expire=_store_expiry(
+                                reservations={},
+                                usage=usage,
+                                window_seconds=window_seconds,
+                            ),
+                        )
+                    if live:
+                        self._cache.set(
+                            ledger_key,
+                            live,
+                            expire=_store_expiry(
+                                reservations=live,
+                                usage=[],
+                                window_seconds=None,
+                            ),
                         )
                     else:
                         self._cache.delete(ledger_key)

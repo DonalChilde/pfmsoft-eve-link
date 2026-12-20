@@ -12,9 +12,100 @@ import pytest
 from pfmsoft.eve_link.rate_limit import (
     GLOBAL_ERROR_LIMIT_BUCKET,
     PersistentRateLimitState,
+    RateLimitCapacityError,
     RateLimitReservation,
     RateLimitStateError,
 )
+
+
+def test_bucket_capacity_counts_reservations_and_released_usage(tmp_path: Path) -> None:
+    """A configured window admits only requests fitting its local headroom."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        await state.configure_bucket(
+            bucket="esi-test",
+            max_tokens=10,
+            window=timedelta(minutes=15),
+        )
+        first = await state.reserve(bucket="esi-test", cost=2)
+        second = await state.reserve(bucket="esi-test", cost=2)
+        with pytest.raises(RateLimitCapacityError, match="capacity"):
+            await state.reserve(bucket="esi-test", cost=6)
+        assert await state.release(first)
+        assert await state.release(second)
+        with pytest.raises(RateLimitCapacityError, match="capacity"):
+            await state.reserve(bucket="esi-test", cost=6)
+        await state.close()
+
+    asyncio.run(scenario())
+
+
+def test_bucket_policy_rejects_impossible_request_without_waiting(
+    tmp_path: Path,
+) -> None:
+    """A request larger than usable capacity is a policy error."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        await state.configure_bucket(
+            bucket="esi-test",
+            max_tokens=5,
+            window=timedelta(minutes=15),
+        )
+        with pytest.raises(RateLimitStateError, match="usable capacity"):
+            await state.reserve(bucket="esi-test", cost=5)
+        await state.close()
+
+    asyncio.run(scenario())
+
+
+def test_bucket_capacity_is_shared_between_handles(tmp_path: Path) -> None:
+    """One process cannot bypass capacity reserved by another handle."""
+
+    async def scenario() -> None:
+        directory = tmp_path / "rate"
+        first = PersistentRateLimitState(directory=directory)
+        second = PersistentRateLimitState(directory=directory)
+        await first.configure_bucket(
+            bucket="esi-test",
+            max_tokens=10,
+            window=timedelta(minutes=15),
+        )
+        reservation = await first.reserve(bucket="esi-test", cost=5)
+        with pytest.raises(RateLimitCapacityError, match="capacity"):
+            await second.reserve(bucket="esi-test", cost=5)
+        assert await second.release(reservation)
+        await first.close()
+        await second.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("max_tokens", "window"),
+    [
+        (0, timedelta(minutes=1)),
+        (True, timedelta(minutes=1)),
+        (1.5, timedelta(minutes=1)),
+        (10, timedelta(0)),
+        (10, "15m"),
+    ],
+)
+def test_bucket_policy_rejects_invalid_limits(
+    tmp_path: Path, max_tokens: object, window: object
+) -> None:
+    """Bucket limits must be positive integers and supported durations."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        with pytest.raises(RateLimitStateError, match="bucket limit"):
+            await state.configure_bucket(
+                bucket="esi-test", max_tokens=max_tokens, window=window
+            )
+        await state.close()
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("scope", ["route", "global"])
