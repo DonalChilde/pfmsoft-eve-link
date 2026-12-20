@@ -51,6 +51,7 @@ from pfmsoft.eve_link.protocols import (
 )
 from pfmsoft.eve_link.rate_limit import (
     GLOBAL_ERROR_LIMIT_BUCKET,
+    RateLimitCapacityError,
     RateLimitOperationError,
 )
 from pfmsoft.eve_link.redaction import redact_server_error
@@ -298,6 +299,7 @@ class EveLinkJob:
         self._progress = ProgressSnapshot(total=total)
         self._started_at = monotonic()
         self._finished_at: float | None = None
+        self._rate_limit_wait_seconds = 0.0
         self.error: EsiError | None = None
         self._warning_420_seen = False
         self._warning_429_seen = False
@@ -309,7 +311,9 @@ class EveLinkJob:
         """Return the latest progress snapshot."""
         end = self._finished_at if self._finished_at is not None else monotonic()
         return msgspec.structs.replace(
-            self._progress, elapsed_seconds=end - self._started_at
+            self._progress,
+            elapsed_seconds=end - self._started_at,
+            cumulative_rate_limit_wait_seconds=self._rate_limit_wait_seconds,
         )
 
     async def cancel(self) -> None:
@@ -989,7 +993,7 @@ class EveLink:
         """Reserve and send one HTTP attempt."""
         reservation = None
         if self._rate_limit is not None:
-            reservation = await self._reserve_attempt(bucket)
+            reservation = await self._reserve_attempt(bucket, job=job)
         if job is not None:
             job._outcome_unknown = http_request.method not in {
                 "GET",
@@ -1023,16 +1027,28 @@ class EveLink:
                 raise
         return response
 
-    async def _reserve_attempt(self, bucket: str) -> object:
+    async def _reserve_attempt(
+        self, bucket: str, *, job: EveLinkJob | None = None
+    ) -> object:
         rate_limit = self._rate_limit
         if rate_limit is None:
             raise RateLimitOperationError("No rate-limit backend is configured")
-        try:
-            reservation = await rate_limit.reserve(bucket=bucket, cost=5)
-        except Exception as error:
-            raise RateLimitOperationError(
-                f"Unable to reserve rate-limit bucket '{bucket}': {error}"
-            ) from error
+        while True:
+            try:
+                reservation = await rate_limit.reserve(bucket=bucket, cost=5)
+            except RateLimitCapacityError as error:
+                delay = max(
+                    0.0, (error.available_at - datetime.now(UTC)).total_seconds()
+                )
+                if job is not None:
+                    job._rate_limit_wait_seconds += delay
+                await asyncio.sleep(delay)
+                continue
+            except Exception as error:
+                raise RateLimitOperationError(
+                    f"Unable to reserve rate-limit bucket '{bucket}': {error}"
+                ) from error
+            break
         if reservation is None:
             raise RateLimitOperationError("Rate-limit backend returned no reservation")
         return reservation
@@ -1430,7 +1446,7 @@ class EveLink:
                     else:
                         reservation = None
                         if self._rate_limit is not None:
-                            reservation = await self._reserve_attempt(bucket)
+                            reservation = await self._reserve_attempt(bucket, job=job)
                         response = await self._paginator.collect(http_request)
                         if reservation is not None and self._rate_limit is not None:
                             await self._release_attempt(

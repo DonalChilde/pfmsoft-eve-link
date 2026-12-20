@@ -33,6 +33,7 @@ from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 from pfmsoft.eve_link.rate_limit import (
     GLOBAL_ERROR_LIMIT_BUCKET,
     PersistentRateLimitState,
+    RateLimitCapacityError,
 )
 from pfmsoft.eve_link.request_decoding import (
     DecodedRequest,
@@ -872,6 +873,88 @@ def test_run_reserves_and_releases_rate_limit(tmp_path: Path) -> None:
         assert isinstance(results[0].result, EsiSuccess)
         assert rate_limit.reserved == [("esi:public:GetStatus", 5)]
         assert len(rate_limit.released) == 1
+
+    asyncio.run(scenario())
+
+
+def test_temporary_capacity_waits_until_next_available_deadline(tmp_path: Path) -> None:
+    """Exhausted known buckets wait and then retry admission."""
+
+    async def scenario() -> None:
+        class CapacityRateLimit(_FakeRateLimit):
+            def __init__(self) -> None:
+                super().__init__()
+                self.attempts = 0
+
+            async def reserve(self, *, bucket: str, cost: int) -> object:
+                self.attempts += 1
+                if self.attempts == 1:
+                    raise RateLimitCapacityError(
+                        "Rate-limit capacity unavailable",
+                        available_at=datetime.now(UTC) + timedelta(milliseconds=10),
+                    )
+                return await super().reserve(bucket=bucket, cost=cost)
+
+        rate_limit = CapacityRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            rate_limit=rate_limit,
+        )
+        before = asyncio.get_running_loop().time()
+        result = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ][0]
+
+        assert isinstance(result.result, EsiSuccess)
+        assert rate_limit.attempts == 2
+        assert (
+            next(iter(eve_link._jobs)).progress.cumulative_rate_limit_wait_seconds > 0
+        )
+        assert asyncio.get_running_loop().time() - before >= 0.009
+
+    asyncio.run(scenario())
+
+
+def test_capacity_wait_is_cancellable_before_any_send(tmp_path: Path) -> None:
+    """Cancellation during capacity backoff leaves the request unsent."""
+
+    async def scenario() -> None:
+        entered = asyncio.Event()
+
+        class CapacityRateLimit(_FakeRateLimit):
+            async def reserve(self, *, bucket: str, cost: int) -> object:
+                entered.set()
+                raise RateLimitCapacityError(
+                    "Rate-limit capacity unavailable",
+                    available_at=datetime.now(UTC) + timedelta(seconds=60),
+                )
+
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=CapacityRateLimit(),
+        )
+        job = eve_link.run(EsiRequest(operation_id="GetStatus"))
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        await job.cancel()
+        result = [result async for result in job.results()][0]
+
+        assert transport.requests == []
+        assert isinstance(result.result, EsiFailure)
+        assert result.result.error.code == "cancelled"
 
     asyncio.run(scenario())
 
