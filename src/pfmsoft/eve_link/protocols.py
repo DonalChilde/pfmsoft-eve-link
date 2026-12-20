@@ -1,5 +1,6 @@
 """Protocols and transport-neutral types for eve-link backends."""
 
+from collections.abc import Awaitable, Callable
 from typing import Protocol, runtime_checkable
 
 import msgspec
@@ -99,6 +100,21 @@ class PaginationBackend(Protocol):
 
     async def collect(self, request: HttpRequest) -> HttpResponse:
         """Return one complete logical paginated response."""
+
+
+type PageSender = Callable[[HttpRequest], Awaitable[HttpResponse]]
+type ManagedPageSender = Callable[[HttpRequest, PageSender], Awaitable[HttpResponse]]
+
+
+@runtime_checkable
+class ManagedPaginationBackend(PaginationBackend, Protocol):
+    """Pagination backend that delegates each page attempt to a coordinator."""
+
+    async def collect_with_sender(
+        self, request: HttpRequest, *, send_page: ManagedPageSender
+    ) -> HttpResponse:
+        """Collect pages while allowing the coordinator to wrap each send."""
+        ...
 
 
 @runtime_checkable

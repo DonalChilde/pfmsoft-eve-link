@@ -45,6 +45,8 @@ from pfmsoft.eve_link.protocols import (
     HttpRequest,
     HttpResponse,
     HttpTransport,
+    ManagedPaginationBackend,
+    PageSender,
     PaginationBackend,
     RateLimitBackend,
 )
@@ -916,6 +918,7 @@ class EveLink:
         operation_id: str,
         bucket: str,
         job: EveLinkJob | None,
+        sender: PageSender | None = None,
     ) -> HttpResponse:
         """Send a GET with at most two eligible retries."""
         if http_request.method != "GET":
@@ -923,6 +926,7 @@ class EveLink:
                 http_request=http_request,
                 bucket=bucket,
                 job=job,
+                sender=sender,
             )
         last_response: HttpResponse | None = None
         last_error: Exception | None = None
@@ -932,6 +936,7 @@ class EveLink:
                     http_request=http_request,
                     bucket=bucket,
                     job=job,
+                    sender=sender,
                 )
             except CacheBackendError, RateLimitOperationError:
                 raise
@@ -972,6 +977,7 @@ class EveLink:
         http_request: HttpRequest,
         bucket: str,
         job: EveLinkJob | None,
+        sender: PageSender | None = None,
     ) -> HttpResponse:
         """Reserve and send one HTTP attempt."""
         reservation = None
@@ -985,7 +991,8 @@ class EveLink:
                 "TRACE",
             }
         try:
-            response = await self._transport.send(http_request)
+            send = sender if sender is not None else self._transport.send
+            response = await send(http_request)
         except HttpBackendError as error:
             if error.http_status is not None:
                 await self._invalidate_after_response(http_request, error.http_status)
@@ -1376,12 +1383,33 @@ class EveLink:
                         "X-Pages operation requires a configured pagination backend"
                     )
                 if uses_paginator and self._paginator is not None:
-                    reservation = None
-                    if self._rate_limit is not None:
-                        reservation = await self._reserve_attempt(bucket)
-                    response = await self._paginator.collect(http_request)
-                    if reservation is not None and self._rate_limit is not None:
-                        await self._release_attempt(reservation, status=response.status)
+                    if self._rate_limit is not None and isinstance(
+                        self._paginator, ManagedPaginationBackend
+                    ):
+
+                        async def send_page(
+                            page_request: HttpRequest, sender: PageSender
+                        ) -> HttpResponse:
+                            return await self._send_with_retries(
+                                http_request=page_request,
+                                operation_id=operation_id,
+                                bucket=bucket,
+                                job=job,
+                                sender=sender,
+                            )
+
+                        response = await self._paginator.collect_with_sender(
+                            http_request, send_page=send_page
+                        )
+                    else:
+                        reservation = None
+                        if self._rate_limit is not None:
+                            reservation = await self._reserve_attempt(bucket)
+                        response = await self._paginator.collect(http_request)
+                        if reservation is not None and self._rate_limit is not None:
+                            await self._release_attempt(
+                                reservation, status=response.status
+                            )
                 else:
                     response = await self._send_with_retries(
                         http_request=conditional_request,

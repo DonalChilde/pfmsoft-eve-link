@@ -5,7 +5,12 @@ from email.utils import parsedate_to_datetime
 from typing import Protocol, cast
 
 from pfmsoft.eve_link.errors import EveLinkError
-from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
+from pfmsoft.eve_link.protocols import (
+    HttpRequest,
+    HttpResponse,
+    ManagedPageSender,
+    PageSender,
+)
 
 
 class PaginationError(EveLinkError):
@@ -74,15 +79,26 @@ class XPagesCollector:
     async def collect(self, request: HttpRequest) -> HttpResponse:
         """Fetch page 1 first, then every advertised remaining page."""
 
+        async def send_page(page: HttpRequest, sender: PageSender) -> HttpResponse:
+            return await sender(page)
+
+        return await self.collect_with_sender(request, send_page=send_page)
+
+    async def collect_with_sender(
+        self, request: HttpRequest, *, send_page: ManagedPageSender
+    ) -> HttpResponse:
+        """Collect pages, delegating each send to the provided coordinator."""
+
         async def fetch(page: int) -> HttpResponse:
-            response = await self._transport.send(
+            response = await send_page(
                 HttpRequest(
                     method=request.method,
                     url=request.url,
                     headers=dict(request.headers),
                     query={**request.query, "page": page},
                     body=request.body,
-                )
+                ),
+                self._transport.send,
             )
             if response.status in (420, 429):
                 raise PaginationRateLimit(response)

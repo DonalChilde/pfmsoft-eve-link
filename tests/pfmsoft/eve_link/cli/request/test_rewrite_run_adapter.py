@@ -31,6 +31,7 @@ from pfmsoft.eve_link.configuration import SETTINGS_KEY, EveLinkSettings
 from pfmsoft.eve_link.json_input import JsonDocumentEvent, JsonDocumentStart
 from pfmsoft.eve_link.models import EsiResult, EsiWarning
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
+from pfmsoft.eve_link.rate_limit import GLOBAL_ERROR_LIMIT_BUCKET
 from pfmsoft.eve_link.request_decoding import (
     DecodedRequest,
     InvalidRequestRecord,
@@ -300,6 +301,98 @@ def test_paginated_rate_limit_persists_cooldown(
     assert len(request_services.requests) == failure_page
     assert json.loads(first.stdout)["result"]["error"]["http_status"] == status
     assert json.loads(second.stdout)["result"]["error"]["code"] == "rate_limit_error"
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_paginated_requests_reserve_each_page_attempt(
+    paged_schema: Path,
+    request_services: _NetworkTransport,
+    monkeypatch: pytest.MonkeyPatch,
+    retry: bool,
+) -> None:
+    """Every page, retry, and consistency recheck has its own reservation."""
+    reservations: list[str] = []
+    original = run_command.PersistentRateLimitState.reserve
+
+    async def reserve(
+        state: run_command.PersistentRateLimitState, *, bucket: str, cost: int
+    ) -> object:
+        reservation = await original(state, bucket=bucket, cost=cost)
+        reservations.append(reservation.reservation_id)
+        return reservation
+
+    async def send(request: HttpRequest) -> HttpResponse:
+        request_services.requests.append(request)
+        if retry and len(request_services.requests) == 2:
+            return HttpResponse(status=503, data=None)
+        return HttpResponse(
+            status=200,
+            data=[request.query["page"]],
+            headers={
+                "x-pages": "2",
+                "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+            },
+        )
+
+    monkeypatch.setattr(run_command.PersistentRateLimitState, "reserve", reserve)
+    monkeypatch.setattr(request_services, "send", send)
+    monkeypatch.setattr("pfmsoft.eve_link.api.random.uniform", lambda *_: 0.0)
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "json", "--schema", str(paged_schema)],
+        input='{"operation_id":"GetOrders"}',
+    )
+
+    assert result.exit_code == 0, result.stderr
+    expected_pages = [1, 2, 2, 1] if retry else [1, 2, 1]
+    assert [request.query["page"] for request in request_services.requests] == (
+        expected_pages
+    )
+    assert len(set(reservations)) == len(expected_pages)
+
+
+def test_paginated_request_honors_cooldown_between_pages(
+    paged_schema: Path,
+    request_services: _NetworkTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A newly published global cooldown prevents the next page from sending."""
+    states: list[run_command.PersistentRateLimitState] = []
+    original = run_command.PersistentRateLimitState.reserve
+
+    async def reserve(
+        state: run_command.PersistentRateLimitState, *, bucket: str, cost: int
+    ) -> object:
+        reservation = await original(state, bucket=bucket, cost=cost)
+        states.append(state)
+        return reservation
+
+    async def send(request: HttpRequest) -> HttpResponse:
+        request_services.requests.append(request)
+        await states[-1].set_cooldown(
+            bucket=GLOBAL_ERROR_LIMIT_BUCKET,
+            deadline=datetime.now(UTC) + timedelta(seconds=30),
+        )
+        return HttpResponse(
+            status=200,
+            data=[1],
+            headers={
+                "x-pages": "2",
+                "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+            },
+        )
+
+    monkeypatch.setattr(run_command.PersistentRateLimitState, "reserve", reserve)
+    monkeypatch.setattr(request_services, "send", send)
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "json", "--schema", str(paged_schema)],
+        input='{"operation_id":"GetOrders"}',
+    )
+
+    assert result.exit_code == 1
+    assert len(request_services.requests) == 1
+    assert json.loads(result.stdout)["result"]["error"]["code"] == "rate_limit_error"
 
 
 def test_run_closes_transport_when_schema_is_invalid(

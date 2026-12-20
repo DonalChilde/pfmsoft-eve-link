@@ -28,7 +28,7 @@ from pfmsoft.eve_link.models import (
     EsiSuccess,
     EsiValid,
 )
-from pfmsoft.eve_link.pagination import PaginationError
+from pfmsoft.eve_link.pagination import PaginationError, XPagesCollector
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 from pfmsoft.eve_link.rate_limit import (
     GLOBAL_ERROR_LIMIT_BUCKET,
@@ -3759,6 +3759,84 @@ def test_pagination_failure_is_request_failure(tmp_path: Path) -> None:
         assert results[0].result.error.code == "pagination_error"
         assert results[0].result.error.message == "page 2 failed"
         assert rate_limit.released == []
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_paginated_page_reservations_preserve_transport_and_cancellation(
+    tmp_path: Path, cancel: bool
+) -> None:
+    """Managed page sends keep the collector transport and uncertain reservations."""
+
+    async def scenario() -> None:
+        started = asyncio.Event()
+
+        class PageTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                if cancel and request.query["page"] == 2:
+                    started.set()
+                    await asyncio.Event().wait()
+                return HttpResponse(
+                    status=200,
+                    data=[request.query["page"]],
+                    headers={
+                        "x-pages": "2",
+                        "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                    },
+                )
+
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/orders/": {
+                        "get": {
+                            "operationId": "GetOrders",
+                            "parameters": [
+                                {
+                                    "name": "page",
+                                    "in": "query",
+                                    "schema": {"type": "integer"},
+                                }
+                            ],
+                            "responses": {"200": {"headers": {"X-Pages": {}}}},
+                        }
+                    }
+                },
+            }
+        )
+        transport = _FakeTransport()
+        page_transport = PageTransport()
+        rate_limit = _FakeRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            schema_index=index,
+            paginator=XPagesCollector(transport=page_transport),
+            rate_limit=rate_limit,
+        )
+        job = eve_link.run(EsiRequest(operation_id="GetOrders"))
+        if cancel:
+            await asyncio.wait_for(started.wait(), timeout=1)
+            await job.cancel()
+        results = [result async for result in job.results()]
+
+        assert transport.requests == []
+        assert len(rate_limit.reserved) == (2 if cancel else 3)
+        assert len(rate_limit.released) == (1 if cancel else 3)
+        if cancel:
+            assert isinstance(results[0].result, EsiFailure)
+            assert results[0].result.error.code == "cancelled"
+        else:
+            assert isinstance(results[0].result, EsiSuccess)
+            assert results[0].result.data == [1, 2]
 
     asyncio.run(scenario())
 
