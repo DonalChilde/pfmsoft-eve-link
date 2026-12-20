@@ -2,7 +2,15 @@
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterable, AsyncIterator, Iterable, Mapping, Sized
+from collections.abc import (
+    AsyncIterable,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Mapping,
+    Sized,
+)
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from time import monotonic
@@ -76,6 +84,23 @@ _END = object()
 type RequestInput = (
     EsiRequest | Mapping[str, Any] | DecodedRequest | InvalidRequestRecord
 )
+
+
+class _ScheduledTransport:
+    """Apply one facade scheduler to schema and metadata transport sends."""
+
+    def __init__(
+        self,
+        *,
+        send: Callable[[HttpRequest], Awaitable[HttpResponse]],
+    ) -> None:
+        self._send = send
+
+    async def send(self, request: HttpRequest) -> HttpResponse:
+        return await self._send(request)
+
+    async def close(self) -> None:
+        return None
 
 
 def _known_input_total(input_value: object) -> int | None:
@@ -498,6 +523,9 @@ class EveLink:
         self._start_lock = asyncio.Lock()
         self._next_start_at = monotonic()
         self._start_interval = 60.0 / settings.scheduler.starts_per_minute
+        self._schema_transport = _ScheduledTransport(
+            send=self._send_schema_request,
+        )
         self.schema = EveLinkSchema(self)
 
     def _bind_loop(self) -> asyncio.AbstractEventLoop:
@@ -556,7 +584,7 @@ class EveLink:
             selection = await provider.initialize()
         except SchemaCacheEmptyError:
             _raise_if_cancelling()
-            await provider.refresh(self._transport)
+            await provider.refresh(self._schema_transport)
             _raise_if_cancelling()
             selection = await provider.initialize()
         _raise_if_cancelling()
@@ -572,7 +600,7 @@ class EveLink:
         self._bind_loop()
         if self._schema_provider is None:
             raise RuntimeError("No schema provider is configured")
-        dates = await self._schema_provider.refresh(self._transport)
+        dates = await self._schema_provider.refresh(self._schema_transport)
         self._schema_selection = await self._schema_provider.initialize()
         return dates
 
@@ -1107,6 +1135,30 @@ class EveLink:
                 await asyncio.sleep(delay)
             now = monotonic()
             self._next_start_at = max(self._next_start_at, now) + self._start_interval
+
+    async def _send_schema_request(self, request: HttpRequest) -> HttpResponse:
+        """Apply request pacing, retries, and available rate state to metadata."""
+        bucket = f"esi:schema:{request.method}:{request.url}"
+        if self._rate_limit is not None:
+            cooldown = await self._rate_limit.remaining_cooldown(
+                bucket=GLOBAL_ERROR_LIMIT_BUCKET
+            )
+            if cooldown is not None:
+                raise RateLimitOperationError(
+                    f"Rate-limit cooldown active for '{GLOBAL_ERROR_LIMIT_BUCKET}'"
+                )
+        response = await self._send_with_retries(
+            http_request=request,
+            operation_id="SchemaMetadata",
+            bucket=bucket,
+            job=None,
+            sender=self._transport.send,
+        )
+        if response.status in (420, 429) or (
+            response.status == 520 and response.monolith_retry_after is not None
+        ):
+            await self._persist_response_cooldown(response, bucket=bucket)
+        return response
 
     async def _release_unsent_attempt(self, reservation: object) -> None:
         """Release capacity when cancellation happened before network send."""

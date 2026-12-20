@@ -2256,7 +2256,9 @@ Verified implemented and tested:
   Later pages fetch in bounded concurrent batches, preserve ascending aggregate
   order, and cancel outstanding tasks after a page failure;
 - network sends share one facade's configured in-flight semaphore and paced start
-  interval. A cancelled reservation is released if pacing ends before the send;
+  interval, including schema and metadata fetches. A cancelled reservation is
+  released if pacing ends before the send; schema sends also use shared rate
+  state and persist received 420/429/Monolith cooldowns;
 - schema operation indexes retain declared rate-limit groups, capacities, and raw
   window specifications and reject structurally invalid declared metadata;
   documented minute/hour windows can be interpreted on demand and schema-selected

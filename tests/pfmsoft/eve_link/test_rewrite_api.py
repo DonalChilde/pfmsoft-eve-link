@@ -3875,6 +3875,95 @@ def test_schema_initialization_is_shared_between_waiters(
     asyncio.run(scenario())
 
 
+def test_schema_refresh_uses_facade_request_scheduler(tmp_path: Path) -> None:
+    """Schema and metadata transport calls share the operation pacing limit."""
+
+    async def scenario() -> None:
+        selection = SchemaSelection(
+            available_dates=("2026-11-19",), loader=lambda _: {}
+        )
+
+        class Provider:
+            async def refresh(self, transport: object) -> tuple[str, ...]:
+                assert isinstance(transport, api._ScheduledTransport)
+                for index in range(2):
+                    await transport.send(
+                        HttpRequest(
+                            method="GET",
+                            url=f"https://esi.evetech.net/meta/{index}",
+                        )
+                    )
+                return ("2026-11-19",)
+
+            async def initialize(self) -> SchemaSelection:
+                return selection
+
+        class RecordingTransport(_FakeTransport):
+            def __init__(self) -> None:
+                super().__init__()
+                self.started_at: list[float] = []
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.started_at.append(asyncio.get_running_loop().time())
+                return await super().send(request)
+
+        transport = RecordingTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(max_in_flight=2, starts_per_minute=600),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            schema_provider=Provider(),  # type: ignore[arg-type]
+        )
+        assert await eve_link.refresh_schemas() == ("2026-11-19",)
+        assert transport.started_at[1] - transport.started_at[0] >= 0.09
+
+    asyncio.run(scenario())
+
+
+def test_schema_refresh_uses_shared_rate_state(tmp_path: Path) -> None:
+    """Schema metadata sends reserve and reconcile through facade rate state."""
+
+    async def scenario() -> None:
+        selection = SchemaSelection(
+            available_dates=("2026-11-19",), loader=lambda _: {}
+        )
+
+        class Provider:
+            async def refresh(self, transport: object) -> tuple[str, ...]:
+                await transport.send(
+                    HttpRequest(
+                        method="GET",
+                        url="https://esi.evetech.net/meta/compatibility-dates",
+                    )
+                )
+                return ("2026-11-19",)
+
+            async def initialize(self) -> SchemaSelection:
+                return selection
+
+        rate_limit = _FakeRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            schema_provider=Provider(),  # type: ignore[arg-type]
+            rate_limit=rate_limit,
+        )
+        await eve_link.refresh_schemas()
+
+        assert len(rate_limit.reserved) == 1
+        assert rate_limit.reserved[0][0].startswith("esi:schema:GET:")
+        assert len(rate_limit.released) == 1
+
+    asyncio.run(scenario())
+
+
 def test_schema_initialization_restarts_after_last_waiter_leaves(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
