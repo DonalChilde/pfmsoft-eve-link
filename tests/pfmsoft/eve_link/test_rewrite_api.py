@@ -1975,6 +1975,107 @@ def test_mixed_schema_selectors_pin_each_request(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("operation", ["run", "validate"])
+def test_job_pins_latest_schema_before_reading_input(
+    tmp_path: Path, operation: str
+) -> None:
+    """A refresh changes explicit dates, but not a running job's latest snapshot."""
+
+    async def scenario() -> None:
+        def schema(date: str) -> dict[str, object]:
+            operation_id = "GetStatus" if date == "2026-11-19" else "GetNew"
+            return {
+                "openapi": "3.1.0",
+                "info": {"version": date},
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": operation_id,
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+
+        old_selection = SchemaSelection(available_dates=("2026-11-19",), loader=schema)
+        new_selection = SchemaSelection(available_dates=("2026-12-10",), loader=schema)
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            schema_selection=old_selection,
+        )
+
+        async def inputs() -> AsyncIterator[dict[str, object]]:
+            eve_link._schema_selection = new_selection
+            yield {"operation_id": "GetStatus"}
+            yield {"operation_id": "GetStatus", "compatibility_date": None}
+            yield {"operation_id": "GetStatus", "compatibility_date": "latest"}
+            yield {"operation_id": "GetNew", "compatibility_date": "2026-12-10"}
+
+        job = getattr(eve_link, operation)(inputs())
+        results = [result async for result in job.results()]
+
+        expected = EsiSuccess if operation == "run" else EsiValid
+        assert len(results) == 4
+        assert all(isinstance(item.result, expected) for item in results)
+        if operation == "run":
+            assert [
+                request.headers["X-Compatibility-Date"]
+                for request in transport.requests
+            ] == ["2026-11-19"] * 3 + ["2026-12-10"]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("operation", ["run", "validate"])
+def test_job_initializes_configured_schema_provider(
+    tmp_path: Path, operation: str
+) -> None:
+    """Jobs initialize a provider before resolving the batch's latest schema."""
+
+    async def scenario() -> None:
+        provider = SchemaProvider(cache_directory=tmp_path / "schemas")
+        provider.save_raw_schema(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            schema_provider=provider,
+        )
+        job = getattr(eve_link, operation)(EsiRequest(operation_id="GetStatus"))
+        results = [result async for result in job.results()]
+
+        expected = EsiSuccess if operation == "run" else EsiValid
+        assert len(results) == 1
+        assert isinstance(results[0].result, expected)
+        if operation == "run":
+            assert transport.requests[0].headers["X-Compatibility-Date"] == "2026-11-19"
+
+    asyncio.run(scenario())
+
+
 def test_facade_initializes_schemas_from_provider(tmp_path: Path) -> None:
     """First-use schema initialization uses cache/provider without settings mutation."""
 

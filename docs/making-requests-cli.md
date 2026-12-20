@@ -7,8 +7,8 @@ are not complete. Use it with care.
 `run` and `validate` use cached schemas, refreshing the schema cache on first
 use. Supply `--schema PATH` to use a local OpenAPI schema, or
 `--date YYYY-MM-DD` to restrict the batch to one cached compatibility date.
-Without either option, each request selects its own date, defaulting to the
-latest cached schema.
+Without either option, requests can select explicit dates. Requests using the
+default or `latest` share the schema snapshot selected when the batch starts.
 
 To make a single request, you might run
 ```bash

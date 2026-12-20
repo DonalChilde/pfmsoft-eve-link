@@ -245,6 +245,7 @@ class EveLinkJob:
         self._warning_420_seen = False
         self._warning_429_seen = False
         self._outcome_unknown = False
+        self._latest_schema_index: OperationIndex | None = None
 
     @property
     def progress(self) -> ProgressSnapshot:
@@ -442,6 +443,32 @@ class EveLink:
         self._jobs.add(job)
         return job
 
+    async def _pin_job_schema(self, job: EveLinkJob) -> None:
+        selection = self._schema_selection
+        if selection is None and self._schema_provider is not None:
+            selection = await self.initialize_schemas()
+        if selection is not None:
+            job._latest_schema_index = selection.select(None)
+        else:
+            job._latest_schema_index = self._schema_index
+
+    def _select_request_schema(
+        self, request: EsiRequest, *, job: EveLinkJob | None
+    ) -> OperationIndex | None:
+        compatibility_date = request.compatibility_date
+        if (
+            isinstance(compatibility_date, msgspec.UnsetType)
+            or compatibility_date is None
+            or compatibility_date == "latest"
+        ):
+            if job is not None:
+                return job._latest_schema_index
+            if self._schema_selection is not None:
+                return self._schema_selection.select(None)
+        elif self._schema_selection is not None:
+            return self._schema_selection.select(compatibility_date)
+        return self._schema_index
+
     async def _validate_job(
         self,
         input_value: object,
@@ -457,6 +484,7 @@ class EveLink:
         in_flight_index: int | None = None
         pending_result: EsiResult | None = None
         try:
+            await self._pin_job_schema(job)
             if isinstance(input_value, (EsiRequest, Mapping)):
                 source = (input_value,)
             elif isinstance(input_value, AsyncIterable):
@@ -471,7 +499,9 @@ class EveLink:
                     accepted += 1
                     in_flight_request = submitted
                     in_flight_index = input_index
-                    pending_result = await self._validate_one(submitted, input_index)
+                    pending_result = await self._validate_one(
+                        submitted, input_index, job=job
+                    )
                     await job._publish(pending_result)
                     pending_result = None
                     in_flight_request = None
@@ -490,7 +520,9 @@ class EveLink:
                     accepted += 1
                     in_flight_request = submitted
                     in_flight_index = input_index
-                    pending_result = await self._validate_one(submitted, input_index)
+                    pending_result = await self._validate_one(
+                        submitted, input_index, job=job
+                    )
                     await job._publish(pending_result)
                     pending_result = None
                     in_flight_request = None
@@ -532,7 +564,9 @@ class EveLink:
         finally:
             job._finish()
 
-    async def _validate_one(self, submitted: object, input_index: int) -> EsiResult:
+    async def _validate_one(
+        self, submitted: object, input_index: int, *, job: EveLinkJob
+    ) -> EsiResult:
         try:
             if isinstance(submitted, EsiRequest):
                 request = submitted
@@ -552,17 +586,8 @@ class EveLink:
             )
 
         safe_request = sanitize_submitted(msgspec.to_builtins(request))
-        selected_index = self._schema_index
         try:
-            if self._schema_selection is not None:
-                compatibility_date = request.compatibility_date
-                if (
-                    isinstance(compatibility_date, msgspec.UnsetType)
-                    or compatibility_date is None
-                ):
-                    selected_index = self._schema_selection.select(None)
-                else:
-                    selected_index = self._schema_selection.select(compatibility_date)
+            selected_index = self._select_request_schema(request, job=job)
         except SchemaSelectionError as error:
             return EsiResult(
                 input_index=input_index,
@@ -608,6 +633,7 @@ class EveLink:
         in_flight_index: int | None = None
         pending_result: EsiResult | None = None
         try:
+            await self._pin_job_schema(job)
             if isinstance(input_value, (EsiRequest, Mapping)):
                 source = (input_value,)
             elif isinstance(input_value, AsyncIterable):
@@ -811,17 +837,8 @@ class EveLink:
 
         safe_request = sanitize_submitted(msgspec.to_builtins(request))
         operation_id = request.operation_id
-        selected_index = self._schema_index
         try:
-            if self._schema_selection is not None:
-                compatibility_date = request.compatibility_date
-                if (
-                    isinstance(compatibility_date, msgspec.UnsetType)
-                    or compatibility_date is None
-                ):
-                    selected_index = self._schema_selection.select(None)
-                else:
-                    selected_index = self._schema_selection.select(compatibility_date)
+            selected_index = self._select_request_schema(request, job=job)
         except SchemaSelectionError as error:
             return EsiResult(
                 input_index=input_index,
