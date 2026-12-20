@@ -168,6 +168,7 @@ class SchemaOperation:
 
 
 class EsiSchemaTD(TypedDict):
+    raw_schema: dict[str, Any] | None
     dereferenced_schema: dict[str, Any]
     timestamp: str | None
 
@@ -183,6 +184,7 @@ class EsiSchema:
     """
 
     dereferenced_schema: dict[str, Any]
+    raw_schema: dict[str, Any] | None = None
     timestamp: str | None = None
     """The timestamp associated with the schema, representing the timestamp when the
         schema was fetched as an ISO 8601 string. This field is optional and can be None 
@@ -220,6 +222,7 @@ class EsiSchema:
 
         return json.dumps(
             {
+                "raw_schema": self.raw_schema,
                 "dereferenced_schema": self.dereferenced_schema,
                 "timestamp": self.timestamp,
             },
@@ -235,12 +238,19 @@ class EsiSchema:
         if not isinstance(value, dict):
             raise ValueError("Invalid EsiSchema JSON envelope")
         dereferenced_schema = value.get("dereferenced_schema")
+        raw_schema = value.get("raw_schema")
         timestamp = value.get("timestamp")
         if not isinstance(dereferenced_schema, dict):
             raise ValueError("Invalid dereferenced schema")
+        if raw_schema is not None and not isinstance(raw_schema, dict):
+            raise ValueError("Invalid raw schema")
         if timestamp is not None and not isinstance(timestamp, str):
             raise ValueError("Invalid schema timestamp")
-        return cls(dereferenced_schema=dereferenced_schema, timestamp=timestamp)
+        return cls(
+            raw_schema=raw_schema,
+            dereferenced_schema=dereferenced_schema,
+            timestamp=timestamp,
+        )
 
     def _build_schema_operations(self) -> None:
         """Build the schema operations dictionary from the dereferenced schema."""
@@ -291,7 +301,11 @@ class EsiSchema:
             An instance of EsiSchema with the dereferenced schema.
         """
         dereferenced_schema = resolve_internal_refs(raw_schema, raw_schema)
-        return cls(dereferenced_schema=dereferenced_schema, timestamp=timestamp)
+        return cls(
+            raw_schema=deepcopy(raw_schema),
+            dereferenced_schema=dereferenced_schema,
+            timestamp=timestamp,
+        )
 
     @property
     def operations(self) -> dict[str, SchemaOperation]:

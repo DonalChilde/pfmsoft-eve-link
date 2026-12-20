@@ -1,5 +1,6 @@
 """Tests for rewrite schema cache list and clear commands."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ from typer.testing import CliRunner
 from pfmsoft.eve_link.cli import schema as schema_command
 from pfmsoft.eve_link.cli.schema.cache import clear as clear_command
 from pfmsoft.eve_link.cli.schema.cache import list as list_command
+from pfmsoft.eve_link.schema_provider import SchemaProvider
 
 runner = CliRunner()
 
@@ -101,3 +103,75 @@ def test_schema_check_reports_stale_date_metadata(
     result = runner.invoke(schema_command.app, ["check"])
     assert result.exit_code == 0
     assert expected in result.stderr
+
+
+def test_schema_export_reads_cached_raw_document(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Direct export does not fetch a schema and preserves raw references."""
+    provider = SchemaProvider(cache_directory=tmp_path / "schema_cache")
+    provider.save_raw_schema(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "servers": [{"url": "https://example.test"}],
+            "paths": {
+                "/status/": {
+                    "get": {
+                        "operationId": "GetStatus",
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+    monkeypatch.setattr(
+        schema_command,
+        "get_eve_link_settings_from_context",
+        lambda _ctx: SimpleNamespace(application_directory=tmp_path),
+    )
+
+    result = runner.invoke(
+        schema_command.app,
+        ["export", "--date", "2026-11-19", "--format", "raw"],
+    )
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["info"]["version"] == "2026-11-19"
+
+
+def test_schema_export_all_requires_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """All-date export writes one file per cached date, never to stdout."""
+    provider = SchemaProvider(cache_directory=tmp_path / "schema_cache")
+    for date in ("2026-10-21", "2026-11-19"):
+        provider.save_raw_schema(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": date},
+                "servers": [{"url": "https://example.test"}],
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+    monkeypatch.setattr(
+        schema_command,
+        "get_eve_link_settings_from_context",
+        lambda _ctx: SimpleNamespace(application_directory=tmp_path),
+    )
+    output = tmp_path / "exports"
+
+    result = runner.invoke(schema_command.app, ["export", "--all", "--to", str(output)])
+
+    assert result.exit_code == 0
+    assert sorted(path.name for path in output.iterdir()) == [
+        "schema_2026-10-21_raw.json",
+        "schema_2026-11-19_raw.json",
+    ]

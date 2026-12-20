@@ -153,10 +153,15 @@ def fetch_changelog(
 
 @app.command("export")
 def export_schema(
+    ctx: typer.Context,
     compatibility_date: Annotated[
-        str,
+        str | None,
         typer.Option("--date", metavar="YYYY-MM-DD"),
-    ],
+    ] = None,
+    all_dates: Annotated[
+        bool,
+        typer.Option("--all", help="Export every cached compatibility date."),
+    ] = False,
     file_out: Annotated[
         Path,
         typer.Option("--to", allow_dash=True),
@@ -182,23 +187,89 @@ def export_schema(
         typer.Option("--overwrite"),
     ] = False,
 ) -> None:
-    """Fetch and export one compatibility-date schema."""
-    from pfmsoft.eve_link.schema.helpers.io_format import SchemaIOFormat
-
-    from .util.fetch import fetch_esi_schema
-
-    try:
-        selected_format = SchemaIOFormat(output_format)
-    except ValueError as error:
+    """Export cached raw, dereferenced, or combined schema documents."""
+    del plain
+    selected_format = "raw" if output_format == "esi_schema" else output_format
+    if selected_format not in {"raw", "dereferenced", "both"}:
         typer.echo(f"Invalid schema export format: {output_format}", err=True)
-        raise typer.Exit(code=1) from error
-    fetch_esi_schema(
-        ctx=None,  # type: ignore[arg-type]
-        date=compatibility_date,
-        file_out=file_out,
-        indent=indent,
-        format=selected_format,
-        quiet=quiet,
-        plain=plain,
-        overwrite=overwrite,
+        raise typer.Exit(code=1)
+    if all_dates == (compatibility_date is not None):
+        typer.echo("Provide exactly one of --date or --all.", err=True)
+        raise typer.Exit(code=1)
+    settings = get_eve_link_settings_from_context(ctx)
+    manager = SchemaCacheManager(
+        cache_directory=settings.application_directory / "schema_cache"
     )
+    entries = manager.list_entries()
+    if all_dates:
+        if file_out == Path("-") or file_out.suffix == ".json":
+            typer.echo("--all requires --to as a destination directory.", err=True)
+            raise typer.Exit(code=1)
+        dates = [entry.compatibility_date for entry in entries]
+    else:
+        assert compatibility_date is not None
+        if compatibility_date == "latest":
+            if not entries:
+                typer.echo("No cached ESI schemas are available.", err=True)
+                raise typer.Exit(code=1)
+            compatibility_date = entries[-1].compatibility_date
+        dates = [compatibility_date]
+
+    for date in dates:
+        try:
+            schema = manager.load(compatibility_date=date)
+        except Exception as error:
+            typer.echo(f"Unable to load schema {date}: {error}", err=True)
+            raise typer.Exit(code=1) from error
+        if selected_format in {"raw", "both"} and schema.raw_schema is None:
+            typer.echo(
+                f"Schema {date} has no preserved raw document; refresh it first.",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        payload: object
+        if selected_format == "raw":
+            payload = schema.raw_schema
+        elif selected_format == "dereferenced":
+            payload = schema.dereferenced_schema
+        else:
+            payload = {
+                "raw": schema.raw_schema,
+                "dereferenced": schema.dereferenced_schema,
+            }
+        content = json.dumps(payload, ensure_ascii=False, indent=indent)
+        if file_out == Path("-"):
+            typer.echo(content)
+            continue
+        if file_out.suffix == ".json" and not all_dates:
+            destination = file_out
+        else:
+            destination = file_out / f"schema_{date}_{selected_format}.json"
+        if destination.exists() and not overwrite:
+            typer.echo(
+                f"Refusing to overwrite existing output: {destination}", err=True
+            )
+            raise typer.Exit(code=1)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=destination.parent,
+                prefix=f".{destination.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as temporary_file:
+                temporary_path = Path(temporary_file.name)
+                temporary_file.write(content)
+            temporary_path.replace(destination)
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+        if not quiet:
+            typer.echo(f"Schema {date} exported to {destination}", err=True)
+
+
+import json
+import tempfile

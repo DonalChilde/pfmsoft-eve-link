@@ -133,10 +133,22 @@ class _SchemaTransport(_FakeTransport):
                         "/status/": {
                             "get": {
                                 "operationId": "GetStatus",
-                                "responses": {"200": {"description": "ok"}},
+                                "responses": {
+                                    "200": {
+                                        "description": "ok",
+                                        "content": {
+                                            "application/json": {
+                                                "schema": {
+                                                    "$ref": "#/components/schemas/Status"
+                                                }
+                                            }
+                                        },
+                                    }
+                                },
                             }
                         }
                     },
+                    "components": {"schemas": {"Status": {"type": "object"}}},
                 },
                 headers={},
             )
@@ -1642,10 +1654,22 @@ def test_evelink_schema_export_formats(tmp_path: Path) -> None:
                     "/status/": {
                         "get": {
                             "operationId": "GetStatus",
-                            "responses": {"200": {"description": "ok"}},
+                            "responses": {
+                                "200": {
+                                    "description": "ok",
+                                    "content": {
+                                        "application/json": {
+                                            "schema": {
+                                                "$ref": "#/components/schemas/Status"
+                                            }
+                                        }
+                                    },
+                                }
+                            },
                         }
                     }
                 },
+                "components": {"schemas": {"Status": {"type": "object"}}},
             }
         )
         eve_link = EveLink(
@@ -1669,6 +1693,12 @@ def test_evelink_schema_export_formats(tmp_path: Path) -> None:
         assert raw["compatibility_date"] == "2026-11-19"
         assert "raw" in raw
         assert set(both) >= {"raw", "dereferenced"}
+        assert raw["raw"]["paths"]["/status/"]["get"]["responses"]["200"]["content"][
+            "application/json"
+        ]["schema"] == {"$ref": "#/components/schemas/Status"}
+        assert both["dereferenced"]["paths"]["/status/"]["get"]["responses"]["200"][
+            "content"
+        ]["application/json"]["schema"] == {"type": "object"}
 
     asyncio.run(scenario())
 

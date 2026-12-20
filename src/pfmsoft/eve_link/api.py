@@ -297,15 +297,21 @@ class EveLinkSchema:
             raise ValueError(str(error)) from error
         if output_format not in {"raw", "dereferenced", "both"}:
             raise ValueError("output_format must be raw, dereferenced, or both")
-        raw = dict(index.schema_document)
+        cached_schema = eve_link._schema_provider._manager.load(
+            compatibility_date=index.compatibility_date
+        )
+        if cached_schema.raw_schema is None and output_format in {"raw", "both"}:
+            raise ValueError(
+                "Cached schema predates raw-document preservation; refresh it first"
+            )
         result: dict[str, object] = {
             "compatibility_date": index.compatibility_date,
             "format": output_format,
         }
         if output_format in {"raw", "both"}:
-            result["raw"] = raw
+            result["raw"] = cached_schema.raw_schema
         if output_format in {"dereferenced", "both"}:
-            result["dereferenced"] = raw
+            result["dereferenced"] = cached_schema.dereferenced_schema
         return result
 
     async def doc(
