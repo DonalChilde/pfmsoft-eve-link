@@ -147,6 +147,38 @@ def test_malformed_vary_warning_does_not_echo_header_values() -> None:
     assert unsupported_vary({"Vary": "Bad: Bearer secret"}) == ("<invalid>",)
 
 
+@pytest.mark.parametrize(
+    "control",
+    [
+        "max-age=60oops",
+        "max-age=60.5",
+        "max-age=60, max-age=120",
+        'extension="value, max-age=60, more"',
+    ],
+)
+def test_invalid_max_age_never_creates_freshness(control: str) -> None:
+    """Malformed or ambiguous max-age directives cannot create a fresh cache hit."""
+    now = datetime.now(UTC)
+    cacheable, expiry, revalidate = evaluate_http_cache_policy(
+        {"cache-control": control}, received_at=now, now=now
+    )
+    assert not cacheable
+    assert expiry is None
+    assert revalidate
+
+
+def test_quoted_max_age_is_accepted() -> None:
+    """A quoted HTTP delta-seconds value remains a valid freshness lifetime."""
+    now = datetime.now(UTC)
+    cacheable, expiry, revalidate = evaluate_http_cache_policy(
+        {"cache-control": 'max-age="60"'}, received_at=now, now=now
+    )
+    assert cacheable
+    assert expiry is not None
+    assert (expiry - now).total_seconds() == 60
+    assert not revalidate
+
+
 def test_invalidate_target_removes_only_exact_uri(tmp_path: Path) -> None:
     """Target invalidation leaves unrelated cache keys untouched."""
 

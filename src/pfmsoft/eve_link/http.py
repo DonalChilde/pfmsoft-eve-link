@@ -510,6 +510,27 @@ def unsupported_vary(headers: dict[str, str]) -> tuple[str, ...]:
     return tuple(sorted(unsupported))
 
 
+def _cache_directives(value: str) -> list[str] | None:
+    parts: list[str] = []
+    start = 0
+    quoted = False
+    escaped = False
+    for index, character in enumerate(value):
+        if escaped:
+            escaped = False
+        elif quoted and character == "\\":
+            escaped = True
+        elif character == '"':
+            quoted = not quoted
+        elif character == "," and not quoted:
+            parts.append(value[start:index].strip())
+            start = index + 1
+    if quoted:
+        return None
+    parts.append(value[start:].strip())
+    return parts
+
+
 def evaluate_http_cache_policy(
     headers: dict[str, str],
     *,
@@ -519,9 +540,13 @@ def evaluate_http_cache_policy(
     """Return cacheable, expiry, and revalidate-every-use policy."""
     normalized = _headers(headers)
     cache_control = normalized.get("cache-control", "")
+    parts = _cache_directives(cache_control)
+    if parts is None:
+        logging.getLogger(__name__).warning("Invalid HTTP Cache-Control header")
+        return False, None, True
     directives = {
         directive.strip().split("=", 1)[0].lower()
-        for directive in cache_control.split(",")
+        for directive in parts
         if directive.strip()
     }
     if "no-store" in directives:
@@ -539,18 +564,27 @@ def evaluate_http_cache_policy(
     if expires is not None:
         return True, expires, expires <= now
 
-    max_age_match = re.search(
-        r"(?:^|,)\s*max-age\s*=\s*(\d+)",
-        cache_control,
-        flags=re.IGNORECASE,
+    max_age_values = [
+        directive.partition("=")[2].strip()
+        for directive in parts
+        if directive.partition("=")[0].strip().lower() == "max-age"
+    ]
+    max_age_match = (
+        re.fullmatch(r'(?:([0-9]+)|"([0-9]+)")', max_age_values[0])
+        if len(max_age_values) == 1
+        else None
     )
-    if max_age_match:
+    if max_age_values and max_age_match is None:
+        logging.getLogger(__name__).warning("Invalid HTTP max-age directive")
+    if max_age_match is not None:
         age_header = normalized.get("age", "0").strip()
         if not age_header.isascii() or not age_header.isdecimal():
             logging.getLogger(__name__).warning("Invalid HTTP Age header")
             return False, None, True
         age_digits = age_header.lstrip("0") or "0"
-        max_age_digits = max_age_match.group(1).lstrip("0") or "0"
+        max_age_digits = (max_age_match.group(1) or max_age_match.group(2)).lstrip(
+            "0"
+        ) or "0"
         if len(age_digits) > 20 or len(max_age_digits) > 20:
             logging.getLogger(__name__).warning("HTTP freshness value is too large")
             return False, None, True

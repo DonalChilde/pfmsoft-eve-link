@@ -2199,6 +2199,8 @@ Verified implemented and tested:
   are logged and bypass caching;
 - `Vary: *` and unsupported or malformed field names prevent caching and produce
   an `unsupported_vary` warning without copying malformed header contents;
+- max-age freshness requires one complete valid delta-seconds directive; malformed
+  and conflicting directives cannot create fresh cache entries;
 - schema-declared X-Pages requests use the pagination backend; ordinary requests
   bypass it, and missing pagination backends produce explicit failures;
 - persistent 420/429 cooldowns, response-header parsing, per-job diagnostics,
