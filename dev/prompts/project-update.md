@@ -2252,8 +2252,9 @@ Verified implemented and tested:
 - X-Pages consistency restarts use the same randomized backoff as ordinary
   retries; page fetching remains sequential pending shared scheduler coordination;
 - schema operation indexes retain declared rate-limit groups, capacities, and raw
-  window specifications and reject structurally invalid declared metadata; these
-  limits are not yet interpreted or enforced by the reservation ledger;
+  window specifications and reject structurally invalid declared metadata;
+  documented minute/hour windows can be interpreted on demand, but these limits
+  are not yet enforced by the reservation ledger;
 - CLI transports identify eve-link by name, version, and project URL; embedded
   transports can use `build_eve_link_user_agent` to prepend a validated host chain;
 - recursive server-error redaction and runtime header/body request construction.

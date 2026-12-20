@@ -8,7 +8,7 @@ capacity. Body, security, and most response metadata are not yet normalized.
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from types import MappingProxyType
 from typing import Literal, cast
 
@@ -87,6 +87,25 @@ class RateLimitMetadata:
     group: str
     max_tokens: int
     window_size: str
+
+    @property
+    def window_duration(self) -> timedelta:
+        """Interpret documented integer minute or hour windows on demand.
+
+        Unsupported or unrepresentable windows raise SchemaIndexError without
+        preventing access to the original schema metadata.
+        """
+        digits, unit = self.window_size[:-1], self.window_size[-1:]
+        if unit not in {"m", "h"} or not digits.isascii() or not digits.isdecimal():
+            raise SchemaIndexError("Unsupported rate-limit window")
+        digits = digits.lstrip("0") or "0"
+        if digits == "0" or len(digits) > 13:
+            raise SchemaIndexError("Invalid or unrepresentable rate-limit window")
+        try:
+            value = int(digits)
+            return timedelta(minutes=value) if unit == "m" else timedelta(hours=value)
+        except OverflowError as error:
+            raise SchemaIndexError("Unrepresentable rate-limit window") from error
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

@@ -1,6 +1,7 @@
 """Tests for the rewrite's schema operation identity index."""
 
 from collections.abc import MutableMapping
+from datetime import timedelta
 from typing import cast
 
 import pytest
@@ -39,7 +40,39 @@ def test_index_extracts_schema_rate_limit_metadata() -> None:
     assert index.operations["GetLimited"].rate_limit == RateLimitMetadata(
         group="char-access", max_tokens=600, window_size="15m"
     )
+    metadata = index.operations["GetLimited"].rate_limit
+    assert metadata is not None
+    assert metadata.window_duration == timedelta(minutes=15)
     assert index.operations["GetUnknown"].rate_limit is None
+
+
+@pytest.mark.parametrize(
+    ("window", "expected"),
+    [
+        ("15m", timedelta(minutes=15)),
+        ("2h", timedelta(hours=2)),
+        ("0" * 5000 + "1m", timedelta(minutes=1)),
+    ],
+)
+def test_schema_rate_limit_window_is_available_as_duration(
+    window: str, expected: timedelta
+) -> None:
+    """Documented minute and hour windows retain their original meaning."""
+    metadata = RateLimitMetadata(group="market", max_tokens=600, window_size=window)
+    assert metadata.window_duration == expected
+
+
+@pytest.mark.parametrize(
+    "window",
+    ["0m", "-1m", "1.5h", "1s", " 15m", "15M", "9999999999999h", "9" * 5000 + "h"],
+)
+def test_unsupported_schema_rate_limit_window_fails_on_interpretation(
+    window: str,
+) -> None:
+    """Unknown and unrepresentable windows cannot become invented limits."""
+    metadata = RateLimitMetadata(group="market", max_tokens=600, window_size=window)
+    with pytest.raises(SchemaIndexError, match="window"):
+        _ = metadata.window_duration
 
 
 @pytest.mark.parametrize(

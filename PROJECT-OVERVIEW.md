@@ -60,9 +60,10 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   - `json_input.py` incrementally frames JSON objects and arrays for the rewrite.
   - `schema/operation_index.py` indexes immutable operations, parameter descriptors,
     and their compatibility date for the rewrite. Local path-item and parameter
-    references are resolved during indexing; local schema references can be resolved
+    references are resolved during indexing; local schema     references can be resolved
     on demand against the pinned document. Declared X-Pages responses and rate-limit
     metadata are identified without inferring absent metadata or enforcing limits.
+    Documented minute/hour rate-limit windows can be interpreted on demand.
   - `schema/parameter_validation.py` validates a subset of OpenAPI 3.0 and OpenAPI
     3.1 base-dialect parameter schemas and explicitly rejects unsupported constraints
     and dialects.
