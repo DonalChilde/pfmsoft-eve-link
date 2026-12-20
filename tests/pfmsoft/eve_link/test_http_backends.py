@@ -98,6 +98,15 @@ def test_error_limit_reset_rejects_negative_values() -> None:
     assert parse_error_limit_reset("invalid") is None
 
 
+def test_oversized_rate_limit_delays_remain_conservative() -> None:
+    """Unrepresentable delays must not crash or permit an early retry."""
+    from pfmsoft.eve_link.http import parse_error_limit_reset, parse_retry_after
+
+    for parser in (parse_retry_after, parse_error_limit_reset):
+        assert parser("9" * 5000) == datetime.max.replace(tzinfo=UTC)
+        assert parser("99999999999999999999") == datetime.max.replace(tzinfo=UTC)
+
+
 def test_invalidate_target_removes_only_exact_uri(tmp_path: Path) -> None:
     """Target invalidation leaves unrelated cache keys untouched."""
 

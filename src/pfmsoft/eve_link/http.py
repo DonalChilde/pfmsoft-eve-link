@@ -237,6 +237,25 @@ class DiskCacheBackend:
             ) from error
 
 
+def _delay_deadline(value: str) -> datetime | None:
+    """Convert delay seconds to a deadline, saturating on overflow."""
+    digits = value.removeprefix("+")
+    if digits.isascii() and digits.isdecimal():
+        value = digits.lstrip("0") or "0"
+        if len(value) > 12:
+            return datetime.max.replace(tzinfo=UTC)
+    try:
+        seconds = int(value)
+    except ValueError:
+        return None
+    if seconds < 0:
+        return None
+    try:
+        return datetime.now(UTC) + timedelta(seconds=seconds)
+    except OverflowError:
+        return datetime.max.replace(tzinfo=UTC)
+
+
 def parse_retry_after(value: str | None) -> datetime | None:
     """Parse Retry-After seconds or HTTP-date into a UTC deadline."""
     if value is None:
@@ -244,32 +263,23 @@ def parse_retry_after(value: str | None) -> datetime | None:
     value = value.strip()
     if not value:
         return None
+    deadline = _delay_deadline(value)
+    if deadline is not None:
+        return deadline
     try:
-        seconds = int(value)
-    except ValueError:
-        try:
-            parsed = parsedate_to_datetime(value)
-        except TypeError, ValueError, OverflowError:
-            return None
-        if parsed.tzinfo is None:
-            return None
-        return parsed.astimezone(UTC)
-    if seconds < 0:
+        parsed = parsedate_to_datetime(value)
+    except TypeError, ValueError, OverflowError:
         return None
-    return datetime.now(UTC) + timedelta(seconds=seconds)
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(UTC)
 
 
 def parse_error_limit_reset(value: str | None) -> datetime | None:
     """Parse ESI X-ErrorLimit-Reset seconds into a UTC deadline."""
     if value is None:
         return None
-    try:
-        seconds = int(value.strip())
-    except TypeError, ValueError:
-        return None
-    if seconds < 0:
-        return None
-    return datetime.now(UTC) + timedelta(seconds=seconds)
+    return _delay_deadline(value.strip())
 
 
 class HttpTransportAdapter:
