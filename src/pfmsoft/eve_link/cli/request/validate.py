@@ -46,6 +46,7 @@ def validate_requests(
         bool,
         typer.Option("--quiet"),
     ] = False,
+    indent: Annotated[int | None, typer.Option("--indent")] = None,
     overwrite: Annotated[
         bool,
         typer.Option("--overwrite"),
@@ -124,7 +125,7 @@ def validate_requests(
                 stream=stream,
                 output_format=selected_output_format,
                 is_batch=is_batch,
-                indent=None,
+                indent=indent,
             )
             valid_count, has_failure = asyncio.run(execute(writer))
             writer.finish()

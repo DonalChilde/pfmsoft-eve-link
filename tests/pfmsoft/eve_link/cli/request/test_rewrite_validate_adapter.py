@@ -69,6 +69,27 @@ def test_validate_accepts_valid_stdin_request(cli_settings: EveLinkSettings) -> 
     assert json.loads(result.stdout)["result"]["status"] == "valid"
 
 
+@pytest.mark.parametrize("output_format", ["json", "jsonl"])
+def test_validate_indent_applies_only_to_json(
+    cli_settings: EveLinkSettings, output_format: str
+) -> None:
+    """Indent JSON documents while keeping JSONL records compact and single-line."""
+    result = runner.invoke(
+        app,
+        ["--quiet", "--indent", "2", "--output-format", output_format],
+        input='{"operation_id":"GetStatus"}',
+        obj={SETTINGS_KEY: cli_settings},
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout)["result"]["status"] == "valid"
+    if output_format == "json":
+        assert '\n  "input_index"' in result.stdout
+    else:
+        assert len(result.stdout.splitlines()) == 1
+        assert '": ' not in result.stdout
+
+
 def test_validate_selects_cached_date_and_preserves_submitted_request(
     cli_settings: EveLinkSettings,
 ) -> None:
