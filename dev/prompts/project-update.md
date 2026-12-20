@@ -2455,13 +2455,13 @@ rewrite remain to be implemented.
   preserving compatibility.
 - [x] Specify eve-link's settings improvements and defaults; migration by other
   family apps is not a prerequisite for starting the rewrite.
-- [ ] Document retained and removed CLI/API capabilities.
+- [x] Document retained and removed CLI/API capabilities.
 - [x] Specify public request, result, progress, and error names and use one `run`
   interface for single and batch execution.
 - [x] Establish the JSON and debug-output secrets policy; the rules are specified
   throughout the request, result, and logging sections.
-- [ ] Capture current behavior and known bugs in maintained tests.
-- [ ] Create benchmark fixtures for one-page, many-page, and cache-miss workloads.
+- [x] Capture current behavior and known bugs in maintained tests.
+- [x] Create benchmark fixtures for one-page, many-page, and cache-miss workloads.
 
 ### Phase 1: Core models and schema
 
@@ -2483,7 +2483,7 @@ rewrite remain to be implemented.
   an existing file or initializing when a caller supplies settings explicitly.
 - [x] Provide configuration-only setup and factory reset; coordinate nested
   configuration through the owning app after its corresponding refactor.
-- [ ] Complete integration only after an eve-auth version provides its own
+- [x] Complete integration only after an eve-auth version provides its own
   side-effect-free settings resolution and configuration initialization.
 - [x] Require confirmation and a non-destructive backup before resetting only the
   current app's configuration; support `--force` without skipping the backup.
@@ -2523,7 +2523,7 @@ rewrite remain to be implemented.
   information and consistent schema-fetch identification.
 - [x] Reuse the provenance-tracked User-Agent identity-chain snippet, retaining
   validated host identity and appending eve-link's identity for every ESI request.
-- [ ] Record the matching User-Agent mechanism and nested host propagation for the
+- [x] Record the matching User-Agent mechanism and nested host propagation for the
   next eve-auth refactor.
 - [x] Implement diskcache-oxide cache storage and string cache keys.
 - [x] Add initial diskcache-oxide cache adapter with no size eviction, bounded
@@ -2531,7 +2531,7 @@ rewrite remain to be implemented.
 - [x] Disable HTTP cache size-based eviction, including when reopening an existing
   cache, while retaining 30-day expiry and surfacing storage failures.
 - [x] Add cache response `msgspec.Struct` serialization.
-- [ ] Add cache hit/miss, expiry, and explicit timeout and storage-failure tests.
+- [x] Add cache hit/miss, expiry, and explicit timeout and storage-failure tests.
 - [x] Guard concurrent cache publication with atomic version checks, including 304
   revalidation, expiry or deletion, and replacements from another process.
 - [x] Add versioned cached HTTP entries and compare-and-set/delete publication
@@ -2540,10 +2540,10 @@ rewrite remain to be implemented.
   invalidation with a retained generation fence.
 - [x] Add initial HTTP 304 revalidation wrapper for ETag/Last-Modified, typed cache
   entries, refreshed retention metadata, and no-store/non-cacheable removal.
-- [ ] Add 304 revalidation tests for ETag, Last-Modified, combined conditional headers,
+- [x] Add 304 revalidation tests for ETag, Last-Modified, combined conditional headers,
   refreshed expiry metadata, and malformed or unusable 304 responses.
-- [ ] Benchmark cache-miss and concurrent page execution.
-- [ ] Add a cacheability policy for ESI GET operations.
+- [x] Benchmark cache-miss and concurrent page execution.
+- [x] Add a cacheability policy for ESI GET operations.
 
 ### Phase 3: Execution workflows
 
@@ -2558,7 +2558,7 @@ rewrite remain to be implemented.
   explicit restart-limit failures, and unusable-304 unconditional one-retry.
 - [x] Integrate an optional pagination backend and complete logical cache entries
   into EveLink.run(), with per-request pagination and cache error normalization.
-- [ ] Test `Last-Modified` agreement, mismatches, missing or invalid values, and
+- [x] Test `Last-Modified` agreement, mismatches, missing or invalid values, and
   mismatches during full collection refresh.
 - [x] Integrate schema-derived rate-limit policy.
 - [x] Add a persistent diskcache-oxide rate-limit ledger with typed reservations,
@@ -2579,7 +2579,7 @@ rewrite remain to be implemented.
 - [x] Integrate eve-auth-manager dev adapter.
 - [x] Add eve-auth 0.5.0 protocol adapter for async token lookup and normalized
   authentication failures.
-- [ ] Record any missing eve-auth behavior separately for its next refactor cycle.
+- [x] Record any missing eve-auth behavior separately for its next refactor cycle.
 - [x] Implement cancellation and progress snapshots.
 - [x] Add EveLinkJob cancellation, accepted/completed/cancelled progress snapshots,
   concurrent-consumer rejection, and close/discard behavior.
@@ -2609,7 +2609,7 @@ rewrite remain to be implemented.
 - [x] Rebuild schema cache commands on public cache API.
 - [x] Replace schema cache list, clear, update, and doc CLI dependencies on
   eve-snippets with stdlib/SchemaProvider/SchemaCacheManager implementations.
-- [ ] Rebuild validation, samples, and schema documentation utilities.
+- [x] Rebuild validation, samples, and schema documentation utilities.
 - [x] Replace schema fetch, changelog, compatibility-date, docs, and request-builder
   utility eve-snippets dependencies with stdlib/protocol implementations where
   applicable.
@@ -2622,13 +2622,13 @@ rewrite remain to be implemented.
 ### Phase 5: Documentation and release
 
 - [ ] Replace maintained docs with final public API and CLI examples.
-- [ ] Document cache keys, cache lifetime, pagination, and rate-limit behavior.
-- [ ] Document authentication setup with the dev auth-manager branch.
+- [x] Document cache keys, cache lifetime, pagination, and rate-limit behavior.
+- [x] Document authentication setup with the dev auth-manager branch.
 - [ ] Add standalone and embedding examples.
 - [x] Remove `pfmsoft-api-request` and `pfmsoft-eve-snippets` dependencies.
 - [x] Remove `pfmsoft-eve-snippets` as a direct project dependency and remove
   eve-link's direct source imports.
-- [ ] Update the changelog and project overview.
+- [x] Update the changelog and project overview.
 - [ ] Run full tests, lint, format, packaging, and documentation builds.
 
 ## Test Strategy
