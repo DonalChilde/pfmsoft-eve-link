@@ -368,20 +368,36 @@ def _request_body_schema(
 ) -> Mapping[str, FrozenJson] | None:
     try:
         resolved = resolve_reference_object(root, value=request_body)
-        content = resolved.get("content")
-        if not isinstance(content, Mapping):
-            raise SchemaIndexError("Invalid request body content")
-        media = content.get("application/json")
-        if media is None:
-            return None
-        if not isinstance(media, Mapping) or "schema" not in media:
-            raise SchemaIndexError("Invalid application/json request body schema")
-        return _freeze_schema(
-            cast(
-                Mapping[str, object],
-                resolve_reference_object(root, value=media["schema"]),
+        content_value = resolved.get("content")
+        try:
+            content = msgspec.convert(
+                content_value, type=dict[str, object], strict=True
             )
-        )
+        except msgspec.ValidationError as exc:
+            raise SchemaIndexError("Invalid request body content") from exc
+        media_value = content.get("application/json")
+        if media_value is None:
+            return None
+        if not isinstance(media_value, Mapping) or "schema" not in media_value:
+            raise SchemaIndexError("Invalid application/json request body schema")
+        try:
+            media = msgspec.convert(media_value, type=dict[str, object], strict=True)
+        except msgspec.ValidationError as exc:
+            raise SchemaIndexError(
+                "Invalid application/json request body schema"
+            ) from exc
+        schema_value = media["schema"]
+        if not isinstance(schema_value, Mapping):
+            raise SchemaIndexError("Invalid application/json request body schema")
+        try:
+            schema_object = msgspec.convert(
+                schema_value, type=dict[str, object], strict=True
+            )
+        except msgspec.ValidationError as exc:
+            raise SchemaIndexError(
+                "Invalid application/json request body schema"
+            ) from exc
+        return _freeze_schema(resolve_reference_object(root, value=schema_object))
     except SchemaReferenceError as error:
         raise SchemaIndexError("Invalid request body reference") from error
 

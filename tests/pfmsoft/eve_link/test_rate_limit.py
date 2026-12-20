@@ -4,10 +4,13 @@ import asyncio
 import multiprocessing
 import threading
 from datetime import UTC, datetime, timedelta
+from multiprocessing.queues import Queue
 from pathlib import Path
-from typing import Any
+from types import TracebackType
+from typing import Protocol, cast
 
 import pytest
+from diskcache_oxide import Cache
 
 from pfmsoft.eve_link.rate_limit import (
     GLOBAL_ERROR_LIMIT_BUCKET,
@@ -17,6 +20,18 @@ from pfmsoft.eve_link.rate_limit import (
     RateLimitReservation,
     RateLimitStateError,
 )
+
+
+class _CacheTransaction(Protocol):
+    def __enter__(self) -> Cache: ...
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+        /,
+    ) -> bool: ...
 
 
 def test_bucket_capacity_counts_reservations_and_released_usage(tmp_path: Path) -> None:
@@ -397,13 +412,15 @@ def test_reservation_rejects_active_cooldown(tmp_path: Path, scope: str) -> None
         )
         with pytest.raises(RateLimitStateError, match="cooldown"):
             await state.reserve(bucket=bucket, cost=1)
-        assert state._cache.get(f"eve-link:rate-limit:ledger:{bucket}") is None
+        storage = vars(state)["_cache"]
+        assert isinstance(storage, Cache)
+        assert storage.get(f"eve-link:rate-limit:ledger:{bucket}") is None
         await state.close()
 
     asyncio.run(scenario())
 
 
-def _reserve_process(directory: str, output: multiprocessing.Queue) -> None:
+def _reserve_process(directory: str, output: Queue[str]) -> None:
     state = PersistentRateLimitState(directory=directory)
     reservation = asyncio.run(state.reserve(bucket="esi-test", cost=1))
     output.put(reservation.reservation_id)
@@ -458,10 +475,14 @@ def test_shorter_handle_does_not_expire_other_reservations(tmp_path: Path) -> No
         long_reservation = await long_state.reserve(bucket="esi-test", cost=1)
         short_reservation = await short_state.reserve(bucket="esi-test", cost=1)
         key = "eve-link:rate-limit:ledger:esi-test"
-        _, expiry = long_state._cache.get(key, expire_time=True)
+        storage = vars(long_state)["_cache"]
+        assert isinstance(storage, Cache)
+        _, expiry = storage.get(key, expire_time=True)
+        assert isinstance(expiry, float)
         assert expiry >= long_reservation.deadline.timestamp() - 0.01
         assert await short_state.release(short_reservation)
-        _, expiry = long_state._cache.get(key, expire_time=True)
+        _, expiry = storage.get(key, expire_time=True)
+        assert isinstance(expiry, float)
         assert expiry >= long_reservation.deadline.timestamp() - 0.01
         assert await long_state.release(long_reservation)
         await long_state.close()
@@ -474,23 +495,25 @@ def test_shorter_handle_does_not_expire_other_reservations(tmp_path: Path) -> No
     "timeout", [0, -1, True, float("inf"), float("nan"), 1e-12, 1e300, 10**400, "1"]
 )
 def test_invalid_attempt_timeout_fails_before_opening_state(
-    tmp_path: Path, timeout: Any
+    tmp_path: Path, timeout: object
 ) -> None:
     """Invalid attempt deadlines fail explicitly before creating state."""
     directory = tmp_path / "rate"
     with pytest.raises(RateLimitStateError, match="timeout"):
-        PersistentRateLimitState(directory=directory, attempt_timeout_seconds=timeout)
+        PersistentRateLimitState(
+            directory=directory, attempt_timeout_seconds=cast(float, timeout)
+        )
     assert not directory.exists()
 
 
 @pytest.mark.parametrize("cost", [0, -1, True, 1.5])
-def test_invalid_reservation_cost_is_rejected(tmp_path: Path, cost: Any) -> None:
+def test_invalid_reservation_cost_is_rejected(tmp_path: Path, cost: object) -> None:
     """Reservations require a positive integer token cost."""
 
     async def scenario() -> None:
         state = PersistentRateLimitState(directory=tmp_path / "rate")
         with pytest.raises(RateLimitStateError, match="cost"):
-            await state.reserve(bucket="esi-test", cost=cost)
+            await state.reserve(bucket="esi-test", cost=cast(int, cost))
         await state.close()
 
     asyncio.run(scenario())
@@ -536,7 +559,9 @@ def test_corrupt_cooldown_does_not_allow_new_requests(
 
     async def scenario() -> None:
         state = PersistentRateLimitState(directory=tmp_path / "rate-limit")
-        state._cache.set("eve-link:rate-limit:cooldown:esi-test", corrupt)
+        storage = vars(state)["_cache"]
+        assert isinstance(storage, Cache)
+        storage.set("eve-link:rate-limit:cooldown:esi-test", corrupt)
         with pytest.raises(RateLimitStateError, match="cooldown"):
             if action == "read":
                 await state.remaining_cooldown(bucket="esi-test")
@@ -559,14 +584,13 @@ def test_global_cooldown_and_admission_share_transaction(
     async def scenario() -> None:
         first = PersistentRateLimitState(directory=tmp_path / "rate", lock_timeout=2)
         second = PersistentRateLimitState(directory=tmp_path / "rate", lock_timeout=2)
-        original_cache = first._cache
+        original_cache_value = vars(first)["_cache"]
+        assert isinstance(original_cache_value, Cache)
+        original_cache = original_cache_value
         entered = threading.Event()
         release = threading.Event()
 
         class PausedCache:
-            def __getattr__(self, name: str) -> Any:
-                return getattr(original_cache, name)
-
             def get(self, key: str, default: object = None) -> object:
                 result = original_cache.get(key, default)
                 entered.set()
@@ -574,7 +598,21 @@ def test_global_cooldown_and_admission_share_transaction(
                     raise TimeoutError("test did not release cooldown transaction")
                 return result
 
-        monkeypatch.setattr(first, "_cache", PausedCache())
+            def set(
+                self, key: str, value: object, *, expire: float | None = None
+            ) -> None:
+                original_cache.set(key, value, expire=expire)
+
+            def delete(self, key: str) -> None:
+                original_cache.delete(key)
+
+            def transact(self) -> _CacheTransaction:
+                return original_cache.transact()
+
+            def close(self) -> None:
+                original_cache.close()
+
+        monkeypatch.setitem(vars(first), "_cache", PausedCache())
         writer = asyncio.create_task(
             first.set_cooldown(
                 bucket=GLOBAL_ERROR_LIMIT_BUCKET,
@@ -593,7 +631,6 @@ def test_global_cooldown_and_admission_share_transaction(
         await writer
         with pytest.raises(RateLimitStateError, match="cooldown"):
             await reservation
-        monkeypatch.setattr(first, "_cache", original_cache)
         await first.close()
         await second.close()
 
@@ -603,7 +640,7 @@ def test_global_cooldown_and_admission_share_transaction(
 def test_cross_process_reservations_are_serialized(tmp_path: Path) -> None:
     """Separate processes can write reservations to the same compatible cache."""
     ctx = multiprocessing.get_context("spawn")
-    output: multiprocessing.Queue = ctx.Queue()
+    output: Queue[str] = ctx.Queue()
     process = ctx.Process(
         target=_reserve_process,
         args=(str(tmp_path / "rate-limit"), output),
@@ -628,12 +665,11 @@ def test_ledger_updates_are_atomic_across_handles(
         existing = await first.reserve(bucket="esi-test", cost=1)
         started = threading.Event()
         release = threading.Event()
-        original_cache = first._cache
+        original_cache_value = vars(first)["_cache"]
+        assert isinstance(original_cache_value, Cache)
+        original_cache = original_cache_value
 
         class PausedCache:
-            def __getattr__(self, name: str) -> Any:
-                return getattr(original_cache, name)
-
             def get(self, key: str, default: object = None) -> object:
                 result = original_cache.get(key, default)
                 started.set()
@@ -641,7 +677,21 @@ def test_ledger_updates_are_atomic_across_handles(
                     raise TimeoutError("test did not release first ledger update")
                 return result
 
-        monkeypatch.setattr(first, "_cache", PausedCache())
+            def set(
+                self, key: str, value: object, *, expire: float | None = None
+            ) -> None:
+                original_cache.set(key, value, expire=expire)
+
+            def delete(self, key: str) -> None:
+                original_cache.delete(key)
+
+            def transact(self) -> _CacheTransaction:
+                return original_cache.transact()
+
+            def close(self) -> None:
+                original_cache.close()
+
+        monkeypatch.setitem(vars(first), "_cache", PausedCache())
         if operation == "reserve":
             first_task = asyncio.create_task(first.reserve(bucket="esi-test", cost=1))
         else:
@@ -652,8 +702,6 @@ def test_ledger_updates_are_atomic_across_handles(
         second_was_blocked = not second_task.done()
         release.set()
         first_result, second_result = await asyncio.gather(first_task, second_task)
-        monkeypatch.setattr(first, "_cache", original_cache)
-
         assert second_was_blocked
         assert await second.release(second_result)
         if isinstance(first_result, RateLimitReservation):
@@ -700,7 +748,9 @@ def test_corrupt_ledger_fails_instead_of_discarding_reservations(
     async def scenario() -> None:
         state = PersistentRateLimitState(directory=tmp_path / "corrupt")
         reservation = await state.reserve(bucket="esi-test", cost=1)
-        state._cache.set("eve-link:rate-limit:ledger:esi-test", corrupt)
+        storage = vars(state)["_cache"]
+        assert isinstance(storage, Cache)
+        storage.set("eve-link:rate-limit:ledger:esi-test", corrupt)
         with pytest.raises(RateLimitStateError, match="ledger"):
             if operation == "reserve":
                 await state.reserve(bucket="esi-test", cost=1)

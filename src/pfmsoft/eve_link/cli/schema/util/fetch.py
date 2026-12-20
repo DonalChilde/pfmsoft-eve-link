@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 from typing import Annotated
 
+import msgspec
 import typer
 
 from pfmsoft.eve_link import build_eve_link_user_agent
@@ -110,10 +111,11 @@ def fetch_esi_schema(
     if response.status != 200:
         typer.echo(f"Schema fetch returned HTTP {response.status}", err=True)
         raise typer.Exit(code=1)
-    if not isinstance(response.data, dict):
-        typer.echo("Schema response is not JSON", err=True)
-        raise typer.Exit(code=1)
-    raw_schema = response.data
+    try:
+        raw_schema = msgspec.convert(response.data, type=dict[str, object], strict=True)
+    except msgspec.ValidationError as error:
+        typer.echo("Schema response is invalid JSON", err=True)
+        raise typer.Exit(code=1) from error
     if format == SchemaIOFormat.UNALTERED:
         output_data = json.dumps(raw_schema, ensure_ascii=False, indent=indent)
     elif format == SchemaIOFormat.TIMESTAMPED:
@@ -134,7 +136,11 @@ def fetch_esi_schema(
     if file_out.suffix == ".json":
         file_path = file_out
     else:
-        schema_compat_date = raw_schema["info"]["version"]
+        info = msgspec.convert(raw_schema["info"], type=dict[str, object], strict=True)
+        schema_compat_date = info["version"]
+        if not isinstance(schema_compat_date, str):
+            typer.echo("Schema info version is invalid", err=True)
+            raise typer.Exit(code=1)
         default_file_name = f"schema_{schema_compat_date}_{format.value}.json"
         file_path = file_out / default_file_name
     if file_path.exists() and not overwrite:

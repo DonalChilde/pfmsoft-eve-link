@@ -41,10 +41,14 @@ def _page_metadata(response: HttpResponse, *, page: int) -> tuple[int, datetime]
         page_count = int(raw_pages)
     except ValueError as error:
         raise PaginationError(f"Page {page} has invalid X-Pages metadata") from error
-    if page_count < 0 or (
-        page_count == 0
-        and (page != 1 or not isinstance(response.data, list) or response.data)
-    ):
+    invalid_zero_page = page_count == 0
+    if invalid_zero_page:
+        page_data: object = response.data
+        if page != 1 or not isinstance(page_data, list):
+            invalid_zero_page = True
+        else:
+            invalid_zero_page = bool(cast(list[object], page_data))
+    if page_count < 0 or invalid_zero_page:
         raise PaginationError(f"Page {page} has missing or invalid X-Pages metadata")
     try:
         last_modified = parsedate_to_datetime(headers.get("last-modified", ""))

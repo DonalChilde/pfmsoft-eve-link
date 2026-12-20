@@ -6,11 +6,18 @@ import pytest
 
 from pfmsoft.eve_link.models import EsiRequest
 from pfmsoft.eve_link.request_runtime import build_runtime_http_request, target_uri
-from pfmsoft.eve_link.schema.operation_index import build_operation_index
+from pfmsoft.eve_link.schema.operation_index import (
+    OperationIndex,
+    build_operation_index,
+)
 
 
-def _index() -> object:
-    return build_operation_index(
+def _operation_index(schema: dict[str, object]) -> OperationIndex:
+    return build_operation_index(schema)
+
+
+def _index() -> OperationIndex:
+    return _operation_index(
         {
             "openapi": "3.1.0",
             "info": {"version": "2026-11-19"},
@@ -90,7 +97,7 @@ def test_runtime_serializes_query_arrays_by_openapi_style(
     style: str, explode: bool, expected: object
 ) -> None:
     """Array query values retain OpenAPI style and explode semantics."""
-    index = build_operation_index(
+    index = _operation_index(
         {
             "openapi": "3.1.0",
             "info": {"version": "2026-11-19"},
@@ -133,7 +140,7 @@ def test_runtime_serializes_query_arrays_by_openapi_style(
 
 def test_runtime_request_includes_header_parameters_and_json_body() -> None:
     """Schema header parameters and request bodies become transport fields."""
-    index = build_operation_index(
+    index = _operation_index(
         {
             "openapi": "3.1.0",
             "info": {"version": "2026-11-19"},
@@ -184,7 +191,7 @@ def test_runtime_pins_compatibility_date_in_header_and_cache_key() -> None:
         operation_id="GetOrders", path_parameters={"region_id": 10000002}
     )
     index = _index()
-    schema = {
+    schema: dict[str, object] = {
         "openapi": "3.1.0",
         "info": {"version": "2026-10-01"},
         "paths": {
@@ -198,7 +205,7 @@ def test_runtime_pins_compatibility_date_in_header_and_cache_key() -> None:
     }
 
     latest = build_runtime_http_request(request, index=index)
-    older = build_runtime_http_request(request, index=build_operation_index(schema))
+    older = build_runtime_http_request(request, index=_operation_index(schema))
 
     assert latest.http.headers["X-Compatibility-Date"] == "2026-11-19"
     assert older.http.headers["X-Compatibility-Date"] == "2026-10-01"
@@ -207,7 +214,7 @@ def test_runtime_pins_compatibility_date_in_header_and_cache_key() -> None:
 
 def test_runtime_cache_key_distinguishes_effective_representation_headers() -> None:
     """Language and tenant headers select distinct cached representations."""
-    index = build_operation_index(
+    index = _operation_index(
         {
             "openapi": "3.1.0",
             "info": {"version": "2026-11-19"},

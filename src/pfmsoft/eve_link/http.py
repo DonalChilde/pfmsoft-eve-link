@@ -9,6 +9,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from typing import cast
 
 import msgspec
 from diskcache_oxide import Cache
@@ -110,13 +111,23 @@ class DiskCacheBackend:
             raise CacheBackendError("Cached value is not encoded as bytes")
         if self._deserializer is not None:
             return self._deserializer(value)
-        decoded = msgspec.msgpack.decode(value)
-        if isinstance(decoded, dict) and "received_at" in decoded:
-            try:
-                return msgspec.convert(decoded, type=CachedHttpResponse)
-            except msgspec.ValidationError:
-                return decoded
-        return decoded
+        decoded: object = msgspec.msgpack.decode(value)
+        if isinstance(decoded, dict):
+            mapping = cast(dict[object, object], decoded)
+            if not all(isinstance(key, str) for key in mapping):
+                raise CacheBackendError("Cached response mapping has non-string keys")
+            typed_mapping = cast(dict[str, object], mapping)
+            if "received_at" in typed_mapping:
+                try:
+                    return msgspec.convert(typed_mapping, type=CachedHttpResponse)
+                except msgspec.ValidationError:
+                    pass
+            return typed_mapping
+        if isinstance(decoded, list):
+            return cast(list[object], decoded)
+        if decoded is None or isinstance(decoded, (str, int, float, bool)):
+            return decoded
+        raise CacheBackendError("Cached value is not supported serialized data")
 
     async def get(self, key: str) -> object | None:
         """Read a cache entry without converting an ordinary miss to a failure."""
@@ -368,7 +379,8 @@ def parse_monolith_throttle(data: object) -> tuple[str, datetime] | None:
     """Parse documented ESI 520 labels and tick delays without evaluation."""
     if not isinstance(data, dict):
         return None
-    error = data.get("error")
+    mapping = cast(dict[object, object], data)
+    error = mapping.get("error")
     if not isinstance(error, str):
         return None
     match = _MONOLITH_ERROR.search(error)
@@ -382,6 +394,27 @@ def parse_monolith_throttle(data: object) -> tuple[str, datetime] | None:
     except OverflowError:
         return match.group(1), datetime.max.replace(tzinfo=UTC)
     return match.group(1), datetime.now(UTC) + delay
+
+
+type _QueryScalar = str | int | float | bool
+type _QueryValue = _QueryScalar | list[_QueryScalar]
+
+
+def _transport_query(query: dict[str, object]) -> dict[str, _QueryValue]:
+    """Validate transport query values and preserve repeated parameters."""
+    result: dict[str, _QueryValue] = {}
+    for name, value in query.items():
+        if isinstance(value, (str, int, float, bool)):
+            result[name] = value
+            continue
+        if isinstance(value, list):
+            items = cast(list[object], value)
+            if not all(isinstance(item, (str, int, float, bool)) for item in items):
+                raise HttpBackendError(f"Invalid query values for parameter '{name}'")
+            result[name] = [cast(_QueryScalar, item) for item in items]
+            continue
+        raise HttpBackendError(f"Invalid query value for parameter '{name}'")
+    return result
 
 
 class HttpTransportAdapter:
@@ -409,7 +442,7 @@ class HttpTransportAdapter:
                 response = await self._client.request(
                     request.method,
                     request.url,
-                    params=request.query,
+                    params=_transport_query(request.query),
                     headers=request.headers,
                     json=request.body,
                 )

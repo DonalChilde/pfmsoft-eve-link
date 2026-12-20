@@ -10,7 +10,7 @@ from pfmsoft.eve_link.schema.models import EsiSchema
 
 def _write_schema_json(path: Path) -> None:
     """Write a serialized EsiSchema payload for entrypoint tests."""
-    raw_schema = {
+    raw_schema: dict[str, object] = {
         "openapi": "3.0.0",
         "info": {"version": "2026-08-10", "title": "test-schema"},
         "servers": [{"url": "https://esi.evetech.net"}],

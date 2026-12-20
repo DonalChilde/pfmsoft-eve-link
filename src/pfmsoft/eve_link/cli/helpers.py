@@ -3,10 +3,10 @@
 import os
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TextIO
+from typing import TextIO, cast
 
 import typer
 
@@ -41,7 +41,7 @@ def check_output_destination(
 @contextmanager
 def staged_output_file(
     *, source: Path, destination: Path, overwrite: bool
-) -> Iterator[TextIO]:
+) -> Generator[TextIO]:
     """Write private staged output, publishing it atomically on successful exit."""
     check_output_destination(
         source=source, destination=destination, overwrite=overwrite
@@ -60,7 +60,7 @@ def staged_output_file(
             temporary_path = Path(temporary_file.name)
             if os.name == "posix":
                 os.fchmod(temporary_file.fileno(), 0o600)
-            yield temporary_file
+            yield cast(TextIO, temporary_file)
         check_output_destination(
             source=source, destination=destination, overwrite=overwrite
         )
@@ -86,7 +86,7 @@ def write_output_file(
 @contextmanager
 def output_stream(
     *, source: Path, destination: Path, overwrite: bool
-) -> Iterator[TextIO]:
+) -> Generator[TextIO]:
     """Open stdout or an atomically published file for incremental output."""
     if destination == Path("-"):
         yield sys.stdout
@@ -121,9 +121,11 @@ def get_eve_link_settings_from_context(ctx: typer.Context) -> EveLinkSettings:
     Returns:
         The Eve ESI Link settings.
     """
-    if not isinstance(ctx.obj, dict):
+    context_object: object = ctx.obj
+    if not isinstance(context_object, dict):
         raise TypeError("EveLink settings are missing from the CLI context")
-    settings = ctx.obj.get(SETTINGS_KEY)
+    context_data = cast(dict[object, object], context_object)
+    settings = context_data.get(SETTINGS_KEY)
     if not isinstance(settings, EveLinkSettings):
         raise TypeError("EveLink settings are missing or invalid in the CLI context")
     return settings

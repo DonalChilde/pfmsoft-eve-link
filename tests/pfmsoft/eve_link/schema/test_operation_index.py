@@ -89,7 +89,7 @@ def test_unsupported_schema_rate_limit_window_fails_on_interpretation(
 )
 def test_index_rejects_malformed_rate_limit_metadata(metadata: object) -> None:
     """Invalid or incomplete declared limits cannot become an unknown bucket."""
-    schema = {
+    schema: dict[str, object] = {
         "openapi": "3.1.0",
         "info": {"version": "2026-07-21"},
         "paths": {
@@ -104,7 +104,7 @@ def test_index_rejects_malformed_rate_limit_metadata(metadata: object) -> None:
 
 def test_index_rejects_unresolved_request_body_reference() -> None:
     """A broken request-body reference cannot become an unvalidated body."""
-    schema = {
+    schema: dict[str, object] = {
         "openapi": "3.1.0",
         "info": {"version": "2026-11-19"},
         "paths": {
@@ -204,7 +204,7 @@ def test_index_detects_x_pages_from_referenced_response() -> None:
 
 def test_index_identifies_explicit_cursor_pagination() -> None:
     """Positive x-pagination metadata is retained for explicit rejection."""
-    schema = {
+    schema: dict[str, object] = {
         "openapi": "3.1.0",
         "info": {"version": "2026-11-19"},
         "paths": {
@@ -223,7 +223,7 @@ def test_index_identifies_explicit_cursor_pagination() -> None:
 
 def test_index_identifies_from_id_parameter_pagination() -> None:
     """A documented from_id query parameter identifies a single-page contract."""
-    schema = {
+    schema: dict[str, object] = {
         "openapi": "3.1.0",
         "info": {"version": "2026-11-19"},
         "paths": {
@@ -251,7 +251,7 @@ def test_index_identifies_from_id_parameter_pagination() -> None:
 
 def test_index_rejects_unknown_explicit_pagination() -> None:
     """Unknown positive pagination metadata cannot be treated as unpaged."""
-    schema = {
+    schema: dict[str, object] = {
         "openapi": "3.1.0",
         "info": {"version": "2026-11-19"},
         "paths": {

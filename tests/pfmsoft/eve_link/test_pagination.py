@@ -13,6 +13,15 @@ from pfmsoft.eve_link.pagination import (
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 
 
+def _page_number(request: HttpRequest) -> int:
+    value = request.query["page"]
+    if isinstance(value, str):
+        return int(value)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    raise AssertionError(f"unexpected page value: {value!r}")
+
+
 def test_collection_restarts_back_off_before_refetching(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -108,7 +117,7 @@ class _PageTransport:
 
     async def send(self, request: HttpRequest) -> HttpResponse:
         self.requests.append(request)
-        page = int(request.query["page"])
+        page = _page_number(request)
         headers = {
             "x-pages": "3",
             "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
@@ -138,7 +147,7 @@ def test_x_pages_fetches_bounded_batches_and_preserves_order() -> None:
                 self.maximum = 0
 
             async def send(self, request: HttpRequest) -> HttpResponse:
-                page = int(request.query["page"])
+                page = _page_number(request)
                 if page == 1:
                     return HttpResponse(
                         status=200,
@@ -181,7 +190,7 @@ def test_page_failure_cancels_outstanding_page_tasks() -> None:
 
         class FailingTransport(_PageTransport):
             async def send(self, request: HttpRequest) -> HttpResponse:
-                page = int(request.query["page"])
+                page = _page_number(request)
                 if page == 1:
                     return HttpResponse(
                         status=200,
@@ -220,7 +229,7 @@ def test_metadata_mismatch_cancels_outstanding_page_tasks() -> None:
 
         class MismatchedTransport(_PageTransport):
             async def send(self, request: HttpRequest) -> HttpResponse:
-                page = int(request.query["page"])
+                page = _page_number(request)
                 if page == 1:
                     return HttpResponse(
                         status=200,
@@ -347,7 +356,7 @@ def test_page_count_change_restarts_collection_once() -> None:
                 self.calls: dict[int, int] = {}
 
             async def send(self, request: HttpRequest) -> HttpResponse:
-                page = int(request.query["page"])
+                page = _page_number(request)
                 self.calls[page] = self.calls.get(page, 0) + 1
                 if page == 1 and self.calls[page] == 1:
                     return HttpResponse(
@@ -411,7 +420,7 @@ def test_last_modified_mismatch_restarts_collection() -> None:
                 self.calls = 0
 
             async def send(self, request: HttpRequest) -> HttpResponse:
-                page = int(request.query["page"])
+                page = _page_number(request)
                 if page == 1:
                     self.calls += 1
                     return HttpResponse(
@@ -466,7 +475,7 @@ def test_restart_limit_fails_explicitly() -> None:
                 self.calls = 0
 
             async def send(self, request: HttpRequest) -> HttpResponse:
-                page = int(request.query["page"])
+                page = _page_number(request)
                 if page == 1:
                     self.calls += 1
                     return HttpResponse(
@@ -527,7 +536,7 @@ def test_failed_page_does_not_publish_partial_collection() -> None:
     async def scenario() -> None:
         class FailedPageTransport(_PageTransport):
             async def send(self, request: HttpRequest) -> HttpResponse:
-                if int(request.query["page"]) == 2:
+                if _page_number(request) == 2:
                     return HttpResponse(
                         status=500, data={"error": "failed"}, headers={}
                     )
@@ -574,7 +583,7 @@ def test_missing_or_invalid_pagination_metadata_fails(
     async def scenario() -> None:
         class InvalidMetadataTransport:
             async def send(self, request: HttpRequest) -> HttpResponse:
-                page = int(request.query["page"])
+                page = _page_number(request)
                 return HttpResponse(
                     status=200, data=[page], headers=page_one if page == 1 else later
                 )
@@ -631,7 +640,7 @@ def test_inconsistent_later_page_restarts_without_combining_attempts(
                 self.attempt = 0
 
             async def send(self, request: HttpRequest) -> HttpResponse:
-                page = int(request.query["page"])
+                page = _page_number(request)
                 self.pages.append(page)
                 if page == 1:
                     self.attempt += 1

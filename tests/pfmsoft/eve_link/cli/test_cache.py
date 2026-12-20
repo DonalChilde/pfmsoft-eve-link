@@ -1,9 +1,12 @@
 """Tests for runtime cache administration commands."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
+import pytest
 from diskcache_oxide import Cache
+from typer import Context
 from typer.testing import CliRunner
 
 from pfmsoft.eve_link.cli import cache as cache_command
@@ -24,6 +27,13 @@ def _settings(directory: Path) -> EveLinkSettings:
     )
 
 
+def _settings_getter(directory: Path) -> Callable[[Context], EveLinkSettings]:
+    def get_settings(_ctx: Context) -> EveLinkSettings:
+        return _settings(directory)
+
+    return get_settings
+
+
 def _seed(
     directory: Path, *, key: str, value: object, expire: float | None = None
 ) -> None:
@@ -40,14 +50,14 @@ def _get(directory: Path, key: str) -> object | None:
 
 
 def test_status_reports_response_and_rate_store_metadata(
-    monkeypatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Status reports non-secret metadata for both runtime stores."""
     _seed(tmp_path / "http_cache", key="response", value="cached")
     monkeypatch.setattr(
         cache_command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: _settings(tmp_path),
+        _settings_getter(tmp_path),
     )
 
     result = runner.invoke(cache_command.app, ["status", "--json"])
@@ -62,7 +72,7 @@ def test_status_reports_response_and_rate_store_metadata(
 
 
 def test_clear_defaults_to_responses_and_supports_dry_run(
-    monkeypatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Default clear is safe to responses and dry-run makes no changes."""
     response_directory = tmp_path / "http_cache"
@@ -72,7 +82,7 @@ def test_clear_defaults_to_responses_and_supports_dry_run(
     monkeypatch.setattr(
         cache_command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: _settings(tmp_path),
+        _settings_getter(tmp_path),
     )
 
     preview = runner.invoke(cache_command.app, ["clear", "--dry-run"])
@@ -86,7 +96,7 @@ def test_clear_defaults_to_responses_and_supports_dry_run(
 
 
 def test_clear_rate_limit_requires_explicit_confirmation(
-    monkeypatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Rate-state clearing is gated unless force is explicit."""
     rate_directory = tmp_path / "rate_limit"
@@ -94,7 +104,7 @@ def test_clear_rate_limit_requires_explicit_confirmation(
     monkeypatch.setattr(
         cache_command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: _settings(tmp_path),
+        _settings_getter(tmp_path),
     )
 
     declined = runner.invoke(
@@ -110,7 +120,9 @@ def test_clear_rate_limit_requires_explicit_confirmation(
     assert _get(rate_directory, "rate") is None
 
 
-def test_expire_removes_only_expired_rows(monkeypatch, tmp_path: Path) -> None:
+def test_expire_removes_only_expired_rows(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Expire reports and removes stale rows without clearing live entries."""
     response_directory = tmp_path / "http_cache"
     _seed(response_directory, key="expired", value="old", expire=-1)
@@ -118,7 +130,7 @@ def test_expire_removes_only_expired_rows(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         cache_command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: _settings(tmp_path),
+        _settings_getter(tmp_path),
     )
 
     result = runner.invoke(cache_command.app, ["expire"])
@@ -129,13 +141,15 @@ def test_expire_removes_only_expired_rows(monkeypatch, tmp_path: Path) -> None:
     assert _get(response_directory, "live") == "new"
 
 
-def test_check_reports_healthy_store(monkeypatch, tmp_path: Path) -> None:
+def test_check_reports_healthy_store(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Check succeeds for a healthy response cache."""
     _seed(tmp_path / "http_cache", key="response", value="cached")
     monkeypatch.setattr(
         cache_command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: _settings(tmp_path),
+        _settings_getter(tmp_path),
     )
 
     result = runner.invoke(cache_command.app, ["check"])
@@ -145,7 +159,7 @@ def test_check_reports_healthy_store(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_check_requests_supports_correlated_json_output(
-    monkeypatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Request cache checks reuse schema validation and result envelopes."""
     schema_file = tmp_path / "schema.json"
@@ -171,7 +185,7 @@ def test_check_requests_supports_correlated_json_output(
     monkeypatch.setattr(
         cache_command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: _settings(tmp_path),
+        _settings_getter(tmp_path),
     )
 
     result = runner.invoke(
@@ -198,7 +212,9 @@ def test_check_requests_supports_correlated_json_output(
     }
 
 
-def test_check_requests_supports_jsonl(monkeypatch, tmp_path: Path) -> None:
+def test_check_requests_supports_jsonl(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Request cache checks preserve JSONL streaming and overwrite options."""
     schema_file = tmp_path / "schema.json"
     schema_file.write_text(
@@ -227,7 +243,7 @@ def test_check_requests_supports_jsonl(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         cache_command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: _settings(tmp_path),
+        _settings_getter(tmp_path),
     )
 
     result = runner.invoke(

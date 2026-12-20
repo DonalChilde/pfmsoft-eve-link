@@ -126,7 +126,7 @@ class SchemaOperation:
     def pagination_scheme(self) -> Literal["x-pages", "cursor", "from_id", "none"]:
         """Identify the documented pagination mechanism for the operation."""
         explicit = self.operation_schema.get("x-pagination")
-        explicit_schemes = {
+        explicit_schemes: dict[str, Literal["x-pages", "cursor", "from_id", "none"]] = {
             "cursor": "cursor",
             "from-id": "from_id",
             "from_id": "from_id",
@@ -145,7 +145,7 @@ class SchemaOperation:
                 f"Operation {self.operation_id} has conflicting pagination metadata"
             )
         if explicit is not None:
-            return explicit_schemes[explicit]
+            return explicit_schemes[cast(str, explicit)]
         if has_x_pages:
             return "x-pages"
         if any(param.get("name") == "from_id" for param in self.query_parameters):
@@ -261,21 +261,37 @@ class EsiSchema:
         """Deserialize an EsiSchema compatible JSON string into an EsiSchema instance."""
         import json
 
-        value = json.loads(json_str)
+        value: object = json.loads(json_str)
         if not isinstance(value, dict):
             raise TypeError("Invalid EsiSchema JSON envelope")
-        dereferenced_schema = value.get("dereferenced_schema")
-        raw_schema = value.get("raw_schema")
-        timestamp = value.get("timestamp")
+        envelope = cast(dict[object, object], value)
+        if not all(isinstance(key, str) for key in envelope):
+            raise TypeError("Invalid EsiSchema JSON envelope")
+        typed_envelope = cast(dict[str, object], envelope)
+        dereferenced_schema = typed_envelope.get("dereferenced_schema")
+        raw_schema = typed_envelope.get("raw_schema")
+        timestamp = typed_envelope.get("timestamp")
         if not isinstance(dereferenced_schema, dict):
             raise TypeError("Invalid dereferenced schema")
         if raw_schema is not None and not isinstance(raw_schema, dict):
             raise TypeError("Invalid raw schema")
         if timestamp is not None and not isinstance(timestamp, str):
             raise ValueError("Invalid schema timestamp")
+        dereferenced_schema = cast(dict[object, object], dereferenced_schema)
+        if not all(isinstance(key, str) for key in dereferenced_schema):
+            raise TypeError("Invalid dereferenced schema")
+        raw_schema = (
+            None if raw_schema is None else cast(dict[object, object], raw_schema)
+        )
+        if raw_schema is not None and not all(
+            isinstance(key, str) for key in raw_schema
+        ):
+            raise TypeError("Invalid raw schema")
         return cls(
-            raw_schema=raw_schema,
-            dereferenced_schema=dereferenced_schema,
+            raw_schema=(
+                cast(dict[str, Any], raw_schema) if raw_schema is not None else None
+            ),
+            dereferenced_schema=cast(dict[str, Any], dereferenced_schema),
             timestamp=timestamp,
         )
 

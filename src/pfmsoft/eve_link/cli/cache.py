@@ -5,7 +5,7 @@ import json
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Annotated, Literal, TextIO
+from typing import Annotated, Literal, TextIO, cast
 
 import typer
 from diskcache_oxide import Cache
@@ -323,7 +323,12 @@ def _check_requests(
                 indent=indent,
             )
             settings = get_eve_link_settings_from_context(ctx)
-            context_data = ctx.obj if isinstance(ctx.obj, dict) else {}
+            context_object: object = ctx.obj
+            context_data = (
+                cast(dict[object, object], context_object)
+                if isinstance(context_object, dict)
+                else {}
+            )
             auth_settings = context_data.get(AUTH_MANAGER_SETTINGS_KEY)
             transport = HttpTransportAdapter(user_agent=build_eve_link_user_agent())
             cache = DiskCacheBackend(

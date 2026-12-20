@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 
 from pfmsoft.eve_link.schema.helpers.schema_files import load_esi_schema
@@ -10,7 +12,7 @@ from pfmsoft.eve_link.schema.schema_report import generate_esi_schema_markdown_r
 
 def _build_schema_dict(*, include_timestamp: bool = True) -> dict[str, object]:
     """Build a compact schema payload for report tests."""
-    schema = {
+    schema: dict[str, object] = {
         "openapi": "3.0.0",
         "info": {"version": "2026-08-10", "title": "test-schema"},
         "servers": [{"url": "https://esi.evetech.net"}],
@@ -91,48 +93,48 @@ def test_generate_schema_report_includes_expected_sections() -> None:
     assert "| Pagination Scheme      | none" in report
 
 
-@pytest.mark.parametrize(
-    ("operation", "expected"),
-    [
-        (
-            {
-                "operationId": "GetPages",
-                "responses": {"200": {"headers": {"X-Pages": {"schema": {}}}}},
-            },
-            "x-pages",
-        ),
-        (
-            {
-                "operationId": "GetCursor",
-                "responses": {"200": {}},
-                "x-pagination": "cursor",
-            },
-            "cursor",
-        ),
-        (
-            {
-                "operationId": "GetFromId",
-                "responses": {"200": {}},
-                "parameters": [
-                    {
-                        "name": "from_id",
-                        "in": "query",
-                        "schema": {"type": "integer"},
-                    }
-                ],
-            },
-            "from_id",
-        ),
-    ],
-)
+_PAGINATION_CASES: list[tuple[dict[str, object], str]] = [
+    (
+        {
+            "operationId": "GetPages",
+            "responses": {"200": {"headers": {"X-Pages": {"schema": {}}}}},
+        },
+        "x-pages",
+    ),
+    (
+        {
+            "operationId": "GetCursor",
+            "responses": {"200": {}},
+            "x-pagination": "cursor",
+        },
+        "cursor",
+    ),
+    (
+        {
+            "operationId": "GetFromId",
+            "responses": {"200": {}},
+            "parameters": [
+                {
+                    "name": "from_id",
+                    "in": "query",
+                    "schema": {"type": "integer"},
+                }
+            ],
+        },
+        "from_id",
+    ),
+]
+
+
+@pytest.mark.parametrize(("operation", "expected"), _PAGINATION_CASES)
 def test_generate_schema_report_identifies_pagination_scheme(
     operation: dict[str, object], expected: str
 ) -> None:
     """Report each ESI pagination mechanism in the operation summary."""
     schema = _build_schema_dict()
     assert isinstance(schema["schema"], dict)
-    paths = schema["schema"]["paths"]
-    assert isinstance(paths, dict)
+    envelope = cast(dict[str, object], schema["schema"])
+    paths = cast(dict[str, object], envelope["paths"])
     paths["/items/"] = {
         "get": {
             "x-compatibility-date": "2026-08-10",

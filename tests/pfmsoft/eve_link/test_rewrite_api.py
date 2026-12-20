@@ -2,15 +2,16 @@
 
 import asyncio
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import cast
 
 import msgspec
 import pytest
 
 from pfmsoft.eve_link import api
-from pfmsoft.eve_link.api import EveLink
+from pfmsoft.eve_link.api import EveLink, RequestBatchInput
 from pfmsoft.eve_link.configuration import (
     EveLinkSettings,
     LoggingSettings,
@@ -30,7 +31,7 @@ from pfmsoft.eve_link.models import (
     EsiValid,
 )
 from pfmsoft.eve_link.pagination import PaginationError, XPagesCollector
-from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
+from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse, HttpTransport
 from pfmsoft.eve_link.rate_limit import (
     GLOBAL_ERROR_LIMIT_BUCKET,
     PersistentRateLimitState,
@@ -44,6 +45,7 @@ from pfmsoft.eve_link.request_decoding import (
     decode_request_record,
 )
 from pfmsoft.eve_link.request_runtime import build_runtime_http_request
+from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
 from pfmsoft.eve_link.schema.operation_index import build_operation_index
 from pfmsoft.eve_link.schema_provider import SchemaProvider
 from pfmsoft.eve_link.schema_selection import SchemaSelection
@@ -69,11 +71,24 @@ class _FakeTransport:
         self.closed = True
 
 
+def _operation_id(operation: dict[str, object]) -> str:
+    value = operation["operationId"]
+    assert isinstance(value, str)
+    return value
+
+
+def _object_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    mapping = cast(dict[object, object], value)
+    assert all(isinstance(key, str) for key in mapping)
+    return cast(dict[str, object], value)
+
+
 class _FakeRateLimit:
     def __init__(self) -> None:
         self.reserved: list[tuple[str, int]] = []
-        self.released: list[object] = []
-        self.cooldowns: list[object] = []
+        self.released: list[tuple[object, int | None, object | None]] = []
+        self.cooldowns: list[tuple[str, object]] = []
         self.configured: list[tuple[str, int, object]] = []
 
     async def configure_bucket(
@@ -82,7 +97,7 @@ class _FakeRateLimit:
         self.configured.append((bucket, max_tokens, window))
 
     async def reserve(self, *, bucket: str, cost: int) -> object:
-        reservation = {"bucket": bucket, "cost": cost}
+        reservation: dict[str, object] = {"bucket": bucket, "cost": cost}
         self.reserved.append((bucket, cost))
         return reservation
 
@@ -315,7 +330,7 @@ def test_job_progress_reports_known_totals(tmp_path: Path, method: str) -> None:
         async def source() -> AsyncIterator[EsiRequest]:
             yield EsiRequest(operation_id="one")
 
-        inputs = [
+        inputs: list[tuple[RequestBatchInput, int | None, int]] = [
             (EsiRequest(operation_id="one"), 1, 1),
             ({"operation_id": "one"}, 1, 1),
             ([EsiRequest(operation_id="one"), EsiRequest(operation_id="two")], 2, 2),
@@ -324,7 +339,8 @@ def test_job_progress_reports_known_totals(tmp_path: Path, method: str) -> None:
             (source(), None, 1),
         ]
         for value, expected, final_total in inputs:
-            job = getattr(eve_link, method)(value)
+            run_job = eve_link.run if method == "run" else eve_link.validate
+            job = run_job(value)
             assert job.progress.total == expected
             _ = [result async for result in job.results()]
             assert job.progress.total == final_total
@@ -730,6 +746,7 @@ def test_429_without_retry_after_uses_one_minute_fallback(tmp_path: Path) -> Non
         assert len(rate_limit.cooldowns) == 1
         bucket, deadline = rate_limit.cooldowns[0]
         assert bucket == "esi:public:GetStatus"
+        assert isinstance(deadline, datetime)
         assert deadline > datetime.now(UTC)
 
     asyncio.run(scenario())
@@ -1186,9 +1203,8 @@ def test_reservation_deadline_expires_before_send(tmp_path: Path) -> None:
             transport=transport,
             rate_limit=rate_limit,
         )
-        result = await anext(
-            eve_link.run(EsiRequest(operation_id="GetStatus")).results()
-        )
+        job = eve_link.run(EsiRequest(operation_id="GetStatus"))
+        result = await anext(job.results())
 
         assert transport.requests == []
         assert isinstance(result.result, EsiFailure)
@@ -1231,9 +1247,8 @@ def test_network_deadline_keeps_uncertain_reservations(tmp_path: Path) -> None:
             transport=transport,
             rate_limit=rate_limit,
         )
-        result = await anext(
-            eve_link.run(EsiRequest(operation_id="GetStatus")).results()
-        )
+        job = eve_link.run(EsiRequest(operation_id="GetStatus"))
+        result = await anext(job.results())
 
         assert len(transport.requests) == 3
         assert rate_limit.released == []
@@ -1460,15 +1475,12 @@ def test_temporary_capacity_waits_until_next_available_deadline(tmp_path: Path) 
             rate_limit=rate_limit,
         )
         before = asyncio.get_running_loop().time()
-        result = await anext(
-            eve_link.run(EsiRequest(operation_id="GetStatus")).results()
-        )
+        job = eve_link.run(EsiRequest(operation_id="GetStatus"))
+        result = await anext(job.results())
 
         assert isinstance(result.result, EsiSuccess)
         assert rate_limit.attempts == 2
-        assert (
-            next(iter(eve_link._jobs)).progress.cumulative_rate_limit_wait_seconds > 0
-        )
+        assert job.progress.cumulative_rate_limit_wait_seconds > 0
         assert asyncio.get_running_loop().time() - before >= 0.009
 
     asyncio.run(scenario())
@@ -1512,33 +1524,32 @@ def test_capacity_wait_is_cancellable_before_any_send(tmp_path: Path) -> None:
 
 def test_schema_rate_limit_configures_group_admission(tmp_path: Path) -> None:
     """Schema limits select the shared group and reserve worst-case cost."""
-    index = build_operation_index(
-        {
-            "openapi": "3.1.0",
-            "info": {"version": "2026-11-19"},
-            "paths": {
-                "/markets/{region_id}/history/": {
-                    "get": {
-                        "operationId": "GetMarketHistory",
-                        "parameters": [
-                            {
-                                "name": "region_id",
-                                "in": "path",
-                                "required": True,
-                                "schema": {"type": "integer"},
-                            }
-                        ],
-                        "x-rate-limit": {
-                            "group": "market",
-                            "max-tokens": 600,
-                            "window-size": "15m",
-                        },
-                        "responses": {"200": {"description": "ok"}},
-                    }
+    schema: dict[str, object] = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/markets/{region_id}/history/": {
+                "get": {
+                    "operationId": "GetMarketHistory",
+                    "parameters": [
+                        {
+                            "name": "region_id",
+                            "in": "path",
+                            "required": True,
+                            "schema": {"type": "integer"},
+                        }
+                    ],
+                    "x-rate-limit": {
+                        "group": "market",
+                        "max-tokens": 600,
+                        "window-size": "15m",
+                    },
+                    "responses": {"200": {"description": "ok"}},
                 }
-            },
-        }
-    )
+            }
+        },
+    }
+    index = build_operation_index(schema)
 
     async def scenario() -> None:
         rate_limit = _FakeRateLimit()
@@ -1576,25 +1587,24 @@ def test_conflicting_schema_and_observed_groups_are_both_reserved(
     tmp_path: Path,
 ) -> None:
     """A stale or conflicting assignment cannot receive one independent budget."""
-    index = build_operation_index(
-        {
-            "openapi": "3.1.0",
-            "info": {"version": "2026-11-19"},
-            "paths": {
-                "/status/": {
-                    "get": {
-                        "operationId": "GetStatus",
-                        "x-rate-limit": {
-                            "group": "schema",
-                            "max-tokens": 600,
-                            "window-size": "15m",
-                        },
-                        "responses": {"200": {"description": "ok"}},
-                    }
+    schema: dict[str, object] = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/status/": {
+                "get": {
+                    "operationId": "GetStatus",
+                    "x-rate-limit": {
+                        "group": "schema",
+                        "max-tokens": 600,
+                        "window-size": "15m",
+                    },
+                    "responses": {"200": {"description": "ok"}},
                 }
-            },
-        }
-    )
+            }
+        },
+    }
+    index = build_operation_index(schema)
 
     async def scenario() -> None:
         class ConflictRateLimit(_FakeRateLimit):
@@ -1634,25 +1644,24 @@ def test_conflicting_schema_and_observed_groups_are_both_reserved(
 
 def test_response_remaining_only_updates_observed_group(tmp_path: Path) -> None:
     """A group observation cannot reduce an unrelated conflicting ledger."""
-    index = build_operation_index(
-        {
-            "openapi": "3.1.0",
-            "info": {"version": "2026-11-19"},
-            "paths": {
-                "/status/": {
-                    "get": {
-                        "operationId": "GetStatus",
-                        "x-rate-limit": {
-                            "group": "schema",
-                            "max-tokens": 600,
-                            "window-size": "15m",
-                        },
-                        "responses": {"200": {"description": "ok"}},
-                    }
+    schema: dict[str, object] = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/status/": {
+                "get": {
+                    "operationId": "GetStatus",
+                    "x-rate-limit": {
+                        "group": "schema",
+                        "max-tokens": 600,
+                        "window-size": "15m",
+                    },
+                    "responses": {"200": {"description": "ok"}},
                 }
-            },
-        }
-    )
+            }
+        },
+    }
+    index = build_operation_index(schema)
 
     async def scenario() -> None:
         class ConflictRateLimit(_FakeRateLimit):
@@ -2054,12 +2063,24 @@ def test_evelink_schema_export_formats(tmp_path: Path) -> None:
         assert raw["compatibility_date"] == "2026-11-19"
         assert "raw" in raw
         assert set(both) >= {"raw", "dereferenced"}
-        assert raw["raw"]["paths"]["/status/"]["get"]["responses"]["200"]["content"][
-            "application/json"
-        ]["schema"] == {"$ref": "#/components/schemas/Status"}
-        assert both["dereferenced"]["paths"]["/status/"]["get"]["responses"]["200"][
-            "content"
-        ]["application/json"]["schema"] == {"type": "object"}
+        raw_document = _object_dict(raw["raw"])
+        dereferenced_document = _object_dict(both["dereferenced"])
+        raw_paths = _object_dict(raw_document["paths"])
+        dereferenced_paths = _object_dict(dereferenced_document["paths"])
+        raw_status = _object_dict(raw_paths["/status/"])
+        dereferenced_status = _object_dict(dereferenced_paths["/status/"])
+        raw_get = _object_dict(raw_status["get"])
+        dereferenced_get = _object_dict(dereferenced_status["get"])
+        raw_responses = _object_dict(raw_get["responses"])
+        dereferenced_responses = _object_dict(dereferenced_get["responses"])
+        raw_response = _object_dict(raw_responses["200"])
+        dereferenced_response = _object_dict(dereferenced_responses["200"])
+        raw_content = _object_dict(raw_response["content"])
+        dereferenced_content = _object_dict(dereferenced_response["content"])
+        raw_json = _object_dict(raw_content["application/json"])
+        dereferenced_json = _object_dict(dereferenced_content["application/json"])
+        assert raw_json["schema"] == {"$ref": "#/components/schemas/Status"}
+        assert dereferenced_json["schema"] == {"type": "object"}
 
     asyncio.run(scenario())
 
@@ -2084,7 +2105,9 @@ def test_evelink_schema_doc_and_changelog(tmp_path: Path) -> None:
                 },
             }
         )
-        provider._manager.save_changelog({})
+        manager = vars(provider)["_manager"]
+        assert isinstance(manager, SchemaCacheManager)
+        manager.save_changelog({})
         eve_link = EveLink(
             settings=EveLinkSettings(
                 application_directory=tmp_path,
@@ -2124,6 +2147,7 @@ def test_close_preserves_undelivered_results_until_explicit_close(
             ]
         )
         stream = job.results()
+        assert isinstance(stream, AsyncGenerator)
         first = await stream.__anext__()
         await stream.aclose()
 
@@ -2217,7 +2241,9 @@ def test_close_does_not_deadlock_when_result_queue_is_full(tmp_path: Path) -> No
 
         await asyncio.wait_for(job.close(), timeout=1)
 
-        assert job._queue.empty()
+        queue = vars(job)["_queue"]
+        assert isinstance(queue, asyncio.Queue)
+        assert queue.empty()
         with pytest.raises(RuntimeError, match="closed"):
             await job.results().__anext__()
 
@@ -2566,7 +2592,8 @@ def test_close_wakes_waiting_result_consumer(
         job = eve_link.run(EsiRequest(operation_id="one"))
         await started.wait()
         stream = job.results()
-        consumer = asyncio.create_task(anext(stream))
+        assert isinstance(stream, AsyncGenerator)
+        consumer = asyncio.create_task(stream.__anext__())
         await asyncio.sleep(0)
         await asyncio.wait_for(job.close(), timeout=1)
         with pytest.raises(StopAsyncIteration):
@@ -2783,20 +2810,19 @@ def test_validate_streams_valid_and_invalid_results_without_transport(
     """validate(...) validates single and collection inputs without sending HTTP."""
 
     async def scenario() -> None:
-        index = build_operation_index(
-            {
-                "openapi": "3.1.0",
-                "info": {"version": "2026-11-19"},
-                "paths": {
-                    "/status/": {
-                        "get": {
-                            "operationId": "GetStatus",
-                            "responses": {"200": {"description": "ok"}},
-                        }
+        schema: dict[str, object] = {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/status/": {
+                    "get": {
+                        "operationId": "GetStatus",
+                        "responses": {"200": {"description": "ok"}},
                     }
-                },
-            }
-        )
+                }
+            },
+        }
+        index = build_operation_index(schema)
         transport = _FakeTransport()
         eve_link = EveLink(
             settings=EveLinkSettings(
@@ -2979,7 +3005,11 @@ def test_authorized_run_adds_bearer_header_without_result_token(tmp_path: Path) 
         assert transport.requests[-1].headers["Authorization"] == "Bearer secret-token"
         serialized = str(results)
         assert "secret-token" not in serialized
-        assert results[0].request["authorization"]["character_id"] == 42
+        request = results[0].request
+        assert isinstance(request, dict)
+        authorization = request["authorization"]
+        assert isinstance(authorization, dict)
+        assert authorization["character_id"] == 42
 
     asyncio.run(scenario())
 
@@ -3344,8 +3374,13 @@ def test_state_changes_require_invalidation_capable_cache(tmp_path: Path) -> Non
         assert len(results) == 2
         assert transport.requests == []
         assert not cache.values
-        assert all(isinstance(item.result, EsiFailure) for item in results)
-        assert all(item.result.error.code == "cache_error" for item in results)
+        failures = [item.result for item in results]
+        assert all(isinstance(result, EsiFailure) for result in failures)
+        assert all(
+            result.error.code == "cache_error"
+            for result in failures
+            if isinstance(result, EsiFailure)
+        )
 
     asyncio.run(scenario())
 
@@ -3608,30 +3643,29 @@ def test_mutation_invalidates_only_matching_query_target(tmp_path: Path) -> None
     """Query values are part of the target URI used for invalidation."""
 
     async def scenario() -> None:
-        parameter = {
+        parameter: dict[str, object] = {
             "name": "filter",
             "in": "query",
             "schema": {"type": "string"},
         }
-        index = build_operation_index(
-            {
-                "openapi": "3.1.0",
-                "info": {"version": "2026-11-19"},
-                "paths": {
-                    "/status": {
-                        method: {
-                            "operationId": operation,
-                            "parameters": [parameter],
-                            "responses": {"200": {"description": "ok"}},
-                        }
-                        for method, operation in (
-                            ("get", "GetStatus"),
-                            ("post", "PostStatus"),
-                        )
+        schema: dict[str, object] = {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/status": {
+                    method: {
+                        "operationId": operation,
+                        "parameters": [parameter],
+                        "responses": {"200": {"description": "ok"}},
                     }
-                },
-            }
-        )
+                    for method, operation in (
+                        ("get", "GetStatus"),
+                        ("post", "PostStatus"),
+                    )
+                }
+            },
+        }
+        index = build_operation_index(schema)
         transport = _FakeTransport()
         cache = DiskCacheBackend(directory=tmp_path / "query-cache")
         eve_link = EveLink(
@@ -4329,6 +4363,7 @@ def test_job_rejects_concurrent_result_consumers(tmp_path: Path) -> None:
         await first.__anext__()
         with pytest.raises(RuntimeError, match="active result consumer"):
             await second.__anext__()
+        assert isinstance(first, AsyncGenerator)
         await first.aclose()
 
     asyncio.run(scenario())
@@ -4372,7 +4407,9 @@ def test_facade_does_not_retain_finished_jobs(tmp_path: Path, operation: str) ->
             job = getattr(eve_link, operation)(EsiRequest(operation_id="GetStatus"))
             _ = [result async for result in job.results()]
         await asyncio.sleep(0)
-        assert not eve_link._jobs
+        jobs = vars(eve_link)["_jobs"]
+        assert isinstance(jobs, set)
+        assert not jobs
 
     asyncio.run(scenario())
 
@@ -4471,7 +4508,9 @@ def test_mixed_schema_selectors_pin_each_request(tmp_path: Path) -> None:
 
         assert isinstance(exact_results[0].result, EsiInvalid)
         assert isinstance(latest_results[0].result, EsiInvalid)
-        assert unavailable_results[0].result.error.code == "schema_error"
+        unavailable_result = unavailable_results[0].result
+        assert isinstance(unavailable_result, EsiFailure)
+        assert unavailable_result.error.code == "schema_error"
 
     asyncio.run(scenario())
 
@@ -4512,7 +4551,7 @@ def test_job_pins_latest_schema_before_reading_input(
         )
 
         async def inputs() -> AsyncIterator[dict[str, object]]:
-            eve_link._schema_selection = new_selection
+            vars(eve_link)["_schema_selection"] = new_selection
             yield {"operation_id": "GetStatus"}
             yield {"operation_id": "GetStatus", "compatibility_date": None}
             yield {"operation_id": "GetStatus", "compatibility_date": "latest"}
@@ -4705,9 +4744,11 @@ def test_schema_refresh_uses_facade_request_scheduler(tmp_path: Path) -> None:
             available_dates=("2026-11-19",), loader=lambda _: {}
         )
 
-        class Provider:
-            async def refresh(self, transport: object) -> tuple[str, ...]:
-                assert isinstance(transport, api._ScheduledTransport)
+        class Provider(SchemaProvider):
+            def __init__(self) -> None:
+                return None
+
+            async def refresh(self, transport: HttpTransport) -> tuple[str, ...]:
                 for index in range(2):
                     await transport.send(
                         HttpRequest(
@@ -4737,7 +4778,7 @@ def test_schema_refresh_uses_facade_request_scheduler(tmp_path: Path) -> None:
                 logging=LoggingSettings(),
             ),
             transport=transport,
-            schema_provider=Provider(),  # type: ignore[arg-type]
+            schema_provider=Provider(),
         )
         assert await eve_link.refresh_schemas() == ("2026-11-19",)
         assert transport.started_at[1] - transport.started_at[0] >= 0.09
@@ -4753,8 +4794,11 @@ def test_schema_refresh_uses_shared_rate_state(tmp_path: Path) -> None:
             available_dates=("2026-11-19",), loader=lambda _: {}
         )
 
-        class Provider:
-            async def refresh(self, transport: object) -> tuple[str, ...]:
+        class Provider(SchemaProvider):
+            def __init__(self) -> None:
+                return None
+
+            async def refresh(self, transport: HttpTransport) -> tuple[str, ...]:
                 await transport.send(
                     HttpRequest(
                         method="GET",
@@ -4774,7 +4818,7 @@ def test_schema_refresh_uses_shared_rate_state(tmp_path: Path) -> None:
                 logging=LoggingSettings(),
             ),
             transport=_FakeTransport(),
-            schema_provider=Provider(),  # type: ignore[arg-type]
+            schema_provider=Provider(),
             rate_limit=rate_limit,
         )
         await eve_link.refresh_schemas()
@@ -4924,7 +4968,7 @@ def test_abandoned_initialization_cannot_publish_after_suppressed_cancellation(
         waiter.cancel()
         with pytest.raises(asyncio.CancelledError):
             await waiter
-        assert eve_link._schema_selection is None
+        assert vars(eve_link)["_schema_selection"] is None
 
     asyncio.run(scenario())
 
@@ -4958,7 +5002,7 @@ def test_schema_initialization_does_not_replace_newer_selection(
         )
         waiter = asyncio.create_task(eve_link.initialize_schemas())
         await started.wait()
-        eve_link._schema_selection = new
+        vars(eve_link)["_schema_selection"] = new
         finish.set()
 
         assert await waiter is new
@@ -5048,7 +5092,9 @@ def test_run_uses_supplied_paginator_and_cache(tmp_path: Path) -> None:
         assert len(paginator.requests) == 1
         assert transport.requests == []
         assert len(cache.values) == 1
-        assert second_results[0].result.cache_status == "hit"
+        second_result = second_results[0].result
+        assert isinstance(second_result, EsiSuccess)
+        assert second_result.cache_status == "hit"
 
     asyncio.run(scenario())
 
@@ -5061,20 +5107,19 @@ def test_cache_check_reports_fresh_and_expired_entries(
     tmp_path: Path, entry_age: int, expected: str
 ) -> None:
     """Cache checks inspect the normalized key without network or mutation."""
-    index = build_operation_index(
-        {
-            "openapi": "3.1.0",
-            "info": {"version": "2026-11-19"},
-            "paths": {
-                "/status/": {
-                    "get": {
-                        "operationId": "GetStatus",
-                        "responses": {"200": {"description": "ok"}},
-                    }
+    schema: dict[str, object] = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/status/": {
+                "get": {
+                    "operationId": "GetStatus",
+                    "responses": {"200": {"description": "ok"}},
                 }
-            },
-        }
-    )
+            }
+        },
+    }
+    index = build_operation_index(schema)
 
     async def scenario() -> None:
         request = EsiRequest(operation_id="GetStatus")
@@ -5115,42 +5160,44 @@ def test_cache_check_reports_fresh_and_expired_entries(
 
 @pytest.mark.parametrize(
     ("operation", "parameters"),
-    [
-        ({"operationId": "PostAction", "responses": {"200": {}}}, {}),
-        (
-            {
-                "operationId": "GetItems",
-                "x-pagination": "cursor",
-                "parameters": [
-                    {
-                        "name": "after",
-                        "in": "query",
-                        "schema": {"type": "string"},
-                    },
-                    {
-                        "name": "before",
-                        "in": "query",
-                        "schema": {"type": "string"},
-                    },
-                ],
-                "responses": {"200": {}},
-            },
-            {"after": "opaque"},
-        ),
-    ],
+    cast(
+        list[tuple[dict[str, object], dict[str, object]]],
+        [
+            ({"operationId": "PostAction", "responses": {"200": {}}}, {}),
+            (
+                {
+                    "operationId": "GetItems",
+                    "x-pagination": "cursor",
+                    "parameters": [
+                        {
+                            "name": "after",
+                            "in": "query",
+                            "schema": {"type": "string"},
+                        },
+                        {
+                            "name": "before",
+                            "in": "query",
+                            "schema": {"type": "string"},
+                        },
+                    ],
+                    "responses": {"200": {}},
+                },
+                {"after": "opaque"},
+            ),
+        ],
+    ),
 )
 def test_cache_check_reports_structurally_uncacheable_requests(
     tmp_path: Path, operation: dict[str, object], parameters: dict[str, object]
 ) -> None:
     """Mutation and caller-managed continuation requests bypass cache lookup."""
     method = "post" if operation["operationId"] == "PostAction" else "get"
-    index = build_operation_index(
-        {
-            "openapi": "3.1.0",
-            "info": {"version": "2026-11-19"},
-            "paths": {"/action/": {method: operation}},
-        }
-    )
+    schema: dict[str, object] = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-11-19"},
+        "paths": {"/action/": {method: operation}},
+    }
+    index = build_operation_index(schema)
 
     async def scenario() -> None:
         transport = _FakeTransport()
@@ -5166,7 +5213,7 @@ def test_cache_check_reports_structurally_uncacheable_requests(
             schema_index=index,
         )
         request = EsiRequest(
-            operation_id=operation["operationId"], query_parameters=parameters
+            operation_id=_operation_id(operation), query_parameters=parameters
         )
 
         result = await anext(eve_link.cache.check(request).results())
@@ -5181,20 +5228,19 @@ def test_cache_check_reports_structurally_uncacheable_requests(
 
 def test_cache_check_reports_not_cached(tmp_path: Path) -> None:
     """A cacheable request with no entry reports not-cached."""
-    index = build_operation_index(
-        {
-            "openapi": "3.1.0",
-            "info": {"version": "2026-11-19"},
-            "paths": {
-                "/status/": {
-                    "get": {
-                        "operationId": "GetStatus",
-                        "responses": {"200": {"description": "ok"}},
-                    }
+    schema: dict[str, object] = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/status/": {
+                "get": {
+                    "operationId": "GetStatus",
+                    "responses": {"200": {"description": "ok"}},
                 }
-            },
-        }
-    )
+            }
+        },
+    }
+    index = build_operation_index(schema)
 
     async def scenario() -> None:
         result = await anext(
@@ -5223,20 +5269,19 @@ def test_cache_check_returns_validation_failures_without_inspecting_cache(
     tmp_path: Path,
 ) -> None:
     """Invalid requests keep the standard correlated validation envelope."""
-    index = build_operation_index(
-        {
-            "openapi": "3.1.0",
-            "info": {"version": "2026-11-19"},
-            "paths": {
-                "/status/": {
-                    "get": {
-                        "operationId": "GetStatus",
-                        "responses": {"200": {"description": "ok"}},
-                    }
+    schema: dict[str, object] = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/status/": {
+                "get": {
+                    "operationId": "GetStatus",
+                    "responses": {"200": {"description": "ok"}},
                 }
-            },
-        }
-    )
+            }
+        },
+    }
+    index = build_operation_index(schema)
 
     async def scenario() -> None:
         transport = _FakeTransport()
@@ -5270,21 +5315,20 @@ def test_cache_check_uses_authenticated_partition_without_refreshing_token(
     tmp_path: Path,
 ) -> None:
     """Protected cache inspection resolves stable identity without token refresh."""
-    index = build_operation_index(
-        {
-            "openapi": "3.1.0",
-            "info": {"version": "2026-11-19"},
-            "paths": {
-                "/private/": {
-                    "get": {
-                        "operationId": "GetPrivate",
-                        "security": [{"OAuth2": []}],
-                        "responses": {"200": {"description": "ok"}},
-                    }
+    schema: dict[str, object] = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/private/": {
+                "get": {
+                    "operationId": "GetPrivate",
+                    "security": [{"OAuth2": []}],
+                    "responses": {"200": {"description": "ok"}},
                 }
-            },
-        }
-    )
+            }
+        },
+    }
+    index = build_operation_index(schema)
 
     async def scenario() -> None:
         request = EsiRequest(
@@ -5336,33 +5380,32 @@ def test_facade_dispatches_only_declared_paginated_operations(
     """Normal operations bypass the collector; paged ones cannot be truncated."""
 
     async def scenario() -> None:
-        index = build_operation_index(
-            {
-                "openapi": "3.1.0",
-                "info": {"version": "2026-11-19"},
-                "paths": {
-                    "/status/": {
-                        "get": {
-                            "operationId": "GetStatus",
-                            "responses": {"200": {"description": "ok"}},
-                        }
-                    },
-                    "/orders/": {
-                        "get": {
-                            "operationId": "GetOrders",
-                            "parameters": [
-                                {
-                                    "name": "page",
-                                    "in": "query",
-                                    "schema": {"type": "integer"},
-                                }
-                            ],
-                            "responses": {"200": {"headers": {"X-Pages": {}}}},
-                        }
-                    },
+        schema: dict[str, object] = {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/status/": {
+                    "get": {
+                        "operationId": "GetStatus",
+                        "responses": {"200": {"description": "ok"}},
+                    }
                 },
-            }
-        )
+                "/orders/": {
+                    "get": {
+                        "operationId": "GetOrders",
+                        "parameters": [
+                            {
+                                "name": "page",
+                                "in": "query",
+                                "schema": {"type": "integer"},
+                            }
+                        ],
+                        "responses": {"200": {"headers": {"X-Pages": {}}}},
+                    }
+                },
+            },
+        }
+        index = build_operation_index(schema)
         transport = _FakeTransport()
         paginator = _FakePaginator()
         eve_link = EveLink(
@@ -5401,42 +5444,45 @@ def test_facade_dispatches_only_declared_paginated_operations(
 
 @pytest.mark.parametrize(
     ("operation", "parameters"),
-    [
-        (
-            {
-                "operationId": "GetItems",
-                "x-pagination": "cursor",
-                "parameters": [
-                    {
-                        "name": "after",
-                        "in": "query",
-                        "schema": {"type": "string"},
-                    },
-                    {
-                        "name": "before",
-                        "in": "query",
-                        "schema": {"type": "string"},
-                    },
-                ],
-                "responses": {"200": {"description": "ok"}},
-            },
-            {"after": "opaque-cursor"},
-        ),
-        (
-            {
-                "operationId": "GetTransactions",
-                "parameters": [
-                    {
-                        "name": "from_id",
-                        "in": "query",
-                        "schema": {"type": "integer"},
-                    }
-                ],
-                "responses": {"200": {"description": "ok"}},
-            },
-            {"from_id": 12345},
-        ),
-    ],
+    cast(
+        list[tuple[dict[str, object], dict[str, object]]],
+        [
+            (
+                {
+                    "operationId": "GetItems",
+                    "x-pagination": "cursor",
+                    "parameters": [
+                        {
+                            "name": "after",
+                            "in": "query",
+                            "schema": {"type": "string"},
+                        },
+                        {
+                            "name": "before",
+                            "in": "query",
+                            "schema": {"type": "string"},
+                        },
+                    ],
+                    "responses": {"200": {"description": "ok"}},
+                },
+                {"after": "opaque-cursor"},
+            ),
+            (
+                {
+                    "operationId": "GetTransactions",
+                    "parameters": [
+                        {
+                            "name": "from_id",
+                            "in": "query",
+                            "schema": {"type": "integer"},
+                        }
+                    ],
+                    "responses": {"200": {"description": "ok"}},
+                },
+                {"from_id": 12345},
+            ),
+        ],
+    ),
 )
 def test_facade_runs_single_cursor_and_from_id_requests_without_cache(
     tmp_path: Path, operation: dict[str, object], parameters: dict[str, object]
@@ -5464,14 +5510,19 @@ def test_facade_runs_single_cursor_and_from_id_requests_without_cache(
             schema_index=index,
         )
         request = EsiRequest(
-            operation_id=operation["operationId"], query_parameters=parameters
+            operation_id=_operation_id(operation), query_parameters=parameters
         )
         results = [
             result async for result in eve_link.run([request, request]).results()
         ]
 
-        assert all(isinstance(item.result, EsiSuccess) for item in results)
-        assert all(item.result.cache_status == "not-cacheable" for item in results)
+        successes = [item.result for item in results]
+        assert all(isinstance(result, EsiSuccess) for result in successes)
+        assert all(
+            result.cache_status == "not-cacheable"
+            for result in successes
+            if isinstance(result, EsiSuccess)
+        )
         assert len(transport.requests) == 2
         assert cache.values == {}
         assert transport.requests[0].query == {
@@ -5536,27 +5587,26 @@ def test_paginated_page_reservations_preserve_transport_and_cancellation(
                     },
                 )
 
-        index = build_operation_index(
-            {
-                "openapi": "3.1.0",
-                "info": {"version": "2026-11-19"},
-                "paths": {
-                    "/orders/": {
-                        "get": {
-                            "operationId": "GetOrders",
-                            "parameters": [
-                                {
-                                    "name": "page",
-                                    "in": "query",
-                                    "schema": {"type": "integer"},
-                                }
-                            ],
-                            "responses": {"200": {"headers": {"X-Pages": {}}}},
-                        }
+        schema: dict[str, object] = {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/orders/": {
+                    "get": {
+                        "operationId": "GetOrders",
+                        "parameters": [
+                            {
+                                "name": "page",
+                                "in": "query",
+                                "schema": {"type": "integer"},
+                            }
+                        ],
+                        "responses": {"200": {"headers": {"X-Pages": {}}}},
                     }
-                },
-            }
-        )
+                }
+            },
+        }
+        index = build_operation_index(schema)
         transport = _FakeTransport()
         page_transport = PageTransport()
         rate_limit = _FakeRateLimit()
@@ -5596,34 +5646,33 @@ def test_run_validates_against_schema_index_and_uses_runtime_url(
     """Supplied schema metadata validates and resolves requests before send."""
 
     async def scenario() -> None:
-        index = build_operation_index(
-            {
-                "openapi": "3.1.0",
-                "info": {"version": "2026-11-19"},
-                "paths": {
-                    "/markets/{region_id}/orders": {
-                        "get": {
-                            "operationId": "GetOrders",
-                            "parameters": [
-                                {
-                                    "name": "region_id",
-                                    "in": "path",
-                                    "required": True,
-                                    "schema": {"type": "integer"},
-                                },
-                                {
-                                    "name": "type_id",
-                                    "in": "query",
-                                    "required": True,
-                                    "schema": {"type": "integer"},
-                                },
-                            ],
-                            "responses": {"200": {"description": "Orders"}},
-                        }
+        schema: dict[str, object] = {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/markets/{region_id}/orders": {
+                    "get": {
+                        "operationId": "GetOrders",
+                        "parameters": [
+                            {
+                                "name": "region_id",
+                                "in": "path",
+                                "required": True,
+                                "schema": {"type": "integer"},
+                            },
+                            {
+                                "name": "type_id",
+                                "in": "query",
+                                "required": True,
+                                "schema": {"type": "integer"},
+                            },
+                        ],
+                        "responses": {"200": {"description": "Orders"}},
                     }
-                },
-            }
-        )
+                }
+            },
+        }
+        index = build_operation_index(schema)
         transport = _FakeTransport()
         eve_link = EveLink(
             settings=EveLinkSettings(

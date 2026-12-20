@@ -30,7 +30,7 @@ def test_auth_adapter_looks_up_token_without_exposing_payload(tmp_path: Path) ->
     """The protocol adapter exposes only token lookup results."""
     manager = _FakeManager()
     adapter = EveAuthManagerAdapter(database_path=tmp_path / "auth.sqlite")
-    adapter._manager = manager  # type: ignore[assignment]
+    vars(adapter)["_manager"] = manager
 
     async def scenario() -> None:
         token = await adapter.lookup_token(
@@ -54,7 +54,7 @@ def test_auth_adapter_exposes_stable_identity(tmp_path: Path) -> None:
     """The cache partition uses identity from the same authorization payload."""
     manager = _FakeManager()
     adapter = EveAuthManagerAdapter(database_path=tmp_path / "auth.sqlite")
-    adapter._manager = manager  # type: ignore[assignment]
+    vars(adapter)["_manager"] = manager
 
     async def scenario() -> None:
         resolved = await adapter.lookup_authorization(
@@ -73,7 +73,7 @@ def test_auth_adapter_resolves_identity_without_payload(tmp_path: Path) -> None:
     """Credential partition lookup does not refresh an access token."""
     manager = _FakeManager()
     adapter = EveAuthManagerAdapter(database_path=tmp_path / "auth.sqlite")
-    adapter._manager = manager  # type: ignore[assignment]
+    vars(adapter)["_manager"] = manager
 
     credential_id = asyncio.run(
         adapter.lookup_credential_id(credential_name="eve-link")

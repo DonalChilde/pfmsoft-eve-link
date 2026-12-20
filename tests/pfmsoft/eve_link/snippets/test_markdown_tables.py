@@ -11,16 +11,22 @@
 """Tests for Markdown table escaping, building, and rendering."""
 
 import sys
+from collections.abc import Callable
+from typing import cast
 
 import pytest
 
+from pfmsoft.eve_link.snippets import markdown_tables
 from pfmsoft.eve_link.snippets.markdown_tables import (
     Align,
     MarkdownTable,
-    _escape,  # pyright: ignore[reportPrivateUsage]
-    _format_cell,  # pyright: ignore[reportPrivateUsage]
-    _pad,  # pyright: ignore[reportPrivateUsage]
-    _separator_cell,  # pyright: ignore[reportPrivateUsage]
+)
+
+_escape = cast(Callable[[str, str], str], vars(markdown_tables)["_escape"])
+_format_cell = cast(Callable[[object, str], str], vars(markdown_tables)["_format_cell"])
+_pad = cast(Callable[[str, int, Align], str], vars(markdown_tables)["_pad"])
+_separator_cell = cast(
+    Callable[[int, Align], str], vars(markdown_tables)["_separator_cell"]
 )
 
 

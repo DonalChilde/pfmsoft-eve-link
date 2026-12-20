@@ -32,7 +32,7 @@ def export(
     """
     import json
 
-    samples = {
+    samples: dict[str, dict[str, object]] = {
         "get-status.request.json": {
             "operation_id": "GetStatus",
         },
@@ -77,7 +77,7 @@ def export(
             "compatibility_date": "latest",
         },
     }
-    market_history_batch = [
+    market_history_batch: list[dict[str, object]] = [
         {
             "operation_id": "GetMarketsRegionIdHistory",
             "path_parameters": {"region_id": 10000002},

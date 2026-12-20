@@ -263,7 +263,7 @@ def test_server_error_redaction_is_recursive_and_preserves_json_null() -> None:
     """Authorization-like keys are redacted at every nested level."""
     from pfmsoft.eve_link.redaction import redact_server_error
 
-    value = {
+    value: dict[str, object] = {
         "error": "denied",
         "Authorization": "Bearer secret",
         "nested": {
@@ -275,11 +275,18 @@ def test_server_error_redaction_is_recursive_and_preserves_json_null() -> None:
 
     redacted = redact_server_error(value)
 
+    assert isinstance(redacted, dict)
+    nested = redacted["nested"]
+    assert isinstance(nested, dict)
+    items = nested["items"]
+    assert isinstance(items, list)
+    first = items[0]
+    assert isinstance(first, dict)
     assert redacted["Authorization"] == "[REDACTED]"
-    assert redacted["nested"]["authorization"] == "[REDACTED]"
-    assert redacted["nested"]["null"] is None
-    assert redacted["nested"]["items"][0]["X-Api-Key"] == "[REDACTED]"
-    assert redacted["nested"]["items"][0]["safe"] is True
+    assert nested["authorization"] == "[REDACTED]"
+    assert nested["null"] is None
+    assert first["X-Api-Key"] == "[REDACTED]"
+    assert first["safe"] is True
 
 
 def test_server_error_redaction_rejects_non_json_values() -> None:

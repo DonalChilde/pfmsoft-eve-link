@@ -1,7 +1,7 @@
 """eve-auth 0.5.0 adapter behind eve-link authentication protocols."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from pfmsoft.eve_auth_manager.service import EveAuthManager
@@ -50,7 +50,8 @@ class EveAuthManagerAdapter:
                 f"{credential_name!r} and character {character_id}: {error}"
             ) from error
 
-        token = payload.get("access_token")
+        payload_mapping = cast(dict[object, object], payload)
+        token = payload_mapping.get("access_token")
         if not isinstance(token, str) or not token:
             raise AuthBackendError(
                 f"eve-auth returned no usable access token for credential "
@@ -78,8 +79,9 @@ class EveAuthManagerAdapter:
                 f"Unable to obtain authorization for credential "
                 f"{credential_name!r} and character {character_id}: {error}"
             ) from error
-        token = payload.get("access_token")
-        credential_id = payload.get("credential_id")
+        payload_mapping = cast(dict[object, object], payload)
+        token = payload_mapping.get("access_token")
+        credential_id = payload_mapping.get("credential_id")
         if not isinstance(token, str) or not token:
             raise AuthBackendError(
                 f"eve-auth returned no usable access token for credential "

@@ -41,8 +41,6 @@ def select_schema_index(
         raise SchemaSelectionError("No cached schema compatibility dates are available")
     if selector is None:
         selector = "latest"
-    if not isinstance(selector, str):
-        raise SchemaSelectionError("Compatibility date must be a string or 'latest'")
     _validate_compatibility_date(selector)
 
     if selector == "latest":
@@ -93,11 +91,7 @@ class SchemaSelection:
             if resolved_selector == "latest" and self.available_dates
             else resolved_selector
         )
-        if (
-            isinstance(resolved_date, str)
-            and resolved_date in self.available_dates
-            and resolved_date in self._indexes
-        ):
+        if resolved_date in self.available_dates and resolved_date in self._indexes:
             return self._indexes[resolved_date]
         index = select_schema_index(
             resolved_selector,

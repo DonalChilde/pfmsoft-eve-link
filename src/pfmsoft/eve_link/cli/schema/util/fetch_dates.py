@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 from typing import Annotated
 
+import msgspec
 import typer
 
 from pfmsoft.eve_link import build_eve_link_user_agent
@@ -91,11 +92,15 @@ def fetch_esi_compatibility_dates(
             err=True,
         )
         raise typer.Exit(code=1)
-    if not isinstance(response.data, dict):
-        typer.echo("Compatibility-date response is not JSON", err=True)
-        raise typer.Exit(code=1)
+    try:
+        response_data = msgspec.convert(
+            response.data, type=dict[str, object], strict=True
+        )
+    except msgspec.ValidationError as error:
+        typer.echo("Compatibility-date response is invalid JSON", err=True)
+        raise typer.Exit(code=1) from error
     output_data = json.dumps(
-        response.data,
+        response_data,
         ensure_ascii=False,
         indent=indent,
     )

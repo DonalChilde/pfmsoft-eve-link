@@ -11,7 +11,7 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Protocol, cast
 
 import pytest
 import typer
@@ -24,7 +24,12 @@ from rich.progress import Progress, TaskID
 from typer.testing import CliRunner
 
 import pfmsoft.eve_link.cli.request.run as run_command
-from pfmsoft.eve_link.api import EveLink, EveLinkJob
+from pfmsoft.eve_link.api import (
+    EveLink,
+    EveLinkJob,
+    RequestBatchInput,
+    RequestInput,
+)
 from pfmsoft.eve_link.cli.request.run import app
 from pfmsoft.eve_link.cli.request.validate import app as validate_app
 from pfmsoft.eve_link.configuration import SETTINGS_KEY, EveLinkSettings
@@ -40,6 +45,17 @@ from pfmsoft.eve_link.request_decoding import (
 )
 
 runner = CliRunner()
+
+
+class _Processor(Protocol):
+    async def __call__(
+        self,
+        eve_link: EveLink,
+        submitted: RequestInput,
+        input_index: int,
+        *,
+        job: EveLinkJob,
+    ) -> EsiResult: ...
 
 
 class _NetworkTransport:
@@ -61,11 +77,15 @@ def request_services(
 ) -> _NetworkTransport:
     """Provide app context and isolate the network boundary."""
     transport = _NetworkTransport()
+
+    def transport_factory(**kwargs: object) -> _NetworkTransport:
+        return transport
+
     monkeypatch.setattr(
         runner, "invoke", partial(runner.invoke, obj={SETTINGS_KEY: cli_settings})
     )
     monkeypatch.setattr(
-        run_command, "HttpTransportAdapter", lambda **_: transport, raising=False
+        run_command, "HttpTransportAdapter", transport_factory, raising=False
     )
     return transport
 
@@ -469,7 +489,11 @@ def test_paginated_requests_reserve_each_page_attempt(
 
     monkeypatch.setattr(run_command.PersistentRateLimitState, "reserve", reserve)
     monkeypatch.setattr(request_services, "send", send)
-    monkeypatch.setattr("pfmsoft.eve_link.retry.random.uniform", lambda *_: 0.0)
+
+    def no_delay(start: float, end: float) -> float:
+        return 0.0
+
+    monkeypatch.setattr("pfmsoft.eve_link.retry.random.uniform", no_delay)
     result = runner.invoke(
         app,
         ["--quiet", "--input-format", "json", "--schema", str(paged_schema)],
@@ -1038,10 +1062,16 @@ def test_cli_reports_result_warnings_even_when_quiet(
 ) -> None:
     """Warnings remain in result envelopes and are also reported on stderr."""
     method = "_execute_one" if command is app else "_validate_one"
-    original = getattr(run_command.EveLink, method)
+    original = cast(_Processor, vars(run_command.EveLink)[method])
 
-    async def with_warning(*args: Any, **kwargs: Any) -> EsiResult:
-        result = await original(*args, **kwargs)
+    async def with_warning(
+        eve_link: EveLink,
+        submitted: RequestInput,
+        input_index: int,
+        *,
+        job: EveLinkJob,
+    ) -> EsiResult:
+        result = await original(eve_link, submitted, input_index, job=job)
         result.warnings = [EsiWarning(code="example", message="warning detail")]
         return result
 
@@ -1220,20 +1250,24 @@ def test_cli_cancellation_finalizes_completed_and_cancelled_results(
             await asyncio.Event().wait()
         return HttpResponse(status=200, data={"ok": True})
 
-    original_validate = EveLink._validate_one
+    original_validate = cast(_Processor, vars(EveLink)["_validate_one"])
 
     async def validate_one(
-        eve_link: EveLink, submitted: object, input_index: int, *, job: EveLinkJob
+        eve_link: EveLink,
+        submitted: RequestInput,
+        input_index: int,
+        *,
+        job: EveLinkJob,
     ) -> EsiResult:
         if input_index == (0 if single else 1):
             started.set()
             await asyncio.Event().wait()
         return await original_validate(eve_link, submitted, input_index, job=job)
 
-    def start_job(eve_link: EveLink, *args: Any, **kwargs: Any) -> EveLinkJob:
+    def start_job(eve_link: EveLink, input_value: RequestBatchInput) -> EveLinkJob:
         parent = asyncio.current_task()
         assert parent is not None
-        job = original_start(eve_link, *args, **kwargs)
+        job = original_start(eve_link, input_value)
 
         async def interrupt() -> None:
             await started.wait()

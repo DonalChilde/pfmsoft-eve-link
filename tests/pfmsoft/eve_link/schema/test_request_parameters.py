@@ -366,29 +366,28 @@ def test_x_pages_supports_openapi_31() -> None:
 
 def test_cursor_rejects_after_and_before_together() -> None:
     """Cursor requests retain caller-owned paging and reject conflicting directions."""
-    index = build_operation_index(
-        {
-            "openapi": "3.1.0",
-            "info": {"version": "2026-11-19"},
-            "paths": {
-                "/items": {
-                    "get": {
-                        "operationId": "GetItems",
-                        "x-pagination": "cursor",
-                        "parameters": [
-                            {
-                                "name": name,
-                                "in": "query",
-                                "schema": {"type": "string"},
-                            }
-                            for name in ("after", "before")
-                        ],
-                        "responses": {"200": {"description": "ok"}},
-                    }
+    schema: dict[str, object] = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/items": {
+                "get": {
+                    "operationId": "GetItems",
+                    "x-pagination": "cursor",
+                    "parameters": [
+                        {
+                            "name": name,
+                            "in": "query",
+                            "schema": {"type": "string"},
+                        }
+                        for name in ("after", "before")
+                    ],
+                    "responses": {"200": {"description": "ok"}},
                 }
-            },
-        }
-    )
+            }
+        },
+    }
+    index = build_operation_index(schema)
 
     valid = validate_request_parameters(
         EsiRequest(operation_id="GetItems", query_parameters={"after": "next"}),

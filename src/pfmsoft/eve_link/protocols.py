@@ -1,9 +1,18 @@
 """Protocols and transport-neutral types for eve-link backends."""
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 import msgspec
+
+
+def _empty_headers() -> dict[str, str]:
+    return {}
+
+
+def _empty_query() -> dict[str, object]:
+    return {}
 
 
 class HttpRequest(msgspec.Struct, kw_only=True, frozen=True):
@@ -11,8 +20,8 @@ class HttpRequest(msgspec.Struct, kw_only=True, frozen=True):
 
     method: str
     url: str
-    headers: dict[str, str] = msgspec.field(default_factory=dict)
-    query: dict[str, object] = msgspec.field(default_factory=dict)
+    headers: dict[str, str] = msgspec.field(default_factory=_empty_headers)
+    query: dict[str, object] = msgspec.field(default_factory=_empty_query)
     body: object = None
 
 
@@ -21,7 +30,7 @@ class HttpResponse(msgspec.Struct, kw_only=True, frozen=True):
 
     status: int
     data: object
-    headers: dict[str, str] = msgspec.field(default_factory=dict)
+    headers: dict[str, str] = msgspec.field(default_factory=_empty_headers)
     received_at: object | None = None
     cache_status: str = "miss"
     page_count: int | None = None
@@ -37,9 +46,11 @@ class HttpTransport(Protocol):
 
     async def send(self, request: HttpRequest) -> HttpResponse:
         """Send one HTTP request and return a normalized response."""
+        ...
 
     async def close(self) -> None:
         """Release transport resources owned by this transport."""
+        ...
 
 
 @runtime_checkable
@@ -48,12 +59,15 @@ class CacheBackend(Protocol):
 
     async def get(self, key: str) -> object | None:
         """Return a cached value or None on an ordinary miss."""
+        ...
 
     async def set(self, key: str, value: object) -> None:
         """Store a value under a key."""
+        ...
 
     async def delete(self, key: str) -> None:
         """Remove a value under a key."""
+        ...
 
 
 @runtime_checkable
@@ -62,6 +76,7 @@ class FencedCacheBackend(CacheBackend, Protocol):
 
     async def target_generation(self, target_uri: str) -> str | None:
         """Return the current generation for an exact target URI."""
+        ...
 
     async def set_if_version(
         self,
@@ -73,14 +88,17 @@ class FencedCacheBackend(CacheBackend, Protocol):
         expected_generation: str | None = None,
     ) -> bool:
         """Publish only if the expected entry and target generation are unchanged."""
+        ...
 
     async def delete_if_version(
         self, key: str, *, expected_version: str | None
     ) -> bool:
         """Remove an entry only if its version is unchanged."""
+        ...
 
     async def invalidate_target(self, target_uri: str) -> None:
         """Atomically invalidate all variants and advance the target generation."""
+        ...
 
 
 @runtime_checkable
@@ -94,6 +112,7 @@ class AuthBackend(Protocol):
         character_id: int,
     ) -> str | None:
         """Return an access token or None when no credential is available."""
+        ...
 
 
 @runtime_checkable
@@ -102,6 +121,7 @@ class IdentifiedAuthBackend(AuthBackend, Protocol):
 
     async def lookup_credential_id(self, *, credential_name: str) -> str | None:
         """Resolve a stable credential ID without refreshing an access token."""
+        ...
 
     async def lookup_authorization(
         self,
@@ -110,11 +130,13 @@ class IdentifiedAuthBackend(AuthBackend, Protocol):
         character_id: int,
     ) -> tuple[str, str] | None:
         """Return stable credential ID and access token, or no authorization."""
+        ...
 
     async def authorization_valid(
         self, *, credential_id: str, character_id: int
     ) -> bool:
         """Check local credential and character authorization without refresh."""
+        ...
 
 
 @runtime_checkable
@@ -123,10 +145,23 @@ class PaginationBackend(Protocol):
 
     async def collect(self, request: HttpRequest) -> HttpResponse:
         """Return one complete logical paginated response."""
+        ...
 
 
 type PageSender = Callable[[HttpRequest], Awaitable[HttpResponse]]
 type ManagedPageSender = Callable[[HttpRequest, PageSender], Awaitable[HttpResponse]]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RateLimitReconciliation:
+    """One reservation release reconciled in a shared transaction."""
+
+    reservation: object
+    used: int
+    remaining: object | None = None
+    target_bucket: str | None = None
+    max_tokens: object | None = None
+    window: object | None = None
 
 
 @runtime_checkable
@@ -148,9 +183,11 @@ class RateLimitBackend(Protocol):
         self, *, bucket: str, max_tokens: int, window: object
     ) -> None:
         """Publish a bucket's token capacity and floating-window duration."""
+        ...
 
     async def resolve_bucket(self, route_bucket: str) -> tuple[str, int, float] | None:
         """Return a response-learned bucket and policy for a route."""
+        ...
 
     async def confirm_bucket(
         self,
@@ -161,14 +198,17 @@ class RateLimitBackend(Protocol):
         window: object,
     ) -> None:
         """Replace a stale route mapping after schema and response agree."""
+        ...
 
     async def reserve(self, *, bucket: str, cost: int) -> object:
         """Atomically check applicable cooldowns and reserve bucket capacity."""
+        ...
 
     async def reserve_many(
         self, *, buckets: tuple[str, ...], cost: int
     ) -> tuple[object, ...]:
         """Atomically reserve every distinct applicable bucket."""
+        ...
 
     async def release(
         self,
@@ -181,12 +221,18 @@ class RateLimitBackend(Protocol):
         window: object | None = None,
     ) -> bool:
         """Release an existing reservation."""
+        ...
 
-    async def release_many(self, reconciliations: tuple[object, ...]) -> bool:
+    async def release_many(
+        self, reconciliations: tuple[RateLimitReconciliation, ...]
+    ) -> bool:
         """Atomically release and reconcile several reservations."""
+        ...
 
     async def set_cooldown(self, *, bucket: str, deadline: object) -> None:
         """Persist a cooldown deadline."""
+        ...
 
     async def remaining_cooldown(self, *, bucket: str) -> object | None:
         """Return remaining cooldown state."""
+        ...

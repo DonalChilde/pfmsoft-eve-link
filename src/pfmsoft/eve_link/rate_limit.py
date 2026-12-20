@@ -11,6 +11,7 @@ from diskcache_oxide import Cache
 
 from pfmsoft.eve_link.blocking import run_blocking
 from pfmsoft.eve_link.errors import EveLinkError
+from pfmsoft.eve_link.protocols import RateLimitReconciliation
 
 GLOBAL_ERROR_LIMIT_BUCKET = "esi:global:error-limit"
 
@@ -48,18 +49,6 @@ class RateLimitReservation:
     deadline: datetime
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class RateLimitReconciliation:
-    """One reservation release reconciled in a shared transaction."""
-
-    reservation: object
-    used: int
-    remaining: object | None = None
-    target_bucket: str | None = None
-    max_tokens: object | None = None
-    window: object | None = None
-
-
 def _validated_cooldown(value: object, *, bucket: str) -> datetime:
     if not isinstance(value, str):
         raise RateLimitStateError(f"Invalid cooldown deadline for '{bucket}'")
@@ -95,14 +84,17 @@ def _validated_ledger(value: object, *, bucket: str) -> dict[str, tuple[str, int
             raise RateLimitStateError(f"Invalid reservation ledger for '{bucket}'")
         if isinstance(record, str):
             deadline, cost = record, 1
-        elif (
-            isinstance(record, (list, tuple))
-            and len(record) == 2
-            and isinstance(record[0], str)
-            and type(record[1]) is int
-            and record[1] > 0
-        ):
-            deadline, cost = record
+        elif isinstance(record, (list, tuple)):
+            record_items = cast(list[object] | tuple[object, ...], record)
+            if (
+                len(record_items) != 2
+                or not isinstance(record_items[0], str)
+                or type(record_items[1]) is not int
+                or record_items[1] <= 0
+            ):
+                raise RateLimitStateError(f"Invalid reservation ledger for '{bucket}'")
+            deadline = record_items[0]
+            cost = record_items[1]
         else:
             raise RateLimitStateError(f"Invalid reservation ledger for '{bucket}'")
         _validated_datetime(deadline, label=f"reservation ledger for '{bucket}'")
@@ -115,43 +107,50 @@ def _validated_usage(value: object, *, bucket: str) -> list[tuple[str, int]]:
         raise RateLimitStateError(f"Invalid usage ledger for '{bucket}'")
     usage: list[tuple[str, int]] = []
     for item in cast(list[object] | tuple[object, ...], value):
+        if not isinstance(item, (list, tuple)):
+            raise RateLimitStateError(f"Invalid usage ledger for '{bucket}'")
+        item_values = cast(list[object] | tuple[object, ...], item)
         if (
-            not isinstance(item, (list, tuple))
-            or len(item) != 2
-            or not isinstance(item[0], str)
-            or type(item[1]) is not int
-            or item[1] <= 0
+            len(item_values) != 2
+            or not isinstance(item_values[0], str)
+            or type(item_values[1]) is not int
+            or item_values[1] <= 0
         ):
             raise RateLimitStateError(f"Invalid usage ledger for '{bucket}'")
-        _validated_datetime(item[0], label=f"usage ledger for '{bucket}'")
-        usage.append((item[0], item[1]))
+        timestamp = item_values[0]
+        cost = item_values[1]
+        _validated_datetime(timestamp, label=f"usage ledger for '{bucket}'")
+        usage.append((timestamp, cost))
     return usage
 
 
 def _validated_policy_record(value: object, *, bucket: str) -> tuple[int, float]:
+    if not isinstance(value, (list, tuple)):
+        raise RateLimitStateError(f"Invalid bucket limit for '{bucket}'")
+    values = cast(list[object] | tuple[object, ...], value)
     if (
-        not isinstance(value, (list, tuple))
-        or len(value) != 2
-        or type(value[0]) is not int
-        or value[0] <= 0
-        or type(value[1]) not in (int, float)
-        or not math.isfinite(value[1])
-        or value[1] <= 0
+        len(values) != 2
+        or type(values[0]) is not int
+        or type(values[1]) not in (int, float)
     ):
         raise RateLimitStateError(f"Invalid bucket limit for '{bucket}'")
-    return value[0], float(value[1])
+    max_tokens = values[0]
+    window = cast(int | float, values[1])
+    if max_tokens <= 0 or not math.isfinite(window) or window <= 0:
+        raise RateLimitStateError(f"Invalid bucket limit for '{bucket}'")
+    return max_tokens, float(window)
 
 
 def _validated_policies(value: object, *, bucket: str) -> tuple[tuple[int, float], ...]:
-    if isinstance(value, (list, tuple)) and len(value) == 2 and type(value[0]) is int:
-        return (_validated_policy_record(value, bucket=bucket),)
-    if not isinstance(value, (list, tuple)) or not value:
+    if not isinstance(value, (list, tuple)):
+        raise RateLimitStateError(f"Invalid bucket limit for '{bucket}'")
+    values = cast(list[object] | tuple[object, ...], value)
+    if len(values) == 2 and type(values[0]) is int:
+        return (_validated_policy_record(values, bucket=bucket),)
+    if not values:
         raise RateLimitStateError(f"Invalid bucket limit for '{bucket}'")
     return tuple(
-        dict.fromkeys(
-            _validated_policy_record(item, bucket=bucket)
-            for item in cast(list[object] | tuple[object, ...], value)
-        )
+        dict.fromkeys(_validated_policy_record(item, bucket=bucket) for item in values)
     )
 
 
@@ -164,18 +163,20 @@ def _validated_policy(value: object, *, bucket: str) -> tuple[int, float]:
 
 
 def _validated_remaining(value: object, *, bucket: str) -> tuple[datetime, int]:
+    if not isinstance(value, (list, tuple)):
+        raise RateLimitStateError(f"Invalid remaining observation for '{bucket}'")
+    values = cast(list[object] | tuple[object, ...], value)
     if (
-        not isinstance(value, (list, tuple))
-        or len(value) != 2
-        or not isinstance(value[0], str)
-        or type(value[1]) is not int
-        or value[1] < 0
+        len(values) != 2
+        or not isinstance(values[0], str)
+        or type(values[1]) is not int
+        or values[1] < 0
     ):
         raise RateLimitStateError(f"Invalid remaining observation for '{bucket}'")
     observed_at = _validated_datetime(
-        value[0], label=f"remaining observation for '{bucket}'"
+        values[0], label=f"remaining observation for '{bucket}'"
     )
-    return observed_at, value[1]
+    return observed_at, values[1]
 
 
 def _store_expiry(
@@ -649,6 +650,7 @@ class PersistentRateLimitState:
                         )
                     )
                 return tuple(reservations)
+            raise RuntimeError("Rate-limit reservation transaction did not complete")
 
         try:
             return await run_blocking("reserving rate-limit capacity", reserve_sync)
@@ -686,16 +688,20 @@ class PersistentRateLimitState:
         ):
             raise RateLimitStateError("Incomplete learned rate-limit policy")
         if target_bucket is not None and (
-            not isinstance(target_bucket, str)
-            or not target_bucket.strip()
+            not target_bucket.strip()
             or type(max_tokens) is not int
             or max_tokens <= 0
             or not isinstance(window, timedelta)
             or window <= timedelta(0)
         ):
             raise RateLimitStateError("Invalid learned rate-limit policy")
+        learned_max_tokens = (
+            cast(int, max_tokens) if target_bucket is not None else None
+        )
         learned_window = (
-            window.total_seconds() if isinstance(window, timedelta) else None
+            cast(timedelta, window).total_seconds()
+            if target_bucket is not None
+            else None
         )
         target = target_bucket if target_bucket is not None else reservation.bucket
 
@@ -724,9 +730,9 @@ class PersistentRateLimitState:
                         self._cache.get(usage_key, []), bucket=target
                     )
                     policy_key = f"eve-link:rate-limit:policy:{target}"
-                    if target_bucket is not None and max_tokens is not None:
+                    if target_bucket is not None and learned_max_tokens is not None:
                         assert learned_window is not None
-                        effective_max_tokens = max_tokens
+                        effective_max_tokens = learned_max_tokens
                         effective_window = learned_window
                         existing_policy = self._cache.get(policy_key, None)
                         if existing_policy is not None:
@@ -858,17 +864,19 @@ class PersistentRateLimitState:
                             "Incomplete learned rate-limit policy"
                         )
                     if target_bucket is not None and (
-                        not isinstance(target_bucket, str)
-                        or not target_bucket.strip()
+                        not target_bucket.strip()
                         or type(max_tokens) is not int
                         or max_tokens <= 0
                         or not isinstance(window, timedelta)
                         or window <= timedelta(0)
                     ):
                         raise RateLimitStateError("Invalid learned rate-limit policy")
+                    learned_max_tokens = (
+                        cast(int, max_tokens) if target_bucket is not None else None
+                    )
                     learned_window = (
-                        window.total_seconds()
-                        if isinstance(window, timedelta)
+                        cast(timedelta, window).total_seconds()
+                        if target_bucket is not None
                         else None
                     )
                     target = (
@@ -901,9 +909,9 @@ class PersistentRateLimitState:
                         self._cache.get(usage_key, []), bucket=target
                     )
                     policy_key = f"eve-link:rate-limit:policy:{target}"
-                    if target_bucket is not None and max_tokens is not None:
+                    if target_bucket is not None and learned_max_tokens is not None:
                         assert learned_window is not None
-                        effective_max_tokens = max_tokens
+                        effective_max_tokens = learned_max_tokens
                         effective_window = learned_window
                         existing_policy = self._cache.get(policy_key, None)
                         if existing_policy is not None:
@@ -1005,20 +1013,27 @@ class PersistentRateLimitState:
             ) from error
         if value is None:
             return None
+        if not isinstance(value, (list, tuple)):
+            raise RateLimitStateError(
+                f"Invalid learned rate-limit route '{route_bucket}'"
+            )
+        values = cast(list[object] | tuple[object, ...], value)
         if (
-            not isinstance(value, (list, tuple))
-            or len(value) != 3
-            or not isinstance(value[0], str)
-            or type(value[1]) is not int
-            or value[1] <= 0
-            or type(value[2]) not in (int, float)
-            or not math.isfinite(value[2])
-            or value[2] <= 0
+            len(values) != 3
+            or not isinstance(values[0], str)
+            or type(values[1]) is not int
+            or type(values[2]) not in (int, float)
         ):
             raise RateLimitStateError(
                 f"Invalid learned rate-limit route '{route_bucket}'"
             )
-        return value[0], value[1], float(value[2])
+        max_tokens = values[1]
+        window = cast(int | float, values[2])
+        if max_tokens <= 0 or not math.isfinite(window) or window <= 0:
+            raise RateLimitStateError(
+                f"Invalid learned rate-limit route '{route_bucket}'"
+            )
+        return values[0], max_tokens, float(window)
 
     async def confirm_bucket(
         self,

@@ -1,12 +1,14 @@
 """Tests for rewrite schema cache list and clear commands."""
 
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Self
 
 import pytest
+from typer import Context
 from typer.testing import CliRunner
 
 from pfmsoft.eve_link.cli import schema as schema_command
@@ -17,6 +19,7 @@ from pfmsoft.eve_link.configuration import (
     LoggingSettings,
     SchedulerSettings,
 )
+from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
 from pfmsoft.eve_link.schema_provider import SchemaProvider
 
 runner = CliRunner()
@@ -30,6 +33,13 @@ def _settings(directory: Path) -> EveLinkSettings:
     )
 
 
+def _settings_getter(directory: Path) -> Callable[[Context], EveLinkSettings]:
+    def get_settings(_ctx: Context) -> EveLinkSettings:
+        return _settings(directory)
+
+    return get_settings
+
+
 def test_cache_clear_requires_date_or_all(tmp_path: Path) -> None:
     """Clear rejects invocations without one unambiguous selector."""
     result = runner.invoke(clear_command.app, [])
@@ -37,28 +47,33 @@ def test_cache_clear_requires_date_or_all(tmp_path: Path) -> None:
     assert "provide --date DATE or --all" in result.stderr
 
 
-def test_cache_clear_all_reports_count(monkeypatch, tmp_path: Path) -> None:
+def test_cache_clear_all_reports_count(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Clear all returns the legacy cache manager count."""
 
     class Manager:
         def clear_all(self) -> int:
             return 3
 
+    def manager(*, cache_directory: Path) -> Manager:
+        return Manager()
+
     monkeypatch.setattr(
         clear_command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: _settings(tmp_path),
+        _settings_getter(tmp_path),
     )
-    monkeypatch.setattr(
-        clear_command, "SchemaCacheManager", lambda **_kwargs: Manager()
-    )
+    monkeypatch.setattr(clear_command, "SchemaCacheManager", manager)
 
     result = runner.invoke(clear_command.app, ["--all"])
     assert result.exit_code == 0
     assert "Cleared 3 cached schema(s)." in result.stderr
 
 
-def test_cache_list_outputs_markdown_table(monkeypatch, tmp_path: Path) -> None:
+def test_cache_list_outputs_markdown_table(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Cache list emits a plain markdown table to stdout."""
 
     class Manager:
@@ -70,12 +85,15 @@ def test_cache_list_outputs_markdown_table(monkeypatch, tmp_path: Path) -> None:
                 )
             ]
 
+    def manager(*, cache_directory: Path) -> Manager:
+        return Manager()
+
     monkeypatch.setattr(
         list_command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: _settings(tmp_path),
+        _settings_getter(tmp_path),
     )
-    monkeypatch.setattr(list_command, "SchemaCacheManager", lambda **_kwargs: Manager())
+    monkeypatch.setattr(list_command, "SchemaCacheManager", manager)
 
     result = runner.invoke(list_command.app, ["--plain"])
     assert result.exit_code == 0
@@ -118,15 +136,21 @@ def test_schema_check_reports_stale_date_metadata(
         async def __aexit__(self, *args: object) -> None:
             return None
 
+    def manager(*, cache_directory: Path) -> Manager:
+        return Manager()
+
+    def facade(_ctx: Context) -> Facade:
+        return Facade()
+
     monkeypatch.setattr(
         "pfmsoft.eve_link.cli.schema.get_eve_link_settings_from_context",
-        lambda _ctx: _settings(tmp_path),
+        _settings_getter(tmp_path),
     )
     monkeypatch.setattr(
         "pfmsoft.eve_link.cli.schema.SchemaCacheManager",
-        lambda **_kwargs: Manager(),
+        manager,
     )
-    monkeypatch.setattr(schema_command, "_facade", lambda _ctx: Facade())
+    monkeypatch.setattr(schema_command, "_facade", facade)
 
     result = runner.invoke(schema_command.app, ["check"])
     assert result.exit_code == 0
@@ -156,7 +180,7 @@ def test_schema_export_reads_cached_raw_document(
     monkeypatch.setattr(
         schema_command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: _settings(tmp_path),
+        _settings_getter(tmp_path),
     )
 
     result = runner.invoke(
@@ -192,7 +216,7 @@ def test_schema_export_all_requires_directory(
     monkeypatch.setattr(
         schema_command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: _settings(tmp_path),
+        _settings_getter(tmp_path),
     )
     output = tmp_path / "exports"
 
@@ -210,11 +234,13 @@ def test_schema_changelog_reads_cached_publication(
 ) -> None:
     """Direct changelog output uses the cache set, not a live request."""
     provider = SchemaProvider(cache_directory=tmp_path / "schema_cache")
-    provider._manager.save_changelog({"changes": ["updated"]})
+    manager = vars(provider)["_manager"]
+    assert isinstance(manager, SchemaCacheManager)
+    manager.save_changelog({"changes": ["updated"]})
     monkeypatch.setattr(
         schema_command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: _settings(tmp_path),
+        _settings_getter(tmp_path),
     )
 
     result = runner.invoke(schema_command.app, ["changelog"])

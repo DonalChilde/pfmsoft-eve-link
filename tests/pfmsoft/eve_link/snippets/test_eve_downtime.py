@@ -13,7 +13,6 @@
 """Tests for the EVE downtime date helpers."""
 
 import sys
-from typing import Any
 
 import pytest
 from whenever import Instant
@@ -27,9 +26,9 @@ def instant_proxy(now_text: str | None = None) -> type[object]:
     class ProxyInstant:
         """Construct Instants while providing a controllable now() method."""
 
-        def __new__(cls, *args: Any, **kwargs: Any) -> Instant:
+        def __new__(cls, value: str) -> Instant:
             """Construct an Instant from the supplied arguments."""
-            return Instant(*args, **kwargs)
+            return Instant(value)
 
         @classmethod
         def now(cls) -> Instant:

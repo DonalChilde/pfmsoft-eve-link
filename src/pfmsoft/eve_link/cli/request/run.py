@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable, Callable
 from contextlib import AsyncExitStack, aclosing
 from pathlib import Path
-from typing import Annotated, Literal, TextIO
+from typing import Annotated, Literal, TextIO, cast
 
 import typer
 from pfmsoft.eve_auth_manager.settings import (
@@ -39,7 +39,7 @@ from pfmsoft.eve_link.http import DiskCacheBackend, HttpTransportAdapter
 from pfmsoft.eve_link.models import EsiAuthorization
 from pfmsoft.eve_link.pagination import XPagesCollector
 from pfmsoft.eve_link.progress import ProgressSnapshot
-from pfmsoft.eve_link.protocols import AuthBackend
+from pfmsoft.eve_link.protocols import IdentifiedAuthBackend
 from pfmsoft.eve_link.rate_limit import (
     PersistentRateLimitState,
     RateLimitReconciliation,
@@ -54,12 +54,12 @@ class _LazyCliAuth:
 
     def __init__(self, ctx: typer.Context) -> None:
         self._ctx = ctx
-        self._adapter: AuthBackend | None = None
+        self._adapter: IdentifiedAuthBackend | None = None
 
     def prepare(self) -> None:
         if self._adapter is not None:
             return
-        context_data: dict[str, object] = self._ctx.obj
+        context_data = cast(dict[object, object], self._ctx.obj)
         nested_settings = context_data.get(AUTH_MANAGER_SETTINGS_KEY)
         if not isinstance(nested_settings, EveAuthManagerSettings):
             raise TypeError("Authentication manager settings are missing or invalid")

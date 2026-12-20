@@ -190,9 +190,10 @@ def test_validate_initializes_missing_schema_cache(
             nonlocal closed
             closed = True
 
-    monkeypatch.setattr(
-        validate_command, "HttpTransportAdapter", lambda **_: Transport()
-    )
+    def transport_factory(**kwargs: object) -> Transport:
+        return Transport()
+
+    monkeypatch.setattr(validate_command, "HttpTransportAdapter", transport_factory)
     result = runner.invoke(
         app,
         ["--quiet", "--input-format", "json"],

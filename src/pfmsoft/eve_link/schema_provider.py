@@ -3,6 +3,9 @@
 import shutil
 import tempfile
 from pathlib import Path
+from typing import cast
+
+import msgspec
 
 from pfmsoft.eve_link.errors import EveLinkError
 from pfmsoft.eve_link.protocols import HttpRequest, HttpTransport
@@ -29,6 +32,11 @@ class SchemaProvider:
     def __init__(self, *, cache_directory: str | Path) -> None:
         """Create a provider rooted in an application schema directory."""
         self._manager = SchemaCacheManager(cache_directory=Path(cache_directory))
+
+    @property
+    def manager(self) -> SchemaCacheManager:
+        """Return the cache manager owned by this provider."""
+        return self._manager
 
     def save_raw_schema(self, raw_schema: dict[str, object]) -> None:
         """Save one raw schema to the existing cache manager."""
@@ -73,17 +81,24 @@ class SchemaProvider:
             raise SchemaProviderError(
                 f"Compatibility-date refresh returned HTTP {dates_response.status}"
             )
-        if not isinstance(dates_response.data, dict):
-            raise SchemaProviderError(
-                "Compatibility-date response did not contain a JSON object"
+        try:
+            date_data = msgspec.convert(
+                dates_response.data, type=dict[str, object], strict=True
             )
-        raw_dates = dates_response.data.get("compatibility_dates")
+        except msgspec.ValidationError as error:
+            raise SchemaProviderError(
+                "Compatibility-date response did not contain a valid JSON object"
+            ) from error
+        raw_dates = date_data.get("compatibility_dates")
         if not isinstance(raw_dates, list) or not raw_dates:
             raise SchemaProviderError("ESI returned no compatibility dates")
-        if not all(isinstance(value, str) for value in raw_dates):
-            raise SchemaProviderError("ESI returned an invalid compatibility date")
-
-        dates = tuple(raw_dates)
+        raw_date_items = cast(list[object], raw_dates)
+        dates_list: list[str] = []
+        for value in raw_date_items:
+            if not isinstance(value, str):
+                raise SchemaProviderError("ESI returned an invalid compatibility date")
+            dates_list.append(value)
+        dates = tuple(dates_list)
         live_directory = self._manager.cache_directory
         live_directory.parent.mkdir(parents=True, exist_ok=True)
         staged_directory = Path(
@@ -107,17 +122,30 @@ class SchemaProvider:
                         f"Schema refresh for {compatibility_date} returned "
                         f"HTTP {schema_response.status}"
                     )
-                if not isinstance(schema_response.data, dict):
-                    raise SchemaProviderError(
-                        f"Schema refresh for {compatibility_date} returned no JSON object"
+                try:
+                    raw_schema = msgspec.convert(
+                        schema_response.data, type=dict[str, object], strict=True
                     )
-                raw_schema = dict(schema_response.data)
+                except msgspec.ValidationError as error:
+                    raise SchemaProviderError(
+                        f"Schema refresh for {compatibility_date} did not contain "
+                        "a valid JSON object"
+                    ) from error
                 raw_schema.setdefault("info", {})
                 info = raw_schema["info"]
-                if (
-                    not isinstance(info, dict)
-                    or info.get("version") != compatibility_date
-                ):
+                if not isinstance(info, dict):
+                    raise SchemaProviderError(
+                        f"Schema response date does not match {compatibility_date}"
+                    )
+                try:
+                    info_object = msgspec.convert(
+                        info, type=dict[str, object], strict=True
+                    )
+                except msgspec.ValidationError as error:
+                    raise SchemaProviderError(
+                        f"Schema response info is invalid for {compatibility_date}"
+                    ) from error
+                if info_object.get("version") != compatibility_date:
                     raise SchemaProviderError(
                         f"Schema response date does not match {compatibility_date}"
                     )

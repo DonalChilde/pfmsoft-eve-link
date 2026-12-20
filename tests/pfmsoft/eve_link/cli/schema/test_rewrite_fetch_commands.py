@@ -15,11 +15,6 @@ from pfmsoft.eve_link.cli.schema.util import fetch_dates as dates_command
 runner = CliRunner()
 
 
-class _Transport:
-    def __init__(self, response: object) -> None:
-        self.response = response
-
-
 def test_refresh_identifies_eve_link(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import cast
 
 import pytest
 from whenever import Instant
@@ -56,9 +57,17 @@ def _raw_openapi_schema() -> dict[str, object]:
 def _dereferenced_openapi_schema() -> dict[str, object]:
     """Build a minimal dereferenced OpenAPI schema."""
     schema = _raw_openapi_schema()
-    schema["paths"]["/status/"]["get"]["responses"]["200"]["content"][
-        "application/json"
-    ]["schema"] = {"type": "object", "properties": {"status": {"type": "string"}}}
+    paths = cast(dict[str, object], schema["paths"])
+    status = cast(dict[str, object], paths["/status/"])
+    operation = cast(dict[str, object], status["get"])
+    responses = cast(dict[str, object], operation["responses"])
+    response = cast(dict[str, object], responses["200"])
+    content = cast(dict[str, object], response["content"])
+    json_content = cast(dict[str, object], content["application/json"])
+    json_content["schema"] = {
+        "type": "object",
+        "properties": {"status": {"type": "string"}},
+    }
     return schema
 
 
@@ -84,7 +93,7 @@ def test_schema_shape_helpers_identify_supported_payloads() -> None:
 
 def test_schema_shape_helpers_reject_non_matching_shapes() -> None:
     """Return false when required top-level keys are missing."""
-    incomplete = {"openapi": "3.0.0", "info": {}, "paths": {}}
+    incomplete: dict[str, object] = {"openapi": "3.0.0", "info": {}, "paths": {}}
 
     assert is_open_api_schema(incomplete) is False
     assert is_raw_schema(_dereferenced_openapi_schema()) is False

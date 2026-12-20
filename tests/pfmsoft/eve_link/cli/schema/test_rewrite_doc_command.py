@@ -3,6 +3,8 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+from typer import Context
 from typer.testing import CliRunner
 
 from pfmsoft.eve_link.cli.schema.cache import doc as doc_command
@@ -10,7 +12,9 @@ from pfmsoft.eve_link.cli.schema.cache import doc as doc_command
 runner = CliRunner()
 
 
-def test_cache_doc_writes_atomic_markdown_file(monkeypatch, tmp_path: Path) -> None:
+def test_cache_doc_writes_atomic_markdown_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Schema docs are staged beside the destination and published atomically."""
 
     class Manager:
@@ -20,21 +24,22 @@ def test_cache_doc_writes_atomic_markdown_file(monkeypatch, tmp_path: Path) -> N
         def load(self, *, compatibility_date: str) -> object:
             return object()
 
+    def settings(_ctx: Context) -> SimpleNamespace:
+        return SimpleNamespace(application_directory=tmp_path)
+
+    def manager(**kwargs: object) -> Manager:
+        return Manager()
+
+    def generate(*, schema: object) -> str:
+        return "# Cached Schema Doc\n"
+
     monkeypatch.setattr(
         doc_command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: SimpleNamespace(application_directory=tmp_path),
+        settings,
     )
-    monkeypatch.setattr(
-        doc_command,
-        "SchemaCacheManager",
-        lambda **_kwargs: Manager(),
-    )
-    monkeypatch.setattr(
-        doc_command,
-        "generate_esi_schema_markdown_report",
-        lambda *, schema: "# Cached Schema Doc\n",
-    )
+    monkeypatch.setattr(doc_command, "SchemaCacheManager", manager)
+    monkeypatch.setattr(doc_command, "generate_esi_schema_markdown_report", generate)
     destination = tmp_path / "docs"
 
     result = runner.invoke(

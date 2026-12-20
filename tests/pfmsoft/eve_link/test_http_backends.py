@@ -13,7 +13,7 @@ from typing import ClassVar
 
 import msgspec
 import pytest
-from diskcache_oxide import Timeout
+from diskcache_oxide import Cache, Timeout
 
 from pfmsoft.eve_link.http import (
     CacheBackendError,
@@ -87,8 +87,8 @@ def test_unusable_304_retries_once_without_conditions() -> None:
             ]
         )
         revalidating = RevalidatingHttpCache(
-            transport=transport,  # type: ignore[arg-type]
-            cache=cache,  # type: ignore[arg-type]
+            transport=transport,
+            cache=cache,
         )
 
         response = await revalidating.send(
@@ -513,7 +513,9 @@ def test_target_invalidation_rolls_back_on_invalid_index(tmp_path: Path) -> None
             "key", entry, expected_version=None, target_uri=target
         )
         digest = hashlib.sha256(target.encode()).hexdigest()
-        cache._cache.set(f"eve-link:target:{digest}:invalid", 123)
+        storage = vars(cache)["_cache"]
+        assert isinstance(storage, Cache)
+        storage.set(f"eve-link:target:{digest}:invalid", 123)
         with pytest.raises(CacheBackendError, match="index"):
             await cache.invalidate_target(target)
         assert await cache.target_generation(target) is None
@@ -705,7 +707,9 @@ def test_disk_cache_set_if_version_rejects_replacement(tmp_path: Path) -> None:
             expected_version="old-version",
         )
         assert published is False
-        assert (await cache.get("esi:status")).version == "new-version"
+        current = await cache.get("esi:status")
+        assert isinstance(current, CachedHttpResponse)
+        assert current.version == "new-version"
         await cache.close()
 
     asyncio.run(scenario())
@@ -769,7 +773,9 @@ def test_version_comparison_and_update_are_atomic(
     asyncio.run(scenario())
 
 
-def test_http_adapter_send_uses_async_client(monkeypatch, tmp_path: Path) -> None:
+def test_http_adapter_send_uses_async_client(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """The production transport adapter disables redirects and closes its client."""
     sent: list[tuple[str, str]] = []
 
@@ -1075,7 +1081,7 @@ def test_cache_timeout_is_reported_explicitly(
     asyncio.run(scenario())
 
 
-class _MemoryCache:
+class _MemoryCache(DiskCacheBackend):
     def __init__(self) -> None:
         self.values: dict[str, object] = {}
         self.deleted: list[str] = []
@@ -1097,6 +1103,8 @@ class _MemoryCache:
         value: object,
         *,
         expected_version: str | None,
+        target_uri: str | None = None,
+        expected_generation: str | None = None,
     ) -> bool:
         current = self.values.get(key)
         current_version = (
@@ -1123,11 +1131,17 @@ class _MemoryCache:
         self.values.pop(key, None)
         return True
 
+    async def target_generation(self, target_uri: str) -> str | None:
+        return None
+
+    async def invalidate_target(self, target_uri: str) -> None:
+        return None
+
     async def close(self) -> None:
         self.closed = True
 
 
-class _RevalidationTransport:
+class _RevalidationTransport(HttpTransportAdapter):
     def __init__(self, responses: list[HttpResponse]) -> None:
         self.responses = iter(responses)
         self.requests: list[HttpRequest] = []
@@ -1144,7 +1158,7 @@ def test_revalidation_cache_separates_query_and_header_variants() -> None:
     """Cached responses cannot cross query, language, or compatibility dates."""
 
     async def scenario() -> None:
-        class VariantTransport:
+        class VariantTransport(HttpTransportAdapter):
             def __init__(self) -> None:
                 self.requests: list[HttpRequest] = []
 
@@ -1156,11 +1170,14 @@ def test_revalidation_cache_separates_query_and_header_variants() -> None:
                     headers={"cache-control": "max-age=3600"},
                 )
 
+            async def close(self) -> None:
+                return None
+
         transport = VariantTransport()
         cache = _MemoryCache()
         adapter = RevalidatingHttpCache(
-            transport=transport,  # type: ignore[arg-type]
-            cache=cache,  # type: ignore[arg-type]
+            transport=transport,
+            cache=cache,
         )
         url = "https://esi.evetech.net/status"
         requests = [
@@ -1207,8 +1224,8 @@ def test_revalidation_cache_skips_unsafe_requests(
             ]
         )
         adapter = RevalidatingHttpCache(
-            transport=transport,  # type: ignore[arg-type]
-            cache=cache,  # type: ignore[arg-type]
+            transport=transport,
+            cache=cache,
         )
         request = HttpRequest(
             method=method, url="https://esi.evetech.net/status", headers=headers
@@ -1237,8 +1254,8 @@ def test_revalidation_cache_does_not_store_204() -> None:
             ]
         )
         adapter = RevalidatingHttpCache(
-            transport=transport,  # type: ignore[arg-type]
-            cache=cache,  # type: ignore[arg-type]
+            transport=transport,
+            cache=cache,
         )
         request = HttpRequest(method="GET", url="https://esi.evetech.net/status")
 
@@ -1266,8 +1283,8 @@ def test_stale_entry_sends_conditional_headers_and_accepts_304() -> None:
             ]
         )
         revalidating = RevalidatingHttpCache(
-            transport=transport,  # type: ignore[arg-type]
-            cache=cache,  # type: ignore[arg-type]
+            transport=transport,
+            cache=cache,
         )
 
         request = HttpRequest(method="GET", url="https://esi.evetech.net/status")
@@ -1298,8 +1315,8 @@ def test_unusable_304_falls_back_to_full_response() -> None:
             ]
         )
         revalidating = RevalidatingHttpCache(
-            transport=transport,  # type: ignore[arg-type]
-            cache=cache,  # type: ignore[arg-type]
+            transport=transport,
+            cache=cache,
         )
 
         response = await revalidating.send(
@@ -1331,8 +1348,8 @@ def test_no_store_refresh_removes_existing_entry() -> None:
             ]
         )
         revalidating = RevalidatingHttpCache(
-            transport=transport,  # type: ignore[arg-type]
-            cache=cache,  # type: ignore[arg-type]
+            transport=transport,
+            cache=cache,
         )
 
         request = HttpRequest(method="GET", url="https://esi.evetech.net/status")

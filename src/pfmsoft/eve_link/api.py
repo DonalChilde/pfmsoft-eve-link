@@ -1,6 +1,7 @@
 """Public facade and job boundary for the eve-link rewrite."""
 
 import asyncio
+import inspect
 import logging
 import uuid
 from collections.abc import (
@@ -16,7 +17,7 @@ from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 from types import TracebackType
-from typing import Any, Protocol, Self
+from typing import Any, Protocol, Self, cast
 
 import msgspec
 
@@ -93,8 +94,19 @@ class _InputSourceFailure(Exception):
 
 
 type RequestInput = (
-    EsiRequest | Mapping[str, Any] | DecodedRequest | InvalidRequestRecord
+    EsiRequest | Mapping[str, object] | DecodedRequest | InvalidRequestRecord
 )
+type RequestBatchInput = (
+    RequestInput | Iterable[RequestInput] | AsyncIterable[RequestInput]
+)
+
+
+class _RequestProcessor(Protocol):
+    """Process one validated request within a facade job."""
+
+    async def __call__(
+        self, submitted: RequestInput, input_index: int, *, job: EveLinkJob
+    ) -> EsiResult: ...
 
 
 class _ScheduledTransport:
@@ -207,36 +219,51 @@ def _cancelled_request(submitted: object) -> dict[str, object] | None:
         value = submitted.submitted
     elif isinstance(submitted, EsiRequest):
         value = msgspec.to_builtins(submitted)
-    elif isinstance(submitted, Mapping) and all(
-        isinstance(key, str) for key in submitted
-    ):
-        value = dict(submitted)
+    elif isinstance(submitted, Mapping):
+        mapping = cast(Mapping[object, object], submitted)
+        if not all(isinstance(key, str) for key in mapping):
+            return None
+        value = dict(cast(Mapping[str, object], mapping))
     else:
         return None
     headers = value.get("header_parameters")
-    if headers is not None and (
-        not isinstance(headers, dict)
-        or not all(isinstance(key, str) for key in headers)
-    ):
+    if headers is not None and not isinstance(headers, dict):
         return None
+    if isinstance(headers, dict):
+        header_mapping = cast(dict[object, object], headers)
+        if not all(isinstance(key, str) for key in header_mapping):
+            return None
     return sanitize_submitted(value)
 
 
 class EveLinkOwnerProtocol(Protocol):
     """Owner operations required by EveLinkSchema."""
 
-    _transport: HttpTransport
-    _schema_provider: SchemaProvider | None
-    _schema_selection: SchemaSelection | None
-
-    def _bind_loop(self) -> asyncio.AbstractEventLoop:
+    def bind_loop(self) -> asyncio.AbstractEventLoop:
         """Bind or verify the owning facade event loop."""
+        ...
+
+    @property
+    def schema_provider(self) -> SchemaProvider | None:
+        """Return the configured schema provider."""
+        ...
+
+    @property
+    def schema_selection(self) -> SchemaSelection | None:
+        """Return the current schema selection."""
+        ...
+
+    def discard_schema_selection(self) -> None:
+        """Clear initialized selection so it is rebuilt on next use."""
+        ...
 
     async def refresh_schemas(self) -> tuple[str, ...]:
         """Refresh and rebuild schema selection."""
+        ...
 
     async def initialize_schemas(self) -> SchemaSelection:
         """Initialize schema selection."""
+        ...
 
 
 class EveLinkSchema:
@@ -249,12 +276,12 @@ class EveLinkSchema:
     async def list(self) -> tuple[str, ...]:
         """List cached compatibility dates."""
         eve_link = self._eve_link
-        eve_link._bind_loop()
-        if eve_link._schema_provider is not None:
-            entries = eve_link._schema_provider._manager.list_entries()
+        eve_link.bind_loop()
+        if eve_link.schema_provider is not None:
+            entries = eve_link.schema_provider.manager.list_entries()
             return tuple(entry.compatibility_date for entry in entries)
-        if eve_link._schema_selection is not None:
-            return eve_link._schema_selection.available_dates
+        if eve_link.schema_selection is not None:
+            return eve_link.schema_selection.available_dates
         raise RuntimeError("No schema provider or selection is configured")
 
     async def check(self) -> bool:
@@ -264,7 +291,7 @@ class EveLinkSchema:
     async def refresh(self) -> SchemaSelection:
         """Refresh advertised dates and rebuild pinned selection."""
         eve_link = self._eve_link
-        if eve_link._schema_provider is not None:
+        if eve_link.schema_provider is not None:
             await eve_link.refresh_schemas()
         selection = await eve_link.initialize_schemas()
         return selection
@@ -277,19 +304,19 @@ class EveLinkSchema:
     ) -> int:
         """Clear one compatibility date or all cached schemas."""
         eve_link = self._eve_link
-        eve_link._bind_loop()
-        if eve_link._schema_provider is None:
+        eve_link.bind_loop()
+        if eve_link.schema_provider is None:
             raise RuntimeError("No schema provider is configured")
         if (compatibility_date is not None) == all_dates:
             raise ValueError("Provide exactly one of compatibility_date or all_dates")
-        manager = eve_link._schema_provider._manager
+        manager = eve_link.schema_provider.manager
         if all_dates:
             deleted = manager.clear_all()
         else:
             deleted = manager.clear_date(
                 compatibility_date=compatibility_date  # type: ignore[arg-type]
             )
-        eve_link._schema_selection = None
+        eve_link.discard_schema_selection()
         return deleted
 
     async def export(
@@ -300,8 +327,8 @@ class EveLinkSchema:
     ) -> dict[str, object]:
         """Resolve and return one schema export object."""
         eve_link = self._eve_link
-        eve_link._bind_loop()
-        if eve_link._schema_provider is None:
+        eve_link.bind_loop()
+        if eve_link.schema_provider is None:
             raise RuntimeError("No schema provider is configured")
         selection = await eve_link.initialize_schemas()
         try:
@@ -310,7 +337,7 @@ class EveLinkSchema:
             raise ValueError(str(error)) from error
         if output_format not in {"raw", "dereferenced", "both"}:
             raise ValueError("output_format must be raw, dereferenced, or both")
-        cached_schema = eve_link._schema_provider._manager.load(
+        cached_schema = eve_link.schema_provider.manager.load(
             compatibility_date=index.compatibility_date
         )
         if cached_schema.raw_schema is None and output_format in {"raw", "both"}:
@@ -334,8 +361,8 @@ class EveLinkSchema:
     ) -> str:
         """Generate Markdown documentation for a selected cached schema."""
         eve_link = self._eve_link
-        eve_link._bind_loop()
-        if eve_link._schema_provider is None:
+        eve_link.bind_loop()
+        if eve_link.schema_provider is None:
             raise RuntimeError("No schema provider is configured")
         selection = await eve_link.initialize_schemas()
         try:
@@ -346,17 +373,24 @@ class EveLinkSchema:
 
         def thaw(value: object) -> object:
             if isinstance(value, dict):
-                return {key: thaw(item) for key, item in value.items()}
+                mapping = cast(dict[object, object], value)
+                return {str(key): thaw(item) for key, item in mapping.items()}
             if isinstance(value, Mapping):
-                return {key: thaw(item) for key, item in value.items()}
+                mapping = cast(Mapping[object, object], value)
+                return {str(key): thaw(item) for key, item in mapping.items()}
             if isinstance(value, tuple):
-                return [thaw(item) for item in value]
+                return [thaw(item) for item in cast(tuple[object, ...], value)]
             return value
 
         dereferenced = thaw(dict(index.schema_document))
         if not isinstance(dereferenced, dict):
             raise TypeError("Schema document could not be converted for documentation")
-        schema = EsiSchema(dereferenced_schema=dereferenced)
+        dereferenced_object = cast(dict[object, object], dereferenced)
+        if not all(isinstance(key, str) for key in dereferenced_object):
+            raise TypeError("Schema document keys must be strings")
+        schema = EsiSchema(
+            dereferenced_schema=cast(dict[str, Any], dereferenced_object)
+        )
         from pfmsoft.eve_link.schema.schema_report import (
             generate_esi_schema_markdown_report,
         )
@@ -366,11 +400,11 @@ class EveLinkSchema:
     async def changelog(self) -> object:
         """Return the changelog published with the cached schema set."""
         eve_link = self._eve_link
-        eve_link._bind_loop()
-        if eve_link._schema_provider is None:
+        eve_link.bind_loop()
+        if eve_link.schema_provider is None:
             raise RuntimeError("No schema provider is configured")
         try:
-            return eve_link._schema_provider._manager.load_changelog()
+            return eve_link.schema_provider.manager.load_changelog()
         except Exception as error:
             raise EveLinkError(
                 f"Unable to load cached schema changelog: {error}"
@@ -384,12 +418,7 @@ class EveLinkCache:
         """Bind cache inspection to its owning facade."""
         self._eve_link = eve_link
 
-    def check(
-        self,
-        input_value: (
-            RequestInput | Iterable[RequestInput] | AsyncIterable[RequestInput]
-        ),
-    ) -> EveLinkJob:
+    def check(self, input_value: RequestBatchInput) -> EveLinkJob:
         """Check one or more requests without fetching or mutating responses."""
         return self._eve_link.cache_check(input_value)
 
@@ -407,88 +436,92 @@ class EveLinkJob:
     ) -> None:
         """Initialize a job with one undelivered-result queue."""
         self._loop = loop
-        self._task = task
+        self.task = task
         self._queue = queue
         self._result_slots = asyncio.Semaphore(queue.maxsize - 2)
         self._terminal_enqueued = False
         self._terminal_consumed = False
         self._stream_consumers = 0
-        self._closed = False
-        self._progress = ProgressSnapshot(total=total)
+        self.closed = False
+        self.progress_state = ProgressSnapshot(total=total)
         self._started_at = monotonic()
         self._finished_at: float | None = None
-        self._rate_limit_wait_seconds = 0.0
+        self.rate_limit_wait_seconds = 0.0
         self.error: EsiError | None = None
-        self._warning_420_seen = False
-        self._warning_429_seen = False
+        self.warning_420_seen = False
+        self.warning_429_seen = False
         self._outcome_unknown = False
-        self._request_outcomes: dict[asyncio.Task[object], bool] = {}
-        self._pending_results: dict[asyncio.Task[EsiResult], EsiResult] = {}
-        self._latest_schema_index: OperationIndex | None = None
+        self.request_outcomes: dict[asyncio.Task[object], bool] = {}
+        self.pending_results: dict[asyncio.Task[EsiResult], EsiResult] = {}
+        self.latest_schema_index: OperationIndex | None = None
 
     @property
     def progress(self) -> ProgressSnapshot:
         """Return the latest progress snapshot."""
         end = self._finished_at if self._finished_at is not None else monotonic()
         return msgspec.structs.replace(
-            self._progress,
+            self.progress_state,
             elapsed_seconds=end - self._started_at,
-            cumulative_rate_limit_wait_seconds=self._rate_limit_wait_seconds,
+            cumulative_rate_limit_wait_seconds=self.rate_limit_wait_seconds,
         )
 
-    def _set_request_outcome(
+    def set_request_outcome(
         self, value: bool, *, task: asyncio.Task[object] | None = None
     ) -> None:
+        """Record whether a task may have sent a state-changing request."""
         current = task if task is not None else asyncio.current_task()
         self._outcome_unknown = value
         if current is not None:
-            self._request_outcomes[current] = value
+            self.request_outcomes[current] = value
 
-    def _request_outcome(self, *, task: asyncio.Task[object] | None = None) -> bool:
+    def request_outcome(self, *, task: asyncio.Task[object] | None = None) -> bool:
+        """Return the task's latest request outcome state."""
         current = task if task is not None else asyncio.current_task()
         if current is not None:
-            return self._request_outcomes.get(current, self._outcome_unknown)
+            return self.request_outcomes.get(current, self._outcome_unknown)
         return self._outcome_unknown
 
     async def cancel(self) -> None:
         """Request cancellation and wait for job cleanup."""
-        if self._task is not None:
-            if not self._task.done() and not self._task.cancelling():
-                self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
+        if self.task is not None:
+            if not self.task.done() and not self.task.cancelling():
+                self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
 
-    async def _publish(self, result: EsiResult) -> None:
-        if self._closed:
+    async def publish(self, result: EsiResult) -> None:
+        """Publish one completed result unless the job is closed."""
+        if self.closed:
             return
         await self._result_slots.acquire()
-        if self._closed:
+        if self.closed:
             self._result_slots.release()
             return
         self._queue.put_nowait(result)
 
-    def _finish(self) -> None:
+    def finish(self) -> None:
+        """Publish the terminal marker exactly once."""
         if not self._terminal_enqueued:
             self._finished_at = monotonic()
             if self.error is not None:
                 state = "failed"
-            elif self._task is not None and self._task.cancelling():
+            elif self.task is not None and self.task.cancelling():
                 state = "cancelled"
             else:
                 state = "completed"
             total = (
-                self._progress.accepted
+                self.progress_state.accepted
                 if state == "completed"
-                else self._progress.total
+                else self.progress_state.total
             )
-            self._progress = msgspec.structs.replace(
-                self._progress, state=state, total=total
+            self.progress_state = msgspec.structs.replace(
+                self.progress_state, state=state, total=total
             )
             self._terminal_enqueued = True
             self._queue.put_nowait(_END)
 
     async def close(self) -> None:
         """Cancel and close the job; closing explicitly discards queued results."""
-        self._closed = True
+        self.closed = True
         await self.cancel()
         while not self._queue.empty():
             try:
@@ -500,7 +533,7 @@ class EveLinkJob:
 
     async def results(self) -> AsyncIterator[EsiResult]:
         """Yield each undelivered result once."""
-        if self._closed:
+        if self.closed:
             raise RuntimeError("Job is closed")
         if self._stream_consumers:
             raise RuntimeError("Job already has an active result consumer")
@@ -512,7 +545,7 @@ class EveLinkJob:
                 return
             while True:
                 item = await self._queue.get()
-                if self._closed:
+                if self.closed:
                     return
                 if item is _END:
                     self._terminal_consumed = True
@@ -522,6 +555,8 @@ class EveLinkJob:
                 if isinstance(item, EsiError):
                     self.error = item
                     continue
+                if not isinstance(item, EsiResult):
+                    raise TypeError("Job queue contained an invalid result")
                 self._result_slots.release()
                 yield item
         finally:
@@ -604,6 +639,24 @@ class EveLink:
             raise RuntimeError("EveLink facade is bound to another event loop")
         return loop
 
+    def bind_loop(self) -> asyncio.AbstractEventLoop:
+        """Bind or verify the facade event loop for owned operation groups."""
+        return self._bind_loop()
+
+    @property
+    def schema_provider(self) -> SchemaProvider | None:
+        """Return the configured schema provider."""
+        return self._schema_provider
+
+    @property
+    def schema_selection(self) -> SchemaSelection | None:
+        """Return the initialized schema selection."""
+        return self._schema_selection
+
+    def discard_schema_selection(self) -> None:
+        """Clear initialized selection so it is rebuilt when requested."""
+        self._schema_selection = None
+
     async def initialize_schemas(self) -> SchemaSelection:
         """Share first-use initialization among concurrent callers."""
         loop = self._bind_loop()
@@ -670,12 +723,7 @@ class EveLink:
         self._schema_selection = await self._schema_provider.initialize()
         return dates
 
-    def run(
-        self,
-        input_value: (
-            RequestInput | Iterable[RequestInput] | AsyncIterable[RequestInput]
-        ),
-    ) -> EveLinkJob:
+    def run(self, input_value: RequestBatchInput) -> EveLinkJob:
         """Start one single or streamed collection execution job."""
         loop = self._bind_loop()
         # Reserve space for one in-flight result and the terminal marker on cancel.
@@ -686,17 +734,12 @@ class EveLink:
             loop=loop, task=None, queue=queue, total=_known_input_total(input_value)
         )
         task = loop.create_task(self._run_job(input_value, queue, job))
-        job._task = task
+        job.task = task
         task.add_done_callback(lambda _: self._finish_job(job))
         self._jobs.add(job)
         return job
 
-    def validate(
-        self,
-        input_value: (
-            RequestInput | Iterable[RequestInput] | AsyncIterable[RequestInput]
-        ),
-    ) -> EveLinkJob:
+    def validate(self, input_value: RequestBatchInput) -> EveLinkJob:
         """Start one validation-only job without executing HTTP or cache work."""
         loop = self._bind_loop()
         queue: asyncio.Queue[object] = asyncio.Queue(
@@ -706,17 +749,12 @@ class EveLink:
             loop=loop, task=None, queue=queue, total=_known_input_total(input_value)
         )
         task = loop.create_task(self._validate_job(input_value, queue, job))
-        job._task = task
+        job.task = task
         task.add_done_callback(lambda _: self._finish_job(job))
         self._jobs.add(job)
         return job
 
-    def cache_check(
-        self,
-        input_value: (
-            RequestInput | Iterable[RequestInput] | AsyncIterable[RequestInput]
-        ),
-    ) -> EveLinkJob:
+    def cache_check(self, input_value: RequestBatchInput) -> EveLinkJob:
         """Start one read-only cache-status job."""
         loop = self._bind_loop()
         queue: asyncio.Queue[object] = asyncio.Queue(
@@ -726,13 +764,13 @@ class EveLink:
             loop=loop, task=None, queue=queue, total=_known_input_total(input_value)
         )
         task = loop.create_task(self._cache_check_job(input_value, queue, job))
-        job._task = task
+        job.task = task
         task.add_done_callback(lambda _: self._finish_job(job))
         self._jobs.add(job)
         return job
 
     def _finish_job(self, job: EveLinkJob) -> None:
-        job._finish()
+        job.finish()
         self._jobs.discard(job)
 
     async def _pin_job_schema(self, job: EveLinkJob) -> None:
@@ -740,9 +778,9 @@ class EveLink:
         if selection is None and self._schema_provider is not None:
             selection = await self.initialize_schemas()
         if selection is not None:
-            job._latest_schema_index = selection.select(None)
+            job.latest_schema_index = selection.select(None)
         else:
-            job._latest_schema_index = self._schema_index
+            job.latest_schema_index = self._schema_index
 
     def _select_request_schema(
         self, request: EsiRequest, *, job: EveLinkJob | None
@@ -754,7 +792,7 @@ class EveLink:
             or compatibility_date == "latest"
         ):
             if job is not None:
-                return job._latest_schema_index
+                return job.latest_schema_index
             if self._schema_selection is not None:
                 return self._schema_selection.select(None)
         elif self._schema_selection is not None:
@@ -763,7 +801,7 @@ class EveLink:
 
     async def _validate_job(
         self,
-        input_value: object,
+        input_value: RequestBatchInput,
         queue: asyncio.Queue[object],
         job: EveLinkJob,
     ) -> None:
@@ -773,7 +811,7 @@ class EveLink:
 
     async def _cache_check_job(
         self,
-        input_value: object,
+        input_value: RequestBatchInput,
         queue: asyncio.Queue[object],
         job: EveLinkJob,
     ) -> None:
@@ -783,11 +821,11 @@ class EveLink:
 
     async def _sequential_job(
         self,
-        input_value: object,
+        input_value: RequestBatchInput,
         queue: asyncio.Queue[object],
         job: EveLinkJob,
         *,
-        processor: Callable[..., Awaitable[EsiResult]],
+        processor: _RequestProcessor,
     ) -> None:
         accepted = 0
         completed = 0
@@ -803,19 +841,21 @@ class EveLink:
             if isinstance(
                 input_value, (EsiRequest, Mapping, DecodedRequest, InvalidRequestRecord)
             ):
-                source = (input_value,)
+                source: Iterable[RequestInput] | AsyncIterable[RequestInput] = (
+                    cast(RequestInput, input_value),
+                )
             elif isinstance(input_value, AsyncIterable):
                 source = input_value
             else:
-                source = iter(input_value)
+                source = input_value
 
             if isinstance(source, AsyncIterable):
-                iterator: AsyncIterator[object] = source.__aiter__()
+                iterator: AsyncIterator[RequestInput] = source.__aiter__()
                 async for submitted in iterator:
                     input_index = accepted
                     accepted += 1
-                    job._progress = msgspec.structs.replace(
-                        job._progress, accepted=accepted
+                    job.progress_state = msgspec.structs.replace(
+                        job.progress_state, accepted=accepted
                     )
                     in_flight_request = submitted
                     in_flight_index = input_index
@@ -824,8 +864,8 @@ class EveLink:
                     failed += isinstance(
                         pending_result.result, (EsiFailure, EsiInvalid)
                     )
-                    job._progress = msgspec.structs.replace(
-                        job._progress,
+                    job.progress_state = msgspec.structs.replace(
+                        job.progress_state,
                         accepted=accepted,
                         completed=completed,
                         failed=failed,
@@ -833,7 +873,7 @@ class EveLink:
                         rate_limit_429_count=rate_limit_429_count,
                         cumulative_rate_limit_wait_seconds=cumulative_wait,
                     )
-                    await job._publish(pending_result)
+                    await job.publish(pending_result)
                     pending_result = None
                     in_flight_request = None
                     in_flight_index = None
@@ -841,8 +881,8 @@ class EveLink:
                 for submitted in source:
                     input_index = accepted
                     accepted += 1
-                    job._progress = msgspec.structs.replace(
-                        job._progress, accepted=accepted
+                    job.progress_state = msgspec.structs.replace(
+                        job.progress_state, accepted=accepted
                     )
                     in_flight_request = submitted
                     in_flight_index = input_index
@@ -851,8 +891,8 @@ class EveLink:
                     failed += isinstance(
                         pending_result.result, (EsiFailure, EsiInvalid)
                     )
-                    job._progress = msgspec.structs.replace(
-                        job._progress,
+                    job.progress_state = msgspec.structs.replace(
+                        job.progress_state,
                         accepted=accepted,
                         completed=completed,
                         failed=failed,
@@ -860,7 +900,7 @@ class EveLink:
                         rate_limit_429_count=rate_limit_429_count,
                         cumulative_rate_limit_wait_seconds=cumulative_wait,
                     )
-                    await job._publish(pending_result)
+                    await job.publish(pending_result)
                     pending_result = None
                     in_flight_request = None
                     in_flight_index = None
@@ -882,8 +922,8 @@ class EveLink:
                 )
                 completed += 1
                 cancelled = 1
-            job._progress = msgspec.structs.replace(
-                job._progress,
+            job.progress_state = msgspec.structs.replace(
+                job.progress_state,
                 accepted=accepted,
                 completed=completed,
                 failed=failed,
@@ -897,10 +937,10 @@ class EveLink:
             )
             job.error = job_error
         finally:
-            job._finish()
+            job.finish()
 
     async def _validate_one(
-        self, submitted: object, input_index: int, job: EveLinkJob
+        self, submitted: RequestInput, input_index: int, job: EveLinkJob
     ) -> EsiResult:
         if isinstance(submitted, InvalidRequestRecord):
             return EsiResult(
@@ -917,12 +957,8 @@ class EveLink:
                 request = submitted.request
             elif isinstance(submitted, EsiRequest):
                 request = submitted
-            elif isinstance(submitted, Mapping):
-                request = msgspec.convert(submitted, type=EsiRequest)
             else:
-                raise msgspec.ValidationError(
-                    "submitted request must be a request or mapping"
-                )
+                request = msgspec.convert(submitted, type=EsiRequest)
         except msgspec.ValidationError as error:
             return EsiResult(
                 input_index=input_index,
@@ -970,7 +1006,7 @@ class EveLink:
         )
 
     async def _cache_check_one(
-        self, submitted: object, input_index: int, job: EveLinkJob
+        self, submitted: RequestInput, input_index: int, job: EveLinkJob
     ) -> EsiResult:
         validation = await self._validate_one(submitted, input_index, job)
         if not isinstance(validation.result, EsiValid):
@@ -1165,7 +1201,7 @@ class EveLink:
 
     async def _run_job(
         self,
-        input_value: object,
+        input_value: RequestBatchInput,
         queue: asyncio.Queue[object],
         job: EveLinkJob,
     ) -> None:
@@ -1177,13 +1213,13 @@ class EveLink:
         cumulative_wait = 0.0
         active: dict[asyncio.Task[EsiResult], tuple[object, int]] = {}
 
-        async def submitted_items() -> AsyncIterator[object]:
+        async def submitted_items() -> AsyncIterator[RequestInput]:
             try:
                 if isinstance(
                     input_value,
                     (EsiRequest, Mapping, DecodedRequest, InvalidRequestRecord),
                 ):
-                    yield input_value
+                    yield cast(RequestInput, input_value)
                 elif isinstance(input_value, AsyncIterable):
                     async for submitted in input_value:
                         yield submitted
@@ -1195,8 +1231,8 @@ class EveLink:
                     str(error) or error.__class__.__name__
                 ) from error
 
-        async def execute(submitted: object, input_index: int) -> EsiResult:
-            job._set_request_outcome(False)
+        async def execute(submitted: RequestInput, input_index: int) -> EsiResult:
+            job.set_request_outcome(False)
             try:
                 result = await self._execute_one(submitted, input_index, job=job)
             except BlockingOperationCancelled as error:
@@ -1204,7 +1240,7 @@ class EveLink:
                 raise
             current = asyncio.current_task()
             assert current is not None
-            job._pending_results[current] = result
+            job.pending_results[current] = result
             await publish_result(current, result)
             return result
 
@@ -1222,8 +1258,8 @@ class EveLink:
                     rate_limit_429_count += 1
             completed += 1
             failed += isinstance(result.result, (EsiFailure, EsiInvalid))
-            job._progress = msgspec.structs.replace(
-                job._progress,
+            job.progress_state = msgspec.structs.replace(
+                job.progress_state,
                 accepted=accepted,
                 completed=completed,
                 failed=failed,
@@ -1231,9 +1267,9 @@ class EveLink:
                 rate_limit_429_count=rate_limit_429_count,
                 cumulative_rate_limit_wait_seconds=cumulative_wait,
             )
-            await job._publish(result)
-            job._pending_results.pop(task, None)
-            job._request_outcomes.pop(task, None)
+            await job.publish(result)
+            job.pending_results.pop(task, None)
+            job.request_outcomes.pop(task, None)
 
         async def drain_one() -> None:
             done, _ = await asyncio.wait(active, return_when=asyncio.FIRST_COMPLETED)
@@ -1246,8 +1282,8 @@ class EveLink:
             async for submitted in submitted_items():
                 input_index = accepted
                 accepted += 1
-                job._progress = msgspec.structs.replace(
-                    job._progress, accepted=accepted
+                job.progress_state = msgspec.structs.replace(
+                    job.progress_state, accepted=accepted
                 )
                 task = asyncio.create_task(execute(submitted, input_index))
                 active[task] = (submitted, input_index)
@@ -1264,7 +1300,9 @@ class EveLink:
                 code="job_error",
                 message=str(error),
             )
-            job._progress = msgspec.structs.replace(job._progress, state="failed")
+            job.progress_state = msgspec.structs.replace(
+                job.progress_state, state="failed"
+            )
             await asyncio.gather(*active, return_exceptions=True)
             active.clear()
         except asyncio.CancelledError as error:
@@ -1279,15 +1317,15 @@ class EveLink:
                 submitted, input_index = active[task]
                 if isinstance(outcome, EsiResult):
                     continue
-                pending = job._pending_results.pop(task, None)
+                pending = job.pending_results.pop(task, None)
                 if pending is not None:
-                    if not job._closed:
+                    if not job.closed:
                         queue.put_nowait(pending)
-                    job._request_outcomes.pop(task, None)
+                    job.request_outcomes.pop(task, None)
                     continue
                 if isinstance(outcome, BlockingOperationCancelled):
                     job.error = EsiError(code="backend_error", message=str(outcome))
-                if not job._closed:
+                if not job.closed:
                     queue.put_nowait(
                         EsiResult(
                             input_index=input_index,
@@ -1298,7 +1336,7 @@ class EveLink:
                                     message="cancelled",
                                     outcome_unknown=(
                                         True
-                                        if job._request_outcome(task=task)
+                                        if job.request_outcome(task=task)
                                         else msgspec.UNSET
                                     ),
                                 )
@@ -1307,9 +1345,9 @@ class EveLink:
                     )
                 completed += 1
                 cancelled += 1
-                job._request_outcomes.pop(task, None)
-            job._progress = msgspec.structs.replace(
-                job._progress,
+                job.request_outcomes.pop(task, None)
+            job.progress_state = msgspec.structs.replace(
+                job.progress_state,
                 accepted=accepted,
                 completed=completed,
                 failed=failed,
@@ -1325,19 +1363,21 @@ class EveLink:
                 message=str(error) or error.__class__.__name__,
             )
             job.error = job_error
-            job._progress = msgspec.structs.replace(job._progress, state="failed")
+            job.progress_state = msgspec.structs.replace(
+                job.progress_state, state="failed"
+            )
             await asyncio.sleep(0)
             for task in active:
                 if not task.done():
                     task.cancel()
             outcomes = await asyncio.gather(*active, return_exceptions=True)
             for task, _outcome in zip(active, outcomes, strict=True):
-                pending = job._pending_results.pop(task, None)
-                if pending is not None and not job._closed:
+                pending = job.pending_results.pop(task, None)
+                if pending is not None and not job.closed:
                     queue.put_nowait(pending)
-                job._request_outcomes.pop(task, None)
+                job.request_outcomes.pop(task, None)
         finally:
-            job._finish()
+            job.finish()
 
     def _is_retryable_response(self, response: HttpResponse) -> bool:
         """Return whether a response is eligible for a bounded GET retry."""
@@ -1428,6 +1468,7 @@ class EveLink:
         if self._rate_limit is not None:
             reservations = await self._reserve_attempt(applicable_buckets, job=job)
         send_started = False
+        attempt_timeout: asyncio.Timeout | None = None
         try:
             async with self._request_slots:
                 await self._wait_for_request_start()
@@ -1447,7 +1488,7 @@ class EveLink:
                         "Rate-limit reservation expired before network send"
                     )
                 if job is not None:
-                    job._set_request_outcome(
+                    job.set_request_outcome(
                         http_request.method
                         not in {
                             "GET",
@@ -1470,14 +1511,14 @@ class EveLink:
                 await self._invalidate_after_response(http_request, error.http_status)
             raise
         except TimeoutError as error:
-            if attempt_timeout.expired():
+            if attempt_timeout is not None and attempt_timeout.expired():
                 raise HttpBackendError(
                     "HTTP attempt exceeded its reservation deadline"
                 ) from error
             raise
         await self._invalidate_after_response(http_request, response.status)
         if job is not None:
-            job._set_request_outcome(False)
+            job.set_request_outcome(False)
         if reservations and self._rate_limit is not None:
             try:
                 await self._release_attempt(
@@ -1576,7 +1617,7 @@ class EveLink:
                     0.0, (error.available_at - datetime.now(UTC)).total_seconds()
                 )
                 if job is not None:
-                    job._rate_limit_wait_seconds += delay
+                    job.rate_limit_wait_seconds += delay
                 await asyncio.sleep(delay)
                 continue
             except Exception as error:
@@ -1652,8 +1693,16 @@ class EveLink:
                             remaining if reconciled_bucket == observed_bucket else None
                         ),
                         target_bucket=target_bucket,
-                        max_tokens=learned[1] if target_bucket is not None else None,
-                        window=learned[2] if target_bucket is not None else None,
+                        max_tokens=(
+                            learned[1]
+                            if learned is not None and target_bucket is not None
+                            else None
+                        ),
+                        window=(
+                            learned[2]
+                            if learned is not None and target_bucket is not None
+                            else None
+                        ),
                     )
                 )
             if len(reconciliations) == 1:
@@ -1725,7 +1774,7 @@ class EveLink:
 
     async def _execute_one(
         self,
-        submitted: object,
+        submitted: RequestInput,
         input_index: int,
         *,
         job: EveLinkJob | None = None,
@@ -1751,12 +1800,8 @@ class EveLink:
                 request = submitted.request
             elif isinstance(submitted, EsiRequest):
                 request = submitted
-            elif isinstance(submitted, Mapping):
-                request = msgspec.convert(submitted, type=EsiRequest)
             else:
-                raise msgspec.ValidationError(
-                    "submitted request must be a request or mapping"
-                )
+                request = msgspec.convert(submitted, type=EsiRequest)
         except msgspec.ValidationError as error:
             return EsiResult(
                 input_index=input_index,
@@ -1853,18 +1898,7 @@ class EveLink:
                     )
                 ),
             )
-        authorization: object = request.authorization
-        if not isinstance(authorization, (EsiAuthorization, msgspec.UnsetType)):
-            return EsiResult(
-                input_index=input_index,
-                request=safe_request,
-                result=EsiFailure(
-                    error=EsiError(
-                        code="auth_error",
-                        message="Invalid authorization settings",
-                    )
-                ),
-            )
+        authorization = request.authorization
         authorized = isinstance(authorization, EsiAuthorization)
         credential_id: str | None = None
         token: str | None = None
@@ -1942,9 +1976,10 @@ class EveLink:
         fenced_cache = cache if isinstance(cache, FencedCacheBackend) else None
         generation: str | None = None
         route_bucket: str | None = None
+        bucket = f"esi:public:{operation_id}"
+        cached: object | None = None
+        response: HttpResponse | None = None
         try:
-            cached: object | None = None
-            response: HttpResponse | None = None
             conditional_request = http_request
             has_validators = False
             if cache is not None:
@@ -2284,7 +2319,7 @@ class EveLink:
                         else msgspec.UNSET,
                         server_error=None if code == "http_error" else msgspec.UNSET,
                         outcome_unknown=True
-                        if job is not None and job._request_outcome()
+                        if job is not None and job.request_outcome()
                         else msgspec.UNSET,
                     )
                 ),
@@ -2379,8 +2414,8 @@ class EveLink:
                 message = "420 error limit response"
             warnings: list[EsiWarning] | msgspec.UnsetType = msgspec.UNSET
             if job is not None:
-                if response.status == 429 and not job._warning_429_seen:
-                    job._warning_429_seen = True
+                if response.status == 429 and not job.warning_429_seen:
+                    job.warning_429_seen = True
                     group = None
                     if isinstance(request.authorization, msgspec.UnsetType):
                         group = next(
@@ -2398,8 +2433,8 @@ class EveLink:
                             message=f"HTTP 429 response{detail}",
                         )
                     ]
-                elif response.status == 420 and not job._warning_420_seen:
-                    job._warning_420_seen = True
+                elif response.status == 420 and not job.warning_420_seen:
+                    job.warning_420_seen = True
                     warnings = [
                         EsiWarning(
                             code="rate_limit_420",
@@ -2578,7 +2613,9 @@ class EveLink:
         if self._cache_owned and self._cache is not None:
             close_method = getattr(self._cache, "close", None)
             if callable(close_method):
-                await close_method()
+                close_result = close_method()
+                if inspect.isawaitable(close_result):
+                    await close_result
 
     async def __aenter__(self) -> Self:
         """Enter the facade context."""

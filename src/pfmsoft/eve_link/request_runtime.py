@@ -54,7 +54,8 @@ def _parameter_value(
         return "true" if value else "false"
     if isinstance(value, list):
         items = [
-            str(item).lower() if isinstance(item, bool) else str(item) for item in value
+            str(item).lower() if isinstance(item, bool) else str(item)
+            for item in cast(list[object], value)
         ]
         if (
             parameter.location == "query"
@@ -87,23 +88,20 @@ def build_runtime_http_request(
     if operation is None:
         raise ValueError("Unknown operation identifier")
 
-    path_parameters = cast(
-        dict[str, object],
+    path_parameters = (
         {}
         if isinstance(request.path_parameters, msgspec.UnsetType)
-        else request.path_parameters,
+        else request.path_parameters
     )
-    query_parameters = cast(
-        dict[str, object],
+    query_parameters = (
         {}
         if isinstance(request.query_parameters, msgspec.UnsetType)
-        else request.query_parameters,
+        else request.query_parameters
     )
-    header_parameters = cast(
-        dict[str, object],
+    header_parameters = (
         {}
         if isinstance(request.header_parameters, msgspec.UnsetType)
-        else request.header_parameters,
+        else request.header_parameters
     )
 
     url = operation.path

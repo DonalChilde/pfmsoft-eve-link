@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+from typer import Context
 from typer.testing import CliRunner
 
 from pfmsoft.eve_link.cli.schema.util import generate_request_builders as command
@@ -29,16 +31,20 @@ def _schema() -> dict[str, object]:
 
 
 def test_generate_request_builders_writes_package_from_file(
-    monkeypatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Generate a package when an input schema file is supplied."""
     input_path = tmp_path / "schema.json"
     input_path.write_text(json.dumps(_schema()), encoding="utf-8")
     output_dir = tmp_path / "generated"
+
+    def settings(_ctx: Context) -> SimpleNamespace:
+        return SimpleNamespace()
+
     monkeypatch.setattr(
         command,
         "get_eve_link_settings_from_context",
-        lambda _ctx: SimpleNamespace(),
+        settings,
     )
 
     result = runner.invoke(

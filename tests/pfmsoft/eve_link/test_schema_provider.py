@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
+from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
 from pfmsoft.eve_link.schema_provider import SchemaProvider, SchemaProviderError
 
 
@@ -179,8 +180,10 @@ def test_refresh_refetches_complete_advertised_set(tmp_path: Path) -> None:
         if request.url.endswith("openapi.json")
     ]
     assert len(schema_requests) == 1
-    assert provider._manager.load_changelog() == {"changes": []}
-    checked_at = provider._manager.compatibility_dates_checked_at()
+    manager = vars(provider)["_manager"]
+    assert isinstance(manager, SchemaCacheManager)
+    assert manager.load_changelog() == {"changes": []}
+    checked_at = manager.compatibility_dates_checked_at()
     assert checked_at is not None
     assert checked_at.tzinfo is not None
 
