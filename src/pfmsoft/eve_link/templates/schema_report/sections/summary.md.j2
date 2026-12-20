@@ -1,7 +1,3 @@
 #### Summary
 
-| Field | Value |
-| --- | --- |
-{% for row in operation.summary_rows %}
-| {{ row.field_name }} | {{ row.value }} |
-{% endfor %}
+{{ operation.summary_table }}

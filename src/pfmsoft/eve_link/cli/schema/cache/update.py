@@ -12,6 +12,7 @@ from pfmsoft.eve_link.schema.cache.schema_cache_disk import (
     SchemaCacheManager,
 )
 from pfmsoft.eve_link.schema_provider import SchemaProvider
+from pfmsoft.eve_link.snippets.markdown_tables import MarkdownTable
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -91,12 +92,7 @@ def _build_update_report(
 
 def _build_cache_entries(entries: list[SchemaCacheEntry]) -> str:
     """Build a markdown table of cache entries."""
-    lines = [
-        "| Compatibility Date | Fetched At |",
-        "|---|---|",
-    ]
-    lines.extend(
-        f"| {entry.compatibility_date} | {entry.timestamp or 'None'} |"
-        for entry in entries
-    )
-    return "\n".join(lines)
+    table = MarkdownTable(headers=["Compatibility Date", "Fetched At"])
+    for entry in entries:
+        table.add_row([entry.compatibility_date, entry.timestamp or "None"])
+    return table.render()

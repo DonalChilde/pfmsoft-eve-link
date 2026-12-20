@@ -18,6 +18,7 @@ from pfmsoft.eve_link.cli.helpers import get_eve_link_settings_from_context
 from pfmsoft.eve_link.http import HttpTransportAdapter
 from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
 from pfmsoft.eve_link.schema_provider import SchemaProvider
+from pfmsoft.eve_link.snippets.markdown_tables import MarkdownTable
 from pfmsoft.eve_link.user_agent import build_eve_link_user_agent
 
 
@@ -51,10 +52,10 @@ def list_cache(
             return await facade.schema.list()
 
     dates = asyncio.run(list_dates())
-    typer.echo("| Compatibility Date | Fetched At |")
-    typer.echo("|---|---|")
+    table = MarkdownTable(headers=["Compatibility Date", "Fetched At"])
     for date in dates:
-        typer.echo(f"| {date} | |")
+        table.add_row([date, ""])
+    typer.echo(table.render())
 
 
 @app.command("check")

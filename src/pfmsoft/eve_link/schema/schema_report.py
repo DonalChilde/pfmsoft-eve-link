@@ -19,6 +19,7 @@ from jinja2 import Environment, PackageLoader
 from mdformat import text as mdformat_text  # type: ignore
 
 from pfmsoft.eve_link.schema.models import EsiSchema, SchemaOperation
+from pfmsoft.eve_link.snippets.markdown_tables import MarkdownTable
 
 
 @dataclass(slots=True, kw_only=True)
@@ -65,12 +66,8 @@ class OperationSectionContext:
 
     operation_id: str
     description: str
-    summary_rows: list[SummaryRowContext] = field(
-        default_factory=list[SummaryRowContext]
-    )
-    parameter_rows: list[ParameterRowContext] = field(
-        default_factory=list[ParameterRowContext]
-    )
+    summary_table: str
+    parameter_table: str
     parameters_schema_md: str
     request_body_schema_md: str
     response_schema_md: str
@@ -155,13 +152,6 @@ def _parameter_description(parameter: dict[str, Any]) -> str:
     return "-"
 
 
-def _table_cell(value: Any) -> str:
-    """Sanitize values for markdown table cells."""
-    normalized = str(value).replace("\n", " ")
-    # Escape literal pipes so markdown table columns remain stable.
-    return normalized.replace("|", "\\|")
-
-
 def _build_summary_rows(operation: SchemaOperation) -> list[SummaryRowContext]:
     """Build summary table rows for a single operation."""
     response_keys = (
@@ -175,15 +165,15 @@ def _build_summary_rows(operation: SchemaOperation) -> list[SummaryRowContext]:
     rows = [
         SummaryRowContext(
             field_name="Operation ID",
-            value=_table_cell(operation.operation_id),
+            value=operation.operation_id,
         ),
         SummaryRowContext(
             field_name="Method",
-            value=_table_cell(str(operation.method)),
+            value=str(operation.method),
         ),
         SummaryRowContext(
             field_name="Path",
-            value=_table_cell(operation.path),
+            value=operation.path,
         ),
         SummaryRowContext(
             field_name="Authorization Required",
@@ -191,15 +181,15 @@ def _build_summary_rows(operation: SchemaOperation) -> list[SummaryRowContext]:
         ),
         SummaryRowContext(
             field_name="Compatibility Date",
-            value=_table_cell(compatibility_date),
+            value=compatibility_date,
         ),
         SummaryRowContext(
             field_name="Response Keys",
-            value=_table_cell(response_keys),
+            value=response_keys,
         ),
         SummaryRowContext(
             field_name="Summary",
-            value=_table_cell(operation.summary or "-"),
+            value=operation.summary or "-",
         ),
     ]
     return rows
@@ -215,11 +205,11 @@ def _build_parameter_rows(operation: SchemaOperation) -> list[ParameterRowContex
     for parameter in parameters:
         rows.append(
             ParameterRowContext(
-                name=_table_cell(parameter.get("name", "-")),
-                parameter_in=_table_cell(parameter.get("in", "-")),
+                name=str(parameter.get("name", "-")),
+                parameter_in=str(parameter.get("in", "-")),
                 required="Yes" if parameter.get("required", False) else "No",
-                parameter_type=_table_cell(_parameter_type(parameter)),
-                description=_table_cell(_parameter_description(parameter)),
+                parameter_type=_parameter_type(parameter),
+                description=_parameter_description(parameter),
             )
         )
     return rows
@@ -258,11 +248,30 @@ def _build_operation_section_context(
             extension_dict.update(entry)
         extensions_schema_md = _render_json_fenced_block(extension_dict)
 
+    summary_rows = _build_summary_rows(operation)
+    summary_table = MarkdownTable(headers=["Field", "Value"])
+    for row in summary_rows:
+        summary_table.add_row([row.field_name, row.value])
+    parameter_rows = _build_parameter_rows(operation)
+    parameter_table = MarkdownTable(
+        headers=["Name", "In", "Required", "Type", "Description"]
+    )
+    for row in parameter_rows:
+        parameter_table.add_row(
+            [
+                row.name,
+                row.parameter_in,
+                row.required,
+                row.parameter_type,
+                row.description,
+            ]
+        )
+
     return OperationSectionContext(
         operation_id=operation.operation_id,
         description=operation.description.replace("\n", " ") or "No description.",
-        summary_rows=_build_summary_rows(operation),
-        parameter_rows=_build_parameter_rows(operation),
+        summary_table=summary_table.render(),
+        parameter_table=parameter_table.render(),
         parameters_schema_md=_render_parameters_schema(operation),
         request_body_schema_md=request_body_schema_md,
         response_schema_md=response_schema_md,

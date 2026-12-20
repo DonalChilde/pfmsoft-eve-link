@@ -6,6 +6,7 @@ import typer
 
 from pfmsoft.eve_link.cli.helpers import get_eve_link_settings_from_context
 from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
+from pfmsoft.eve_link.snippets.markdown_tables import MarkdownTable
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -33,14 +34,9 @@ def list_cache(
         cache_directory=settings.application_directory / "schema_cache"
     )
     entries = manager.list_entries()
-    lines = [
-        "# Cached ESI schema entries",
-        "",
-        "| Compatibility Date | Fetched At |",
-        "|---|---|",
-    ]
+    table = MarkdownTable(headers=["Compatibility Date", "Fetched At"])
     for entry in entries:
         fetched_at = entry.timestamp if entry.timestamp is not None else ""
-        lines.append(f"| {entry.compatibility_date} | {fetched_at} |")
-    report = "\n".join(lines)
+        table.add_row([entry.compatibility_date, fetched_at])
+    report = f"# Cached ESI schema entries\n\n{table.render()}"
     typer.echo(report)
