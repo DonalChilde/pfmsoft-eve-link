@@ -8,11 +8,16 @@ from typing import Annotated, Literal
 
 import msgspec
 import typer
+from pfmsoft.eve_auth_manager.settings import (
+    SETTINGS_KEY as AUTH_MANAGER_SETTINGS_KEY,
+)
+from pfmsoft.eve_auth_manager.settings import EveAuthManagerSettings
 from rich.console import Console
 from rich.progress import BarColumn, Progress, TextColumn
 
 from pfmsoft.eve_link import __version__
 from pfmsoft.eve_link.api import EveLink
+from pfmsoft.eve_link.auth import EveAuthManagerAdapter
 from pfmsoft.eve_link.cli.helpers import (
     check_output_destination,
     get_eve_link_settings_from_context,
@@ -20,8 +25,15 @@ from pfmsoft.eve_link.cli.helpers import (
 )
 from pfmsoft.eve_link.cli.request.services import select_cli_schemas
 from pfmsoft.eve_link.http import HttpTransportAdapter
-from pfmsoft.eve_link.models import EsiFailure, EsiInvalid, EsiRequest, EsiResult
+from pfmsoft.eve_link.models import (
+    EsiAuthorization,
+    EsiFailure,
+    EsiInvalid,
+    EsiRequest,
+    EsiResult,
+)
 from pfmsoft.eve_link.pagination import XPagesCollector
+from pfmsoft.eve_link.protocols import AuthBackend
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -120,6 +132,24 @@ def make_requests(
 
     async def execute() -> list[EsiResult]:
         settings = get_eve_link_settings_from_context(ctx)
+        auth: AuthBackend | None = None
+        if any(
+            isinstance(request.authorization, EsiAuthorization) for request in requests
+        ):
+            context_data: dict[str, object] = ctx.obj
+            nested_settings = context_data.get(AUTH_MANAGER_SETTINGS_KEY)
+            if not isinstance(nested_settings, EveAuthManagerSettings):
+                raise ValueError(
+                    "Authentication manager settings are missing or invalid"
+                )
+            try:
+                auth = EveAuthManagerAdapter(
+                    database_path=nested_settings.authorization_database_path
+                )
+            except Exception as error:
+                raise RuntimeError(
+                    "Unable to initialize authentication backend"
+                ) from error
         transport = HttpTransportAdapter(
             user_agent=f"eve-link/{__version__} (https://github.com/DonalChilde/pfmsoft-eve-link)"
         )
@@ -133,6 +163,7 @@ def make_requests(
             async with EveLink(
                 settings=settings,
                 transport=transport,
+                auth=auth,
                 schema_selection=selection,
                 paginator=XPagesCollector(
                     transport=transport,

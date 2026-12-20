@@ -8,6 +8,10 @@ from pathlib import Path
 
 import pytest
 import typer
+from pfmsoft.eve_auth_manager.settings import (
+    SETTINGS_KEY as AUTH_MANAGER_SETTINGS_KEY,
+)
+from pfmsoft.eve_auth_manager.settings import EveAuthManagerSettings
 from typer.testing import CliRunner
 
 import pfmsoft.eve_link.cli.request.run as run_command
@@ -99,6 +103,68 @@ def test_run_reports_transport_http_failure(
     assert result.exit_code == 1
     assert json.loads(result.stdout)["result"]["error"]["http_status"] == 400
     assert request_services.closed
+
+
+def test_run_uses_auth_manager_settings_without_exposing_token(
+    tmp_path: Path,
+    cli_settings: EveLinkSettings,
+    request_services: _NetworkTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Authorized CLI requests use the nested database and keep tokens private."""
+    auth_settings = EveAuthManagerSettings(
+        application_directory=tmp_path / "auth",
+        authorization_database_path=tmp_path / "auth" / "credentials.sqlite",
+        logging_directory=tmp_path / "auth" / "logs",
+    )
+    paths: list[Path] = []
+
+    class Auth:
+        def __init__(self, *, database_path: Path) -> None:
+            paths.append(database_path)
+
+        async def lookup_token(
+            self, *, credential_name: str, character_id: int
+        ) -> str | None:
+            assert (credential_name, character_id) == ("app", 42)
+            return "secret-token"
+
+    monkeypatch.setattr(run_command, "EveAuthManagerAdapter", Auth, raising=False)
+    result = runner.invoke(
+        app,
+        ["--quiet"],
+        input=(
+            '{"operation_id":"GetStatus","authorization":'
+            '{"credential_name":"app","character_id":42}}'
+        ),
+        obj={SETTINGS_KEY: cli_settings, AUTH_MANAGER_SETTINGS_KEY: auth_settings},
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert paths == [auth_settings.authorization_database_path]
+    assert (
+        request_services.requests[0].headers["Authorization"] == "Bearer secret-token"
+    )
+    assert "secret-token" not in result.stdout
+    assert "secret-token" not in result.stderr
+
+
+def test_run_reports_missing_auth_manager_settings(
+    request_services: _NetworkTransport,
+) -> None:
+    """Embedded applications must supply nested settings for authorized requests."""
+    result = runner.invoke(
+        app,
+        ["--quiet"],
+        input=(
+            '{"operation_id":"GetStatus","authorization":'
+            '{"credential_name":"app","character_id":42}}'
+        ),
+    )
+
+    assert result.exit_code != 0
+    assert "auth" in result.stderr.lower()
+    assert not request_services.requests
 
 
 def test_run_collects_declared_x_pages(
