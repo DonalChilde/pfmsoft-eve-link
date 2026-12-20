@@ -22,10 +22,12 @@ from diskcache_oxide import Cache
 # Open once per process and share it across threads; every worker opens the same path.
 # durable=True for rebuildable data: a busy lock, full disk or I/O error is a logged miss, never an exception.
 # One cache; an app with several uses the Caches registry below instead.
-cache = Cache('/var/lib/my-app/cache', timeout=1.0, durable=True)
+cache = Cache("/var/lib/my-app/cache", timeout=1.0, durable=True)
 
-cache.set('episodes:popular', episodes, expire=300)  # always give cached values an expire; False if dropped
-episodes = cache.get('episodes:popular')  # None (or default=) on a miss or an outage
+cache.set(
+    "episodes:popular", episodes, expire=300
+)  # always give cached values an expire; False if dropped
+episodes = cache.get("episodes:popular")  # None (or default=) on a miss or an outage
 ```
 
 Default to `durable=True` for any cache of data the app can rebuild. Leave it off for state (sessions, job claims, locks, counters, queues), where a dropped write is a bug; there a busy write lock raises `Timeout` after `timeout`, which the caller handles.
@@ -33,12 +35,14 @@ Default to `durable=True` for any cache of data the app can rebuild. Leave it of
 An app with several caches registers them once and looks them up by name; a cache that can't open comes back as a `NullCache` and is retried after 10 s. The recommended production setup: a durable registry for rebuildable data, and state (sessions, job claims, locks, queues) as plain caches opened directly, never through the registry (a `NullCache`'s `add()` always wins and its `push()` stores nothing) and never durable, under one directory the app owns:
 
 ```python
-caches = Caches('/var/lib/my-app/cache', durable=True, timeout=1.0)
-caches.register('pages', size_limit=2 * 2**30)
-caches['pages'].get('/about')
+caches = Caches("/var/lib/my-app/cache", durable=True, timeout=1.0)
+caches.register("pages", size_limit=2 * 2**30)
+caches["pages"].get("/about")
 
-coordination = Cache('/var/lib/my-app/state/coordination', timeout=3.0, eviction_policy='none')
-coordination.add('job:nightly', 1, expire=3600)  # exactly one worker wins
+coordination = Cache(
+    "/var/lib/my-app/state/coordination", timeout=3.0, eviction_policy="none"
+)
+coordination.add("job:nightly", 1, expire=3600)  # exactly one worker wins
 ```
 
 Plain caches by default. A `FanoutCache` for one cache that several worker processes use heavily, reading or writing (a plain `Cache` slows past two or three processes even when they only read), many threads (8 or so) on free-threaded Python, or a write-heavy load: up to 4× faster (about 6× with 8 processes only reading), for about 10 MiB more memory per process. One worker process doesn't need it.
@@ -49,21 +53,21 @@ Django: `'BACKEND': 'diskcache_oxide.DjangoCache'` (`pip install 'diskcache-oxid
 
 ```python
 CACHES = {
-    'default': {
-        'BACKEND': 'diskcache_oxide.DjangoCache',
-        'LOCATION': '/var/lib/my-site/cache/pages',
-        'TIMEOUT': 600,
-        'OPTIONS': {'durable': True, 'size_limit': 2 * 1024**3},
+    "default": {
+        "BACKEND": "diskcache_oxide.DjangoCache",
+        "LOCATION": "/var/lib/my-site/cache/pages",
+        "TIMEOUT": 600,
+        "OPTIONS": {"durable": True, "size_limit": 2 * 1024**3},
     },
-    'state': {
-        'BACKEND': 'diskcache_oxide.DjangoCache',
-        'LOCATION': '/var/lib/my-site/state/site',
-        'TIMEOUT': None,
-        'OPTIONS': {'eviction_policy': 'none'},
+    "state": {
+        "BACKEND": "diskcache_oxide.DjangoCache",
+        "LOCATION": "/var/lib/my-site/state/site",
+        "TIMEOUT": None,
+        "OPTIONS": {"eviction_policy": "none"},
     },
 }
-SESSION_ENGINE = 'django.contrib.sessions.backends.cache'
-SESSION_CACHE_ALIAS = 'state'
+SESSION_ENGINE = "django.contrib.sessions.backends.cache"
+SESSION_CACHE_ALIAS = "state"
 ```
 
 ## Rules

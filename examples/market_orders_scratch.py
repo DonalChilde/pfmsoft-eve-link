@@ -18,11 +18,11 @@ from typing import Annotated
 from uuid import uuid4
 
 import typer
+from pfmsoft.eve_link.esi_request.models import FailedEsiResponse
+from pfmsoft.eve_link.settings import EsiLinkSettings
 from pfmsoft.eve_snippets import save_text_file
 
 from pfmsoft.eve_link import EsiRequest, SimpleRequests
-from pfmsoft.eve_link.esi_request.models import FailedEsiResponse
-from pfmsoft.eve_link.settings import EsiLinkSettings
 
 app = typer.Typer(no_args_is_help=True)
 

@@ -68,6 +68,7 @@ class EsiRequest:
         to the credential that was used to obtain it. This UUID is obtained from the
         credential manager that provides the access token."""
 
+
 @dataclass(slots=True, kw_only=True)
 class EsiRequestGroup:
     name: str | None = None
