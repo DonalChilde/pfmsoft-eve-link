@@ -189,6 +189,195 @@ def test_get_retries_once_after_transient_5xx(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("release_result", ["raise", "missing"])
+def test_rate_limit_release_failure_does_not_retry_received_request(
+    tmp_path: Path, release_result: str
+) -> None:
+    """Reservation failure after a response retains its status and does not resend."""
+
+    async def scenario() -> None:
+        class FailingRelease(_FakeRateLimit):
+            async def release(self, reservation: object) -> bool:
+                if release_result == "raise":
+                    raise OSError("reservation store unavailable")
+                return False
+
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=FailingRelease(),
+        )
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ]
+        assert len(transport.requests) == 1
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.code == "rate_limit_error"
+        assert results[0].result.error.http_status == 200
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", ["raise", "missing"])
+def test_rate_limit_reservation_failure_does_not_send(
+    tmp_path: Path, failure: str
+) -> None:
+    """A failed reservation is reported without making an untracked request."""
+
+    async def scenario() -> None:
+        class FailingReserve(_FakeRateLimit):
+            async def reserve(self, *, bucket: str, cost: int) -> object:
+                if failure == "raise":
+                    raise OSError("reservation store unavailable")
+                return None
+
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=FailingReserve(),
+        )
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ]
+        assert transport.requests == []
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.code == "rate_limit_error"
+
+    asyncio.run(scenario())
+
+
+def test_redirect_processing_failure_is_not_retried(tmp_path: Path) -> None:
+    """A received redirect is reported without repeating the request."""
+
+    async def scenario() -> None:
+        class RedirectTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                raise HttpBackendError("redirect not followed", http_status=302)
+
+        transport = RedirectTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+        )
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ]
+        assert len(transport.requests) == 1
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.http_status == 302
+
+    asyncio.run(scenario())
+
+
+def test_rate_limit_cooldown_survives_reservation_release_failure(
+    tmp_path: Path,
+) -> None:
+    """A received 429 still establishes cooldown if reservation cleanup fails."""
+
+    async def scenario() -> None:
+        deadline = datetime.now(UTC) + timedelta(seconds=60)
+
+        class LimitedTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=429, data={}, headers={}, retry_after=deadline
+                )
+
+        class FailingRelease(_FakeRateLimit):
+            async def release(self, reservation: object) -> bool:
+                raise OSError("reservation store unavailable")
+
+        rate_limit = FailingRelease()
+        transport = LimitedTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=rate_limit,
+        )
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ]
+        assert len(transport.requests) == 1
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.http_status == 429
+        assert rate_limit.cooldowns == [("esi:public:GetStatus", deadline)]
+
+    asyncio.run(scenario())
+
+
+def test_malformed_rate_limited_response_still_persists_cooldown(
+    tmp_path: Path,
+) -> None:
+    """A 429 remains rate-limited even when its response body cannot be decoded."""
+
+    async def scenario() -> None:
+        deadline = datetime.now(UTC) + timedelta(seconds=60)
+
+        class InvalidBodyTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                raise HttpBackendError(
+                    "invalid response body", http_status=429, retry_after=deadline
+                )
+
+        transport = InvalidBodyTransport()
+        rate_limit = _FakeRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=rate_limit,
+        )
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ]
+        assert len(transport.requests) == 1
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.code == "rate_limit_error"
+        assert results[0].result.error.http_status == 429
+        assert rate_limit.cooldowns == [("esi:public:GetStatus", deadline)]
+
+    asyncio.run(scenario())
+
+
 def test_420_and_429_never_retry(tmp_path: Path) -> None:
     """Rate-limit statuses remain one-send failures regardless of retry budget."""
 

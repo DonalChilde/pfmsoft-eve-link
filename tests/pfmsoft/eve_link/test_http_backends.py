@@ -689,6 +689,45 @@ def test_http_adapter_preserves_status_for_malformed_response(
     asyncio.run(scenario())
 
 
+def test_http_adapter_preserves_cooldown_for_malformed_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Malformed bodies do not discard rate-limit headers."""
+
+    class _FakeResponse:
+        status_code = 429
+        headers = {"Retry-After": "60"}
+
+        def json(self) -> object:
+            raise ValueError("not JSON")
+
+    class _FakeAsyncClient:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        async def request(self, method: str, url: str, **kwargs: object) -> object:
+            return _FakeResponse()
+
+        async def aclose(self) -> None:
+            pass
+
+    monkeypatch.setattr("pfmsoft.eve_link.http.AsyncClient", _FakeAsyncClient)
+
+    async def scenario() -> None:
+        transport = HttpTransportAdapter(user_agent="test")
+        before = datetime.now(UTC)
+        with pytest.raises(HttpBackendError) as caught:
+            await transport.send(
+                HttpRequest(method="GET", url="https://esi.evetech.net/status")
+            )
+        assert caught.value.http_status == 429
+        assert caught.value.retry_after is not None
+        assert (caught.value.retry_after - before).total_seconds() >= 59
+        await transport.close()
+
+    asyncio.run(scenario())
+
+
 def test_http_adapter_enforces_total_network_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

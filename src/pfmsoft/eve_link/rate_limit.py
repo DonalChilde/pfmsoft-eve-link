@@ -16,6 +16,15 @@ class RateLimitStateError(EveLinkError):
     """Report unavailable or invalid persistent rate-limit state."""
 
 
+class RateLimitOperationError(RateLimitStateError):
+    """Report a rate-limit operation failure with any received HTTP status."""
+
+    def __init__(self, message: str, *, http_status: int | None = None) -> None:
+        """Retain the status when reservation cleanup follows a response."""
+        super().__init__(message)
+        self.http_status = http_status
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RateLimitReservation:
     """One restart-safe request reservation."""

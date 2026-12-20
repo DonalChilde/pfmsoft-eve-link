@@ -21,10 +21,19 @@ from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 class HttpBackendError(EveLinkError):
     """Report an HTTP transport or response decoding failure."""
 
-    def __init__(self, message: str, *, http_status: int | None = None) -> None:
-        """Retain a received response status when processing the response fails."""
+    def __init__(
+        self,
+        message: str,
+        *,
+        http_status: int | None = None,
+        retry_after: datetime | None = None,
+        error_limit_reset: datetime | None = None,
+    ) -> None:
+        """Retain response status and cooldown metadata after decoding fails."""
         super().__init__(message)
         self.http_status = http_status
+        self.retry_after = retry_after
+        self.error_limit_reset = error_limit_reset
 
 
 class CacheBackendError(EveLinkError):
@@ -405,6 +414,10 @@ class HttpTransportAdapter:
                 raise HttpBackendError(
                     f"Unable to decode JSON response from {request.url}: {error}",
                     http_status=response.status_code,
+                    retry_after=parse_retry_after(response.headers.get("Retry-After")),
+                    error_limit_reset=parse_error_limit_reset(
+                        response.headers.get("X-ErrorLimit-Reset")
+                    ),
                 ) from error
         return HttpResponse(
             status=response.status_code,

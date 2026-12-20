@@ -2201,6 +2201,8 @@ Verified implemented and tested:
   bypass it, and missing pagination backends produce explicit failures;
 - persistent 420/429 cooldowns, response-header parsing, per-job diagnostics,
   bounded retry budgets, and Monolith-route fallback;
+- reservation storage failures are reported without resending received requests;
+  malformed 420/429 bodies retain cooldown headers and do not bypass cooldowns;
 - HTTP transport enforces a total network deadline per attempt; incorporating the
   final reservation write into that same deadline remains unfinished;
 - JSON/JSONL parsing components, sample generation, direct schema commands,

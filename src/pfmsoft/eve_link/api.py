@@ -45,6 +45,7 @@ from pfmsoft.eve_link.protocols import (
     PaginationBackend,
     RateLimitBackend,
 )
+from pfmsoft.eve_link.rate_limit import RateLimitOperationError
 from pfmsoft.eve_link.redaction import redact_server_error
 from pfmsoft.eve_link.request_decoding import sanitize_submitted
 from pfmsoft.eve_link.request_runtime import build_runtime_http_request, target_uri
@@ -817,6 +818,19 @@ class EveLink:
                     bucket=bucket,
                     job=job,
                 )
+            except CacheBackendError, RateLimitOperationError:
+                raise
+            except HttpBackendError as error:
+                status = error.http_status
+                if (
+                    status is not None
+                    and status < 500
+                    and status not in (408, 425, 499)
+                ):
+                    raise
+                last_error = error
+                if attempt >= 2:
+                    raise
             except Exception as error:
                 last_error = error
                 if attempt >= 2:
@@ -847,10 +861,7 @@ class EveLink:
         """Reserve and send one HTTP attempt."""
         reservation = None
         if self._rate_limit is not None:
-            reservation = await self._rate_limit.reserve(
-                bucket=bucket,
-                cost=1,
-            )
+            reservation = await self._reserve_attempt(bucket)
         if job is not None:
             job._outcome_unknown = http_request.method not in {
                 "GET",
@@ -868,8 +879,65 @@ class EveLink:
         if job is not None:
             job._outcome_unknown = False
         if reservation is not None and self._rate_limit is not None:
-            await self._rate_limit.release(reservation)
+            try:
+                await self._release_attempt(reservation, status=response.status)
+            except RateLimitOperationError as release_error:
+                if response.status in (420, 429):
+                    try:
+                        await self._persist_response_cooldown(response, bucket=bucket)
+                    except Exception as cooldown_error:
+                        raise RateLimitOperationError(
+                            f"{release_error}; unable to persist cooldown: "
+                            f"{cooldown_error}",
+                            http_status=response.status,
+                        ) from cooldown_error
+                raise
         return response
+
+    async def _reserve_attempt(self, bucket: str) -> object:
+        rate_limit = self._rate_limit
+        if rate_limit is None:
+            raise RateLimitOperationError("No rate-limit backend is configured")
+        try:
+            reservation = await rate_limit.reserve(bucket=bucket, cost=1)
+        except Exception as error:
+            raise RateLimitOperationError(
+                f"Unable to reserve rate-limit bucket '{bucket}': {error}"
+            ) from error
+        if reservation is None:
+            raise RateLimitOperationError("Rate-limit backend returned no reservation")
+        return reservation
+
+    async def _release_attempt(self, reservation: object, *, status: int) -> None:
+        rate_limit = self._rate_limit
+        if rate_limit is None:
+            raise RateLimitOperationError(
+                "No rate-limit backend is configured", http_status=status
+            )
+        try:
+            released = await rate_limit.release(reservation)
+        except Exception as error:
+            raise RateLimitOperationError(
+                f"Unable to release rate-limit reservation: {error}",
+                http_status=status,
+            ) from error
+        if not released:
+            raise RateLimitOperationError(
+                "Rate-limit reservation was missing during release",
+                http_status=status,
+            )
+
+    async def _persist_response_cooldown(
+        self, response: HttpResponse, *, bucket: str
+    ) -> None:
+        rate_limit = self._rate_limit
+        if rate_limit is None:
+            return
+        deadline = response.retry_after or response.error_limit_reset
+        if deadline is None and response.status == 429:
+            deadline = datetime.now(UTC) + timedelta(seconds=60)
+        if deadline is not None:
+            await rate_limit.set_cooldown(bucket=bucket, deadline=deadline)
 
     async def _invalidate_after_response(
         self, request: HttpRequest, status: int
@@ -1164,13 +1232,10 @@ class EveLink:
                 if uses_paginator and self._paginator is not None:
                     reservation = None
                     if self._rate_limit is not None:
-                        reservation = await self._rate_limit.reserve(
-                            bucket=bucket,
-                            cost=1,
-                        )
+                        reservation = await self._reserve_attempt(bucket)
                     response = await self._paginator.collect(http_request)
                     if reservation is not None and self._rate_limit is not None:
-                        await self._rate_limit.release(reservation)
+                        await self._release_attempt(reservation, status=response.status)
                 else:
                     response = await self._send_with_retries(
                         http_request=conditional_request,
@@ -1200,8 +1265,31 @@ class EveLink:
         except PaginationRateLimit as error:
             response = error.response
         except Exception as error:
+            if isinstance(error, HttpBackendError) and error.http_status in (420, 429):
+                try:
+                    await self._persist_response_cooldown(
+                        HttpResponse(
+                            status=error.http_status,
+                            data=None,
+                            retry_after=error.retry_after,
+                            error_limit_reset=error.error_limit_reset,
+                        ),
+                        bucket=f"esi:public:{operation_id}",
+                    )
+                except Exception as cooldown_error:
+                    error = RateLimitOperationError(
+                        f"Unable to persist cooldown: {cooldown_error}",
+                        http_status=error.http_status,
+                    )
             if isinstance(error, CacheBackendError):
                 code = "cache_error"
+            elif isinstance(error, RateLimitOperationError):
+                code = "rate_limit_error"
+            elif isinstance(error, HttpBackendError) and error.http_status in (
+                420,
+                429,
+            ):
+                code = "rate_limit_error"
             elif isinstance(error, PaginationError):
                 code = "pagination_error"
             else:
@@ -1218,7 +1306,14 @@ class EveLink:
                             else str(error) or error.__class__.__name__
                         ),
                         http_status=error.http_status
-                        if isinstance(error, (HttpBackendError, CacheInvalidationError))
+                        if isinstance(
+                            error,
+                            (
+                                HttpBackendError,
+                                CacheInvalidationError,
+                                RateLimitOperationError,
+                            ),
+                        )
                         and error.http_status is not None
                         else msgspec.UNSET,
                         server_error=None if code == "http_error" else msgspec.UNSET,
@@ -1232,51 +1327,24 @@ class EveLink:
         if response.status in (429, 420):
             bucket = f"esi:public:{operation_id}"
             deadline = response.retry_after or response.error_limit_reset
-            if deadline is not None and self._rate_limit is not None:
-                try:
-                    await self._rate_limit.set_cooldown(
-                        bucket=bucket,
-                        deadline=deadline,
-                    )
-                except Exception as error:
-                    return EsiResult(
-                        input_index=input_index,
-                        request=safe_request,
-                        result=EsiFailure(
-                            error=EsiError(
-                                code="rate_limit_error",
-                                message=(
-                                    "Authenticated request backend failed"
-                                    if authorized
-                                    else str(error) or error.__class__.__name__
-                                ),
-                                http_status=response.status,
-                            )
-                        ),
-                    )
-            elif response.status == 429 and self._rate_limit is not None:
-                fallback = datetime.now(UTC) + timedelta(seconds=60)
-                try:
-                    await self._rate_limit.set_cooldown(
-                        bucket=bucket,
-                        deadline=fallback,
-                    )
-                except Exception as error:
-                    return EsiResult(
-                        input_index=input_index,
-                        request=safe_request,
-                        result=EsiFailure(
-                            error=EsiError(
-                                code="rate_limit_error",
-                                message=(
-                                    "Authenticated request backend failed"
-                                    if authorized
-                                    else str(error) or error.__class__.__name__
-                                ),
-                                http_status=response.status,
-                            )
-                        ),
-                    )
+            try:
+                await self._persist_response_cooldown(response, bucket=bucket)
+            except Exception as error:
+                return EsiResult(
+                    input_index=input_index,
+                    request=safe_request,
+                    result=EsiFailure(
+                        error=EsiError(
+                            code="rate_limit_error",
+                            message=(
+                                "Authenticated request backend failed"
+                                if authorized
+                                else str(error) or error.__class__.__name__
+                            ),
+                            http_status=response.status,
+                        )
+                    ),
+                )
             if response.status == 420 and deadline is None:
                 message = "420 response has no valid error-limit reset"
             elif response.status == 429:
