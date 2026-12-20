@@ -667,27 +667,24 @@ results cannot necessarily be delivered. Do not publish an incomplete temporary 
 or replace an existing destination; a publication failure after finalization is
 also reported explicitly.
 
-### Known Gaps
+### Resolved Baseline Gaps and Follow-ups
 
-The following areas are incomplete or unsafe in the current implementation and should
-be addressed as part of the rewrite, as budget allows:
+The rewrite has replaced the Pydantic, `pfmsoft-api-request`, and
+`pfmsoft-eve-snippets` boundaries with typed eve-link models and protocol adapters.
+It now owns request validation, pagination, response caching, schema handling,
+scheduling, rate-limit admission, progress, and cancellation behind the public
+facade. CLI modules retain terminal/file/output translation but delegate application
+behavior through that facade. Cache keys and entries are deterministic and typed,
+and authorization values are excluded or redacted from public results.
 
-- the HTTP/cache implementation is coupled to `pfmsoft-api-request`;
-- request and response models mix Pydantic-oriented serialization with application
-  dataclasses;
-- several runtime and CLI paths depend on `pfmsoft-eve-snippets`;
-- pagination behavior is centralized but not yet sufficiently model-driven for future
-  ESI pagination schemes;
-- rate-limit handling relies on generic configuration rather than complete
-  schema-derived behavior;
-- the CLI currently contains meaningful control flow and output behavior that should
-  move to the public API;
-- response/debug output can expose sensitive authorization state and needs an explicit
-  security boundary;
-- cache key and cached response types need a stable, typed, string-keyed design;
-- progress reporting and cancellation behavior are limited;
-- `market history` and other cache-miss workloads need burst-oriented scheduling;
-- the documented state of caching and rate limiting is incomplete.
+The remaining follow-ups are deliberately limited:
+
+- Windows event-loop pipe cancellation remains unverified in this Linux environment;
+- `from_id` wallet operations are not inferred as a pagination strategy unless their
+  schema positively identifies one;
+- unsupported OpenAPI dialect features remain fail-closed rather than partially
+  accepted;
+- synthetic benchmark timings are development baselines, not portable guarantees.
 
 ## Proposed Architecture
 
@@ -2177,7 +2174,7 @@ EveLink.schema.changelog(...)
 Additional schema-loading, internal model, and protocol names should fit the pfmsoft
 family conventions and be chosen before implementation.
 
-## Implementation Checkpoint - 2026-12-19
+## Implementation Checkpoint - 2026-12-20
 
 Verified implemented and tested:
 
@@ -2323,46 +2320,48 @@ is authoritative for later rewrite work until a phase updates the implementation
   `EsiSuccess`, `EsiFailure`, `EsiError`, `EsiValid`, `EsiInvalid`,
   `EveLinkJobError`, `ProgressSnapshot`, `EveLinkJob`, HTTP/cache/auth/pagination
   protocols, schema selection/pinning, and settings snapshots.
-- **Implemented partially:** `EveLink.run(...)` accepts single requests, collections,
-  and async streams. Its bounded result queue preserves completed and cancelled
-  results, but schema initialization, scheduling, and reservation cleanup remain
-  incomplete.
+- **Implemented:** `EveLink.run(...)` accepts single requests, collections, and async
+  streams. It pins schema selection, schedules bounded work, retains completed and
+  cancelled results, and cleans up or retains reservations according to whether a
+  request could have been sent.
 - **Implemented:** `EveLink.validate(...)` accepts single, collection, and async-stream
   inputs and returns `EsiValid`/`EsiInvalid` validation results without transport,
   cache, or authentication execution.
-- **Implemented partially:** `EveLink.schema.list(...)`, `EveLink.schema.check(...)`,
+- **Implemented:** `EveLink.schema.list(...)`, `EveLink.schema.check(...)`,
   `EveLink.schema.refresh(...)`, `EveLink.schema.clear(...)`, and
-  `EveLink.schema.export(...)` exist; export does not yet distinguish the original
-  raw document from its dereferenced form.
-- **Implemented partially:** `EveLink.schema.doc(...)` and
-  `EveLink.schema.changelog(...)` exist, but Markdown export and changelog
-  serialization/cache behavior remain to be hardened.
+  `EveLink.schema.export(...)` exist. Export distinguishes the original raw
+  document, dereferenced form, or both, including `--all` file workflows.
+- **Implemented:** `EveLink.schema.doc(...)` and
+  `EveLink.schema.changelog(...)` read the coherent schema/changelog publication
+  and serialize results through the CLI output layer.
 - **Mismatch to remove or supersede:** `EsiSchema` is still exported for legacy
   schema cache/reporting code. It is not the rewrite public request/result model
   and should not be documented as `EveLink.schema` functionality.
-- **Missing lifecycle:** no explicit job state enum or complete Ctrl-C cleanup test.
-  Event-loop binding, bounded result buffering, stream resumption, cancellation
-  result retention, and one-active-result-consumer rejection are implemented.
+- **Lifecycle:** progress state uses a closed `Literal` state set rather than a
+  runtime enum. Event-loop binding, bounded result buffering, stream resumption,
+  cancellation retention, Ctrl-C cleanup, and one-active-result-consumer rejection
+  are implemented and tested.
 
 #### CLI
 
 - **Implemented:** direct `eve-link run`, `eve-link validate`, `eve-link samples`,
   `eve-link config init/reset`, direct `eve-link schema list/check/refresh/doc/
   export/changelog`, and `eve-link version` without settings output.
-- **Implemented partially:** `run` uses a live HTTP transport and cached or explicitly
+- **Implemented:** `run` uses a live HTTP transport and cached or explicitly
   supplied schemas, including X-Pages collection, nested auth, persistent
-  cooldowns, and eligible public response caching. Schema-fetch requests are not
-  yet rate-coordinated, and full shared rate-limit admission remains incomplete.
+  cooldowns, authenticated/public response-cache partitions, schema fetch
+  coordination, and shared rate admission.
   `validate` uses the public facade and the same schema-selection mechanism.
-- **Implemented partially:** both commands accept stdin/stdout, JSON arrays and
+- **Implemented:** both commands accept stdin/stdout, JSON arrays and
   JSONL, format overrides, and file destinations with owner-only atomic publication
   and input-alias protection. They use strict incremental input decoding and
-  stream completed results to stdout or privately staged files. `run` catches
-  `KeyboardInterrupt`, but graceful result draining and OS-signal integration remain.
-- **Implemented directly:** `schema` commands replace the removed nested
+  stream completed results to stdout or privately staged files. `run` and `validate`
+  catch `KeyboardInterrupt`, drain accepted cleanup, and integrate OS-signal exit
+  behavior.
+- **Implemented:** `schema` commands replace the removed nested
   `eve-link schema cache` and `eve-link schema util` groups. `schema export`
-  is date-specific and does not yet implement `--all`, both raw/dereferenced
-  formats, or multi-file stdout refusal.
+  supports one date or `--all`, raw/dereferenced/both formats, and refuses
+  multi-file stdout export.
 - **Removed:** `eve-link run-group`, `eve-link uuid`, `eve-link rewrite`,
   `eve-link schema cache`, and `eve-link schema util`.
 
@@ -2413,37 +2412,26 @@ tests are established.
 
 ## Incremental Rewrite Plan
 
-Implementation started with the new dependencies, side-effect-free settings
-resolution, explicit atomic configuration initialization, and coordinated,
-backed-up configuration reset plus nested eve-auth 0.5.0 initialization in
-`eve_link/configuration.py`, request/result models in
-`eve_link/models.py`, individual-record and incremental JSONL decoding in
-`eve_link/request_decoding.py`, and incremental JSON document framing in
-`eve_link/json_input.py`. A preliminary typed operation identity index in
-`eve_link/schema/operation_index.py` records a schema date, operation identities,
-and inherited or referenced parameter descriptors, including serialization settings.
-Parameter schema keywords are preserved with an immutable document snapshot; local
-reference-object chains can be resolved on demand without recursively expanding
-schemas. References with sibling fields are rejected as ambiguous rather than
-silently discarded. A fail-closed parameter-value validator handles subsets of
-OpenAPI 3.0 and the OpenAPI 3.1 base dialect: primitive types, arrays, enums, basic
-bounds, and local references. It supports 3.1 type arrays containing one supported
-type and optional null, plus integer-valued floats, while rejecting unsupported
-schema features and dialect boundaries. A partial parameter-map validator checks
-operation lookup, supplied and required parameters, header ownership and casing,
-and applicable header defaults against that pinned snapshot. The index identifies
-declared X-Pages responses, and parameter validation reserves their page parameter
-for the runtime and checks that the first page is allowed. Other pagination remains
-undetermined; strategy detection, execution, complete request validation, and
-integration remain future work. The sampled `2026-11-19` ESI schema declares OpenAPI
-3.1.0; its 38 X-Pages first-page contracts have been checked, but other constraints
-and formats still require implementation. The existing CLI and library still use the
-legacy settings and models. A reusable configuration command with `init`, reset confirmation, and `--force`
-is implemented in `eve_link/cli/config.py` and registered with the standalone CLI.
-The root callback bypasses legacy settings and logging initialization for
-`eve-link config ...`, so reset does not initialize unrelated application state.
-Server-error redaction, the new facade, request execution, and the rest of the
-rewrite remain to be implemented.
+Implementation now uses side-effect-free settings resolution, explicit atomic
+configuration initialization, coordinated backed-up reset, and eve-auth 0.5.0
+initialization. The request/result models, strict JSON and JSONL streams, schema
+selection, operation index, runtime request builder, cache protocols, transport,
+authentication, pagination, rate-limit ledger, facade jobs, and CLI adapters are all
+implemented behind the public API.
+
+The schema index retains an immutable pinned document, resolves supported local
+reference chains, records operation and parameter metadata, identifies X-Pages and
+explicit `x-pagination` strategies, rejects unresolved request-body references, and
+retains schema rate-limit metadata. The validator is intentionally fail-closed for
+the supported OpenAPI 3.0 and 3.1 base-dialect subset: primitive types, arrays,
+objects, enums, bounds, local references, required request bodies, and caller maps.
+Unsupported constraints are rejected instead of partially validated.
+
+The standalone CLI and library use the rewrite settings and models. `run`,
+`validate`, direct schema operations, samples, configuration, and eve-auth commands
+are registered on the public rewrite surface; legacy command groups are removed.
+The remaining scope is limited to the documented platform/deferred follow-ups rather
+than incomplete rewrite infrastructure.
 
 ### Phase 0: Baseline and decisions
 
