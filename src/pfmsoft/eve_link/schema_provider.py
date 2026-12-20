@@ -127,6 +127,7 @@ class SchemaProvider:
                     raise SchemaProviderError(
                         f"Unable to stage schema {compatibility_date}: {error}"
                     ) from error
+            staged_manager.save_compatibility_dates(dates)
             changelog_response = await transport.send(
                 HttpRequest(method="GET", url=self.CHANGELOG_URL)
             )

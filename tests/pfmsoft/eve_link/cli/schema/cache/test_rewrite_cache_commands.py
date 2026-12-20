@@ -1,10 +1,13 @@
 """Tests for rewrite schema cache list and clear commands."""
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from typer.testing import CliRunner
 
+from pfmsoft.eve_link.cli import schema as schema_command
 from pfmsoft.eve_link.cli.schema.cache import clear as clear_command
 from pfmsoft.eve_link.cli.schema.cache import list as list_command
 
@@ -62,3 +65,39 @@ def test_cache_list_outputs_markdown_table(monkeypatch, tmp_path: Path) -> None:
     assert result.exit_code == 0
     assert "# Cached ESI schema entries" in result.stdout
     assert "Compatibility Date" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("checked_at", "expected"),
+    [
+        (None, "not yet been performed"),
+        (datetime.now(UTC) - timedelta(days=8), "more than one week old"),
+    ],
+)
+def test_schema_check_reports_stale_date_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    checked_at: object,
+    expected: str,
+) -> None:
+    """Schema check warns without performing a network refresh."""
+
+    class Manager:
+        def list_entries(self) -> list[SimpleNamespace]:
+            return [SimpleNamespace()]
+
+        def compatibility_dates_checked_at(self) -> object:
+            return checked_at
+
+    monkeypatch.setattr(
+        "pfmsoft.eve_link.cli.schema.get_eve_link_settings_from_context",
+        lambda _ctx: SimpleNamespace(application_directory=tmp_path),
+    )
+    monkeypatch.setattr(
+        "pfmsoft.eve_link.cli.schema.SchemaCacheManager",
+        lambda **_kwargs: Manager(),
+    )
+
+    result = runner.invoke(schema_command.app, ["check"])
+    assert result.exit_code == 0
+    assert expected in result.stderr

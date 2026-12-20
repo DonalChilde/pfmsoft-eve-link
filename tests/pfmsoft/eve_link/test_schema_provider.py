@@ -180,6 +180,9 @@ def test_refresh_refetches_complete_advertised_set(tmp_path: Path) -> None:
     ]
     assert len(schema_requests) == 1
     assert provider._manager.load_changelog() == {"changes": []}
+    checked_at = provider._manager.compatibility_dates_checked_at()
+    assert checked_at is not None
+    assert checked_at.tzinfo is not None
 
 
 def test_older_concurrent_refresh_cannot_replace_newer_publication(

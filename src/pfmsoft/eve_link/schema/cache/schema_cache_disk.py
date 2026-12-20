@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import msgspec
@@ -206,6 +207,28 @@ class SchemaCacheManager:
                 raise
             if had_live:
                 shutil.rmtree(backup_directory)
+            self._load_compatibility_dates()
+
+    def save_compatibility_dates(self, dates: tuple[str, ...]) -> None:
+        """Record a successful advertised compatibility-date check."""
+        checked = TimestampedCompatibilityDates(
+            compatibility_dates=dates,
+            timestamp=Instant.now().format_iso(),
+        )
+        with self._lock(exclusive=True):
+            self._cache_directory.mkdir(parents=True, exist_ok=True)
+            self._compatibility_dates_path().write_text(
+                checked.serialize(indent=2), encoding="utf-8"
+            )
+            self._compatibility_dates = checked
+
+    def compatibility_dates_checked_at(self) -> datetime | None:
+        """Return the persisted successful compatibility-date check time."""
+        with self._lock(exclusive=False):
+            self._load_compatibility_dates()
+            if self._compatibility_dates is None:
+                return None
+            return self._compatibility_dates.timestamp_instant.to_stdlib()
 
     def save(self, *, schema: EsiSchema) -> SchemaCacheEntry:
         """Save a schema to cache, replacing any existing entry for its date.

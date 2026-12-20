@@ -1,5 +1,6 @@
 """Schema CLI command group."""
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -48,6 +49,19 @@ def check_cache(ctx: typer.Context) -> None:
         typer.echo("No cached ESI schemas are available.", err=True)
         raise typer.Exit(code=1)
     typer.echo(f"Cached ESI schemas: {len(entries)}")
+    checked_at = manager.compatibility_dates_checked_at()
+    if checked_at is None:
+        typer.echo(
+            "Compatibility-date check has not yet been performed; "
+            "run `eve-link schema refresh`.",
+            err=True,
+        )
+    elif datetime.now(UTC) - checked_at > timedelta(days=7):
+        typer.echo(
+            "Compatibility-date check is more than one week old; "
+            "run `eve-link schema refresh`.",
+            err=True,
+        )
 
 
 @app.command("refresh")
