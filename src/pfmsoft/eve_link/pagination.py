@@ -158,21 +158,37 @@ class XPagesCollector:
                     page_number: asyncio.create_task(fetch_checked(page_number))
                     for page_number in numbers
                 }
-                try:
-                    await asyncio.gather(*tasks.values())
-                except BaseException:
-                    for task in tasks.values():
-                        task.cancel()
-                    await asyncio.gather(*tasks.values(), return_exceptions=True)
-                    raise
-                for page_number in numbers:
-                    page_data, mismatch = tasks[page_number].result()
-                    if mismatch is not None:
-                        break
-                    assert page_data is not None
-                    combined.extend(page_data)
+                completed: dict[int, list[object]] = {}
+                pending = set(tasks.values())
+                while pending and mismatch is None:
+                    done, pending = await asyncio.wait(
+                        pending, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    for task in done:
+                        try:
+                            page_data, page_mismatch = task.result()
+                        except BaseException:
+                            for remaining in pending:
+                                remaining.cancel()
+                            await asyncio.gather(*pending, return_exceptions=True)
+                            raise
+                        if page_mismatch is not None:
+                            mismatch = page_mismatch
+                            for remaining in pending:
+                                remaining.cancel()
+                            await asyncio.gather(*pending, return_exceptions=True)
+                            break
+                        assert page_data is not None
+                        page_number = next(
+                            number
+                            for number, candidate in tasks.items()
+                            if candidate is task
+                        )
+                        completed[page_number] = page_data
                 if mismatch is not None:
                     break
+                for page_number in numbers:
+                    combined.extend(completed[page_number])
 
             if mismatch is None:
                 recheck = await fetch(1)

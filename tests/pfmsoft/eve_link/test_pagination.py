@@ -212,6 +212,51 @@ def test_page_failure_cancels_outstanding_page_tasks() -> None:
     asyncio.run(scenario())
 
 
+def test_metadata_mismatch_cancels_outstanding_page_tasks() -> None:
+    """A consistency mismatch stops slower pages in the current batch."""
+
+    async def scenario() -> None:
+        third_cancelled = asyncio.Event()
+
+        class MismatchedTransport(_PageTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                page = int(request.query["page"])
+                if page == 1:
+                    return HttpResponse(
+                        status=200,
+                        data=[1],
+                        headers={
+                            "x-pages": "3",
+                            "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                        },
+                    )
+                if page == 2:
+                    return HttpResponse(
+                        status=200,
+                        data=[2],
+                        headers={
+                            "x-pages": "3",
+                            "last-modified": "Wed, 21 Oct 2015 07:29:00 GMT",
+                        },
+                    )
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    third_cancelled.set()
+                    raise
+                raise AssertionError("page 3 should be cancelled")
+
+        with pytest.raises(PaginationError, match="restart limit"):
+            await XPagesCollector(
+                transport=MismatchedTransport(),
+                max_in_flight=2,
+                max_restarts=0,
+            ).collect(HttpRequest(method="GET", url="https://example.test/"))
+        assert third_cancelled.is_set()
+
+    asyncio.run(scenario())
+
+
 def test_monolith_page_response_is_preserved_for_coordinator() -> None:
     """A recognized 520 page is not reduced to a generic pagination failure."""
 
