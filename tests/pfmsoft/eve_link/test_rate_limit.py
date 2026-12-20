@@ -118,6 +118,28 @@ def test_invalid_server_remaining_fails_closed(
     asyncio.run(scenario())
 
 
+def test_unreleased_reservation_retains_full_bucket_window(tmp_path: Path) -> None:
+    """A potentially sent request remains conservative beyond its HTTP deadline."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(
+            directory=tmp_path / "rate", attempt_timeout_seconds=0.1
+        )
+        await state.configure_bucket(
+            bucket="esi-test",
+            max_tokens=10,
+            window=timedelta(seconds=1),
+        )
+        reservation = await state.reserve(bucket="esi-test", cost=5)
+        await asyncio.sleep(0.12)
+        with pytest.raises(RateLimitCapacityError) as caught:
+            await state.reserve(bucket="esi-test", cost=5)
+        assert caught.value.available_at > reservation.deadline + timedelta(seconds=0.5)
+        await state.close()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize(
     ("max_tokens", "window"),
     [

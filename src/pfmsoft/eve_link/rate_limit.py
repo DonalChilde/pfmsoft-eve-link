@@ -383,8 +383,15 @@ class PersistentRateLimitState:
                             f"Rate-limit capacity unavailable for '{bucket}'",
                             available_at=max(now, available_at),
                         )
+                    retained_deadline = (
+                        candidate_deadline
+                        + timedelta(seconds=window_seconds)
+                        + timedelta(seconds=5)
+                    )
+                else:
+                    retained_deadline = candidate_deadline
                 reservations[reservation_id] = (
-                    candidate_deadline.isoformat(),
+                    retained_deadline.isoformat(),
                     cost,
                 )
                 expiry = _store_expiry(
