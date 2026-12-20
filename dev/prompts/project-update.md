@@ -2232,7 +2232,7 @@ Verified implemented and tested:
   snapshots also distinguish running, completed, cancelled, and failed jobs, with
   cleanup errors taking precedence over cancellation, and report elapsed time that
   stops advancing after termination; totals are available for single and sized inputs
-  and remain unknown for streamed or unsized input;
+  and remain unknown for streamed or unsized input until it is exhausted;
 - output format is inferred from `.json` or `.jsonl` destinations, defaults to JSON
   for stdout, and requires an explicit option for unrecognized filenames;
 - streamed jobs publish completed results after a later input failure;

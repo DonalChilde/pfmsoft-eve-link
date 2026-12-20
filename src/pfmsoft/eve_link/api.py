@@ -317,7 +317,14 @@ class EveLinkJob:
                 state = "cancelled"
             else:
                 state = "completed"
-            self._progress = msgspec.structs.replace(self._progress, state=state)
+            total = (
+                self._progress.accepted
+                if state == "completed"
+                else self._progress.total
+            )
+            self._progress = msgspec.structs.replace(
+                self._progress, state=state, total=total
+            )
             self._terminal_enqueued = True
             self._queue.put_nowait(_END)
 

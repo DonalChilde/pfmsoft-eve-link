@@ -194,7 +194,7 @@ def test_job_progress_elapsed_time_stops_at_completion(
 
 @pytest.mark.parametrize("method", ["run", "validate"])
 def test_job_progress_reports_known_totals(tmp_path: Path, method: str) -> None:
-    """Single and sized inputs expose their totals, but streams do not."""
+    """Streams expose their totals only once they are exhausted."""
 
     async def scenario() -> None:
         eve_link = EveLink(
@@ -210,18 +210,18 @@ def test_job_progress_reports_known_totals(tmp_path: Path, method: str) -> None:
             yield EsiRequest(operation_id="one")
 
         inputs = [
-            (EsiRequest(operation_id="one"), 1),
-            ({"operation_id": "one"}, 1),
-            ([EsiRequest(operation_id="one"), EsiRequest(operation_id="two")], 2),
-            ([], 0),
-            ((item for item in [EsiRequest(operation_id="one")]), None),
-            (source(), None),
+            (EsiRequest(operation_id="one"), 1, 1),
+            ({"operation_id": "one"}, 1, 1),
+            ([EsiRequest(operation_id="one"), EsiRequest(operation_id="two")], 2, 2),
+            ([], 0, 0),
+            ((item for item in [EsiRequest(operation_id="one")]), None, 1),
+            (source(), None, 1),
         ]
-        for value, expected in inputs:
+        for value, expected, final_total in inputs:
             job = getattr(eve_link, method)(value)
             assert job.progress.total == expected
             _ = [result async for result in job.results()]
-            assert job.progress.total == expected
+            assert job.progress.total == final_total
 
     asyncio.run(scenario())
 
@@ -1438,6 +1438,7 @@ def test_job_failure_is_visible_with_full_result_queue(
         assert job.error is not None
         assert job.error.code == "job_error"
         assert job.progress.state == "failed"
+        assert job.progress.total is None
         stream = job.results()
         assert (await anext(stream)).input_index == 0
         with pytest.raises(EveLinkJobError):

@@ -10,7 +10,8 @@ class ProgressSnapshot(msgspec.Struct, kw_only=True, frozen=True):
 
     Failed and cancelled counts are subsets of completed. Elapsed time stops
     advancing when the job terminates. Total is the size at submission for sized
-    inputs, one for a single request, or None for streams and unsized iterables.
+    inputs, one for a single request, or None for streams and unsized iterables
+    until input is exhausted.
     """
 
     state: Literal["running", "completed", "cancelled", "failed"] = "running"
