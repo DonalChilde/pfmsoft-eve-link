@@ -202,7 +202,11 @@ def test_validate_initializes_missing_schema_cache(
 
     assert result.exit_code == 0, result.stderr
     assert json.loads(result.stdout)["result"]["status"] == "valid"
-    assert len(calls) == 2
+    assert calls == [
+        "https://esi.evetech.net/meta/compatibility-dates",
+        "https://esi.evetech.net/meta/openapi.json",
+        "https://esi.evetech.net/meta/changelog",
+    ]
     assert closed
 
 
