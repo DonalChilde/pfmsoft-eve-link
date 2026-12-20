@@ -34,6 +34,7 @@ from pfmsoft.eve_link.rate_limit import (
     GLOBAL_ERROR_LIMIT_BUCKET,
     PersistentRateLimitState,
     RateLimitCapacityError,
+    RateLimitReservation,
 )
 from pfmsoft.eve_link.request_decoding import (
     DecodedRequest,
@@ -1046,6 +1047,97 @@ def test_facade_paces_repeated_request_starts(tmp_path: Path) -> None:
             assert isinstance(results[0].result, EsiSuccess)
 
         assert transport.started_at[1] - transport.started_at[0] >= 0.09
+
+    asyncio.run(scenario())
+
+
+def test_reservation_deadline_expires_before_send(tmp_path: Path) -> None:
+    """A slow admission cannot make a network request after its deadline."""
+
+    async def scenario() -> None:
+        class ExpiringRateLimit(_FakeRateLimit):
+            async def reserve(self, *, bucket: str, cost: int) -> object:
+                reservation = RateLimitReservation(
+                    reservation_id="expired-before-send",
+                    bucket=bucket,
+                    cost=cost,
+                    admitted_at=datetime.now(UTC) - timedelta(seconds=1),
+                    deadline=datetime.now(UTC) + timedelta(milliseconds=10),
+                )
+                self.reserved.append((bucket, cost))
+                await asyncio.sleep(0.02)
+                return reservation
+
+        transport = _FakeTransport()
+        rate_limit = ExpiringRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=rate_limit,
+        )
+        result = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ][0]
+
+        assert transport.requests == []
+        assert isinstance(result.result, EsiFailure)
+        assert result.result.error.code == "rate_limit_error"
+        assert rate_limit.released[0][1] == 0
+
+    asyncio.run(scenario())
+
+
+def test_network_deadline_keeps_uncertain_reservations(tmp_path: Path) -> None:
+    """Timeout after send begins cannot free potentially consumed capacity."""
+
+    async def scenario() -> None:
+        class ExpiringRateLimit(_FakeRateLimit):
+            async def reserve(self, *, bucket: str, cost: int) -> object:
+                reservation = RateLimitReservation(
+                    reservation_id=f"attempt-{len(self.reserved)}",
+                    bucket=bucket,
+                    cost=cost,
+                    admitted_at=datetime.now(UTC),
+                    deadline=datetime.now(UTC) + timedelta(milliseconds=10),
+                )
+                self.reserved.append((bucket, cost))
+                return reservation
+
+        class SlowTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                await asyncio.sleep(1)
+                raise AssertionError("deadline should have fired")
+
+        transport = SlowTransport()
+        rate_limit = ExpiringRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=rate_limit,
+        )
+        result = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ][0]
+
+        assert len(transport.requests) == 3
+        assert rate_limit.released == []
+        assert isinstance(result.result, EsiFailure)
+        assert result.result.error.code == "http_error"
 
     asyncio.run(scenario())
 

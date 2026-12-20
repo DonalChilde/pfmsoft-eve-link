@@ -177,6 +177,16 @@ def _bucket_identity(bucket: str) -> str:
     return "public"
 
 
+def _reservation_deadline(reservations: tuple[object, ...]) -> datetime | None:
+    deadlines = [
+        deadline
+        for reservation in reservations
+        if isinstance(deadline := getattr(reservation, "deadline", None), datetime)
+        and deadline.utcoffset() is not None
+    ]
+    return min(deadlines) if deadlines else None
+
+
 def _cancelled_request(submitted: object) -> dict[str, object] | None:
     if isinstance(submitted, (DecodedRequest, InvalidRequestRecord)):
         if submitted.submitted is None:
@@ -1139,6 +1149,21 @@ class EveLink:
         try:
             async with self._request_slots:
                 await self._wait_for_request_start()
+                reservation_deadline = _reservation_deadline(reservations)
+                remaining = (
+                    max(
+                        0.0,
+                        (reservation_deadline - datetime.now(UTC)).total_seconds(),
+                    )
+                    if reservation_deadline is not None
+                    else None
+                )
+                if remaining == 0:
+                    await self._release_unsent_attempt(reservations)
+                    reservations = ()
+                    raise RateLimitOperationError(
+                        "Rate-limit reservation expired before network send"
+                    )
                 if job is not None:
                     job._set_request_outcome(
                         http_request.method
@@ -1151,7 +1176,9 @@ class EveLink:
                     )
                 send = sender if sender is not None else self._transport.send
                 send_started = True
-                response = await send(http_request)
+                attempt_timeout = asyncio.timeout(remaining)
+                async with attempt_timeout:
+                    response = await send(http_request)
         except asyncio.CancelledError:
             if not send_started and reservations and self._rate_limit is not None:
                 await self._release_unsent_attempt(reservations)
@@ -1159,6 +1186,12 @@ class EveLink:
         except HttpBackendError as error:
             if error.http_status is not None:
                 await self._invalidate_after_response(http_request, error.http_status)
+            raise
+        except TimeoutError as error:
+            if attempt_timeout.expired():
+                raise HttpBackendError(
+                    "HTTP attempt exceeded its reservation deadline"
+                ) from error
             raise
         await self._invalidate_after_response(http_request, response.status)
         if job is not None:
