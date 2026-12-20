@@ -475,7 +475,7 @@ class EveLink:
         job = EveLinkJob(loop=loop, task=None, queue=queue)
         task = loop.create_task(self._run_job(input_value, queue, job))
         job._task = task
-        task.add_done_callback(lambda _: job._finish())
+        task.add_done_callback(lambda _: self._finish_job(job))
         self._jobs.add(job)
         return job
 
@@ -496,9 +496,13 @@ class EveLink:
         job = EveLinkJob(loop=loop, task=None, queue=queue)
         task = loop.create_task(self._validate_job(input_value, queue, job))
         job._task = task
-        task.add_done_callback(lambda _: job._finish())
+        task.add_done_callback(lambda _: self._finish_job(job))
         self._jobs.add(job)
         return job
+
+    def _finish_job(self, job: EveLinkJob) -> None:
+        job._finish()
+        self._jobs.discard(job)
 
     async def _pin_job_schema(self, job: EveLinkJob) -> None:
         selection = self._schema_selection

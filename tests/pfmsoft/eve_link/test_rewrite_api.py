@@ -2750,6 +2750,28 @@ def test_job_close_discards_remaining_results(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("operation", ["run", "validate"])
+def test_facade_does_not_retain_finished_jobs(tmp_path: Path, operation: str) -> None:
+    """Completed jobs do not accumulate on a long-lived facade."""
+
+    async def scenario() -> None:
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+        )
+        for _ in range(10):
+            job = getattr(eve_link, operation)(EsiRequest(operation_id="GetStatus"))
+            _ = [result async for result in job.results()]
+        await asyncio.sleep(0)
+        assert not eve_link._jobs
+
+    asyncio.run(scenario())
+
+
 def test_mixed_schema_selectors_pin_each_request(tmp_path: Path) -> None:
     """Exact, latest, omitted, and unavailable selectors resolve independently."""
 
