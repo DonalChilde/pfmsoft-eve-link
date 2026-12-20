@@ -11,6 +11,8 @@ from diskcache_oxide import Cache
 from pfmsoft.eve_link.blocking import run_blocking
 from pfmsoft.eve_link.errors import EveLinkError
 
+GLOBAL_ERROR_LIMIT_BUCKET = "esi:global:error-limit"
+
 
 class RateLimitStateError(EveLinkError):
     """Report unavailable or invalid persistent rate-limit state."""
@@ -33,6 +35,20 @@ class RateLimitReservation:
     bucket: str
     cost: int
     deadline: datetime
+
+
+def _validated_cooldown(value: object, *, bucket: str) -> datetime:
+    if not isinstance(value, str):
+        raise RateLimitStateError(f"Invalid cooldown deadline for '{bucket}'")
+    try:
+        deadline = datetime.fromisoformat(value)
+    except ValueError as error:
+        raise RateLimitStateError(
+            f"Invalid cooldown deadline for '{bucket}'"
+        ) from error
+    if deadline.utcoffset() is None:
+        raise RateLimitStateError(f"Invalid cooldown deadline for '{bucket}'")
+    return deadline.astimezone(UTC)
 
 
 def _validated_ledger(value: object, *, bucket: str) -> dict[str, str]:
@@ -99,6 +115,17 @@ class PersistentRateLimitState:
             deadline: datetime | None = None
             with self._cache.transact():
                 now = datetime.now(UTC)
+                missing = object()
+                for cooldown_bucket in (GLOBAL_ERROR_LIMIT_BUCKET, bucket):
+                    cooldown_key = f"eve-link:rate-limit:cooldown:{cooldown_bucket}"
+                    value = self._cache.get(cooldown_key, missing)
+                    if (
+                        value is not missing
+                        and _validated_cooldown(value, bucket=cooldown_bucket) > now
+                    ):
+                        raise RateLimitStateError(
+                            f"Rate-limit cooldown active for '{cooldown_bucket}'"
+                        )
                 candidate_deadline = now + timedelta(
                     seconds=self._attempt_timeout_seconds
                 )
@@ -194,20 +221,7 @@ class PersistentRateLimitState:
             with self._cache.transact():
                 current = self._cache.get(key, missing)
                 if current is not missing:
-                    if not isinstance(current, str):
-                        raise RateLimitStateError(
-                            f"Invalid cooldown deadline for '{bucket}'"
-                        )
-                    try:
-                        existing = datetime.fromisoformat(current)
-                    except ValueError as error:
-                        raise RateLimitStateError(
-                            f"Invalid cooldown deadline for '{bucket}'"
-                        ) from error
-                    if existing.utcoffset() is None:
-                        raise RateLimitStateError(
-                            f"Invalid cooldown deadline for '{bucket}'"
-                        )
+                    existing = _validated_cooldown(current, bucket=bucket)
                     if existing >= deadline:
                         completed = True
                 if not completed:
@@ -247,17 +261,8 @@ class PersistentRateLimitState:
             ) from error
         if value is missing:
             return None
-        if not isinstance(value, str):
-            raise RateLimitStateError(f"Invalid cooldown deadline for '{bucket}'")
-        try:
-            deadline = datetime.fromisoformat(value)
-        except ValueError as error:
-            raise RateLimitStateError(
-                f"Invalid cooldown deadline for '{bucket}'"
-            ) from error
-        if deadline.utcoffset() is None:
-            raise RateLimitStateError(f"Invalid cooldown deadline for '{bucket}'")
-        remaining = deadline.astimezone(UTC) - datetime.now(UTC)
+        deadline = _validated_cooldown(value, bucket=bucket)
+        remaining = deadline - datetime.now(UTC)
         return remaining if remaining > timedelta(0) else None
 
     async def close(self) -> None:

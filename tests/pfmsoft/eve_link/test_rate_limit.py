@@ -10,10 +10,30 @@ from typing import Any
 import pytest
 
 from pfmsoft.eve_link.rate_limit import (
+    GLOBAL_ERROR_LIMIT_BUCKET,
     PersistentRateLimitState,
     RateLimitReservation,
     RateLimitStateError,
 )
+
+
+@pytest.mark.parametrize("scope", ["route", "global"])
+def test_reservation_rejects_active_cooldown(tmp_path: Path, scope: str) -> None:
+    """Admission checks the route and shared 420 cooldown before reservation."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "cooldowns")
+        bucket = "esi:public:GetStatus"
+        cooldown = bucket if scope == "route" else GLOBAL_ERROR_LIMIT_BUCKET
+        await state.set_cooldown(
+            bucket=cooldown, deadline=datetime.now(UTC) + timedelta(seconds=30)
+        )
+        with pytest.raises(RateLimitStateError, match="cooldown"):
+            await state.reserve(bucket=bucket, cost=1)
+        assert state._cache.get(f"eve-link:rate-limit:ledger:{bucket}") is None
+        await state.close()
+
+    asyncio.run(scenario())
 
 
 def _reserve_process(directory: str, output: multiprocessing.Queue) -> None:
@@ -69,7 +89,7 @@ def test_invalid_backend_arguments_fail_explicitly(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("action", ["read", "write"])
+@pytest.mark.parametrize("action", ["read", "write", "reserve"])
 @pytest.mark.parametrize("corrupt", [None, 123, "invalid", "2026-01-01T00:00:00"])
 def test_corrupt_cooldown_does_not_allow_new_requests(
     tmp_path: Path, corrupt: object, action: str
@@ -82,11 +102,62 @@ def test_corrupt_cooldown_does_not_allow_new_requests(
         with pytest.raises(RateLimitStateError, match="cooldown"):
             if action == "read":
                 await state.remaining_cooldown(bucket="esi-test")
-            else:
+            elif action == "write":
                 await state.set_cooldown(
                     bucket="esi-test", deadline=datetime.now(UTC) + timedelta(seconds=1)
                 )
+            else:
+                await state.reserve(bucket="esi-test", cost=1)
         await state.close()
+
+    asyncio.run(scenario())
+
+
+def test_global_cooldown_and_admission_share_transaction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A competing admission cannot pass a cooldown being committed."""
+
+    async def scenario() -> None:
+        first = PersistentRateLimitState(directory=tmp_path / "rate", lock_timeout=2)
+        second = PersistentRateLimitState(directory=tmp_path / "rate", lock_timeout=2)
+        original_cache = first._cache
+        entered = threading.Event()
+        release = threading.Event()
+
+        class PausedCache:
+            def __getattr__(self, name: str) -> Any:
+                return getattr(original_cache, name)
+
+            def get(self, key: str, default: object = None) -> object:
+                result = original_cache.get(key, default)
+                entered.set()
+                if not release.wait(timeout=5):
+                    raise TimeoutError("test did not release cooldown transaction")
+                return result
+
+        monkeypatch.setattr(first, "_cache", PausedCache())
+        writer = asyncio.create_task(
+            first.set_cooldown(
+                bucket=GLOBAL_ERROR_LIMIT_BUCKET,
+                deadline=datetime.now(UTC) + timedelta(seconds=30),
+            )
+        )
+        try:
+            assert await asyncio.to_thread(entered.wait, 1)
+            reservation = asyncio.create_task(
+                second.reserve(bucket="esi:public:another-route", cost=1)
+            )
+            await asyncio.sleep(0.1)
+            assert not reservation.done()
+        finally:
+            release.set()
+        await writer
+        with pytest.raises(RateLimitStateError, match="cooldown"):
+            await reservation
+        monkeypatch.setattr(first, "_cache", original_cache)
+        await first.close()
+        await second.close()
 
     asyncio.run(scenario())
 

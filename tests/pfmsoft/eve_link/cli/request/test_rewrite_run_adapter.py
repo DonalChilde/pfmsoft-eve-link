@@ -282,10 +282,12 @@ def test_paginated_rate_limit_persists_cooldown(
                     "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
                 },
             )
+        deadline = datetime.now(UTC) + timedelta(seconds=30)
         return HttpResponse(
             status=status,
             data={"error": "limited"},
-            retry_after=datetime.now(UTC) + timedelta(seconds=30),
+            retry_after=deadline if status == 429 else None,
+            error_limit_reset=deadline if status == 420 else None,
         )
 
     monkeypatch.setattr(request_services, "send", limited)

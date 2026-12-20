@@ -30,6 +30,10 @@ from pfmsoft.eve_link.models import (
 )
 from pfmsoft.eve_link.pagination import PaginationError
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
+from pfmsoft.eve_link.rate_limit import (
+    GLOBAL_ERROR_LIMIT_BUCKET,
+    PersistentRateLimitState,
+)
 from pfmsoft.eve_link.request_decoding import (
     DecodedRequest,
     InvalidRequestRecord,
@@ -648,7 +652,12 @@ def test_run_420_requires_error_limit_reset(tmp_path: Path) -> None:
         class LimitedTransport(_FakeTransport):
             async def send(self, request: HttpRequest) -> HttpResponse:
                 self.requests.append(request)
-                return HttpResponse(status=420, data=None, headers={})
+                return HttpResponse(
+                    status=420,
+                    data=None,
+                    headers={},
+                    retry_after=datetime.now(UTC) + timedelta(seconds=30),
+                )
 
         eve_link = EveLink(
             settings=EveLinkSettings(
@@ -670,6 +679,82 @@ def test_run_420_requires_error_limit_reset(tmp_path: Path) -> None:
         assert isinstance(results[0].result, EsiFailure)
         assert results[0].result.error.http_status == 420
         assert "valid error-limit reset" in results[0].result.error.message
+
+    asyncio.run(scenario())
+
+
+def test_420_reset_blocks_other_routes_in_shared_state(tmp_path: Path) -> None:
+    """A 420 reset pauses later requests across routes and facade instances."""
+
+    async def scenario() -> None:
+        class LimitedTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=420,
+                    data=None,
+                    error_limit_reset=datetime.now(UTC) + timedelta(seconds=30),
+                )
+
+        transport = LimitedTransport()
+        settings = EveLinkSettings(
+            application_directory=tmp_path,
+            scheduler=SchedulerSettings(),
+            logging=LoggingSettings(),
+        )
+        first_state = PersistentRateLimitState(directory=tmp_path / "rate")
+        second_state = PersistentRateLimitState(directory=tmp_path / "rate")
+        first = EveLink(settings=settings, transport=transport, rate_limit=first_state)
+        second = EveLink(
+            settings=settings, transport=transport, rate_limit=second_state
+        )
+        first_results = [
+            item async for item in first.run(EsiRequest(operation_id="one")).results()
+        ]
+        second_results = [
+            item async for item in second.run(EsiRequest(operation_id="two")).results()
+        ]
+
+        assert len(transport.requests) == 1
+        assert isinstance(first_results[0].result, EsiFailure)
+        assert first_results[0].result.error.http_status == 420
+        assert isinstance(second_results[0].result, EsiFailure)
+        assert second_results[0].result.error.code == "rate_limit_error"
+        assert "cooldown" in second_results[0].result.error.message.lower()
+        await first_state.close()
+        await second_state.close()
+
+    asyncio.run(scenario())
+
+
+def test_fresh_cache_hit_bypasses_global_error_cooldown(tmp_path: Path) -> None:
+    """A 420 cooldown blocks new sends, not fresh cached responses."""
+
+    async def scenario() -> None:
+        transport = _FakeTransport()
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            cache=_MemoryCache(),
+            rate_limit=state,
+        )
+        request = EsiRequest(operation_id="GetStatus")
+        first = [item async for item in eve_link.run(request).results()]
+        await state.set_cooldown(
+            bucket=GLOBAL_ERROR_LIMIT_BUCKET,
+            deadline=datetime.now(UTC) + timedelta(seconds=30),
+        )
+        second = [item async for item in eve_link.run(request).results()]
+        assert len(transport.requests) == 1
+        assert isinstance(first[0].result, EsiSuccess)
+        assert isinstance(second[0].result, EsiSuccess)
+        assert second[0].result.cache_status == "hit"
+        await state.close()
 
     asyncio.run(scenario())
 

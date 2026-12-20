@@ -2244,6 +2244,9 @@ Verified implemented and tested:
   tokens from nested eve-auth settings, and collects declared X-Pages responses;
   persistent cooldowns apply to ordinary and paginated requests, while response
   caching, per-page reservations, and shared rate admission remain incomplete;
+- valid 420 error-limit resets apply a shared global cooldown; persistent
+  reservations check this and the route cooldown atomically, though pages within
+  an already-admitted pagination collection do not yet reserve independently;
 - recursive server-error redaction and runtime header/body request construction.
 - authenticated backend exceptions are withheld from result messages, and missing
   tokens are rejected before transport execution;

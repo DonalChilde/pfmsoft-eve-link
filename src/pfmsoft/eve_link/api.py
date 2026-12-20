@@ -48,7 +48,10 @@ from pfmsoft.eve_link.protocols import (
     PaginationBackend,
     RateLimitBackend,
 )
-from pfmsoft.eve_link.rate_limit import RateLimitOperationError
+from pfmsoft.eve_link.rate_limit import (
+    GLOBAL_ERROR_LIMIT_BUCKET,
+    RateLimitOperationError,
+)
 from pfmsoft.eve_link.redaction import redact_server_error
 from pfmsoft.eve_link.request_decoding import (
     DecodedRequest,
@@ -1045,9 +1048,13 @@ class EveLink:
         rate_limit = self._rate_limit
         if rate_limit is None:
             return
-        deadline = response.retry_after or response.error_limit_reset
-        if deadline is None and response.status == 429:
-            deadline = datetime.now(UTC) + timedelta(seconds=60)
+        if response.status == 420:
+            bucket = GLOBAL_ERROR_LIMIT_BUCKET
+            deadline = response.error_limit_reset
+        else:
+            deadline = response.retry_after
+            if deadline is None and response.status == 429:
+                deadline = datetime.now(UTC) + timedelta(seconds=60)
         if deadline is not None:
             await rate_limit.set_cooldown(bucket=bucket, deadline=deadline)
 
@@ -1328,9 +1335,14 @@ class EveLink:
                 bucket = f"esi:public:{operation_id}"
                 if self._rate_limit is not None:
                     try:
-                        cooldown = await self._rate_limit.remaining_cooldown(
-                            bucket=bucket
-                        )
+                        active_bucket: str | None = None
+                        for scope in (GLOBAL_ERROR_LIMIT_BUCKET, bucket):
+                            if (
+                                await self._rate_limit.remaining_cooldown(bucket=scope)
+                                is not None
+                            ):
+                                active_bucket = scope
+                                break
                     except Exception as error:
                         return EsiResult(
                             input_index=input_index,
@@ -1346,14 +1358,16 @@ class EveLink:
                                 )
                             ),
                         )
-                    if cooldown is not None:
+                    if active_bucket is not None:
                         return EsiResult(
                             input_index=input_index,
                             request=safe_request,
                             result=EsiFailure(
                                 error=EsiError(
                                     code="rate_limit_error",
-                                    message=f"Rate-limit cooldown active for {bucket}",
+                                    message=(
+                                        f"Rate-limit cooldown active for {active_bucket}"
+                                    ),
                                 )
                             ),
                         )
@@ -1458,7 +1472,11 @@ class EveLink:
 
         if response.status in (429, 420):
             bucket = f"esi:public:{operation_id}"
-            deadline = response.retry_after or response.error_limit_reset
+            deadline = (
+                response.error_limit_reset
+                if response.status == 420
+                else response.retry_after
+            )
             try:
                 await self._persist_response_cooldown(response, bucket=bucket)
             except Exception as error:
