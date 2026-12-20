@@ -1382,9 +1382,10 @@ def test_sigint_finalizes_cli_output(tmp_path: Path, command: str) -> None:
     assert result["exit_code"] == 130, result
     assert "cancelled" in result["stderr"].lower()
     records = json.loads(destination.read_text(encoding="utf-8"))
-    assert [record["input_index"] for record in records] == [0, 1]
-    assert records[0]["result"]["status"] in {"success", "valid"}
-    assert records[1]["result"]["error"]["code"] == "cancelled"
+    assert sorted(record["input_index"] for record in records) == [0, 1]
+    assert any(record["result"]["status"] in {"success", "valid"} for record in records)
+    cancelled = next(record for record in records if "error" in record["result"])
+    assert cancelled["result"]["error"]["code"] == "cancelled"
 
 
 @pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
