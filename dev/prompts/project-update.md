@@ -2260,26 +2260,31 @@ Verified implemented and tested:
   custom paginators retain one reservation per collection;
 - X-Pages consistency restarts use the same randomized backoff as ordinary retries.
   Later pages fetch in bounded concurrent batches, preserve ascending aggregate
-  order, and cancel outstanding tasks after a page failure;
+  order, and cancel outstanding tasks immediately after a page failure or metadata
+  mismatch;
 - network sends share one facade's configured in-flight semaphore and paced start
   interval, including schema and metadata fetches. A cancelled reservation is
   released if pacing ends before the send; schema sends also use shared rate
   state and persist received 420/429/Monolith cooldowns;
 - schema operation indexes retain declared rate-limit groups, capacities, and raw
   window specifications and reject structurally invalid declared metadata;
+  unresolved request-body object or schema references fail indexing rather than
+  disabling body validation;
   documented minute/hour windows can be interpreted on demand and schema-selected
   public and authenticated groups enforce persistent floating-window capacity with
   five-percent headroom. The facade reserves the worst-case five-token cost and
   reconciles the
   documented status-class cost or valid reported token use after each received
   response. Server-reported remaining capacity and response-learned groups are
-  retained across requests; known 429 cooldowns apply to both route and learned
-  group scopes;
+  retained across requests. A remaining-token observation applies only to the
+  response-declared group, and multi-group reconciliation commits atomically;
+  known 429 cooldowns apply to both route and learned group scopes;
 - CLI transports identify eve-link by name, version, and project URL; embedded
   transports can use `build_eve_link_user_agent` to prepend a validated host chain;
 - recursive server-error redaction and runtime header/body request construction.
-- authenticated backend exceptions are withheld from result messages, and missing
-  tokens are rejected before transport execution;
+- authenticated backend exception details are withheld, while JSON server errors
+  are returned after recursively redacting known token values; missing tokens are
+  rejected before transport execution;
 - copied request envelopes redact caller-supplied authorization headers, including
   malformed header maps, in both validation and execution results;
 - cancelled sent mutations report an unknown outcome; reservations for attempts
@@ -2295,26 +2300,17 @@ Verified package state:
 - legacy `run-group`, `uuid`, and nested `schema cache`/`schema util` command
   registrations are removed.
 
-Remaining implementation priorities:
+Remaining follow-up verification:
 
-- [x] strict duplicate-key/Unicode decoding in both CLI input paths;
-- [x] complete async-stream/bounded backpressure and job cancellation cleanup;
-  bounded queued results and sanitized cancellation records survive cancellation,
-  with sent mutation outcomes and uncertain reservations tracked conservatively;
-- cache authenticated GETs under stable credential and character identity;
-  verify cached authorization locally without serving a revoked partition;
-- use response observations and schema publication fences to retire stale group
-  assignments after agreement; existing stale-group usage remains until expiry;
-- complete multi-batch CLI output and Ctrl-C broken-pipe integration tests;
-- complete rate-limit admission and per-page accounting for CLI `run`;
-- complete streamed CLI invocation-error and cancellation cleanup, including
-  cross-platform pipe support and interrupted output edge cases;
-- complete facade cache freshness handling and conditional revalidation edge cases;
-  freshness metadata diagnostics remain incomplete;
-- complete unsupported-pagination detection, bounded concurrency, per-page rate
-  limiting, and restart backoff;
-- extend request-body validation beyond the supported fail-closed OpenAPI subset;
-- cross-process schema/HTTP/rate-limit atomic publication benchmarks.
+- Windows event-loop pipe cancellation has not been exercised in this Linux
+  environment; POSIX cancellation and broken-pipe behavior are covered.
+- `x-pagination: cursor` and `x-pagination: from-id` are rejected explicitly. The
+  sampled schema did not positively mark the two observed `from_id` wallet
+  operations, so those contracts remain deferred rather than inferred from names.
+- Request-body validation intentionally rejects unsupported OpenAPI constraints
+  instead of claiming complete dialect support.
+- Synthetic one-page, many-page, and cache-miss benchmark fixtures exist; their
+  timings are workload baselines, not portable performance guarantees.
 
 ### Public API and CLI implementation comparison
 
@@ -2630,10 +2626,9 @@ rewrite remain to be implemented.
 - [x] Remove `pfmsoft-eve-snippets` as a direct project dependency and remove
   eve-link's direct source imports.
 - [x] Update the changelog and project overview.
-- [x] Run full tests, lint, format, packaging, and documentation builds. Maintained
-  code and tests pass the full checks; the repository-wide Ruff command retains
-  known pre-existing findings in externally maintained snippets and legacy
-  examples/scripts.
+- [x] Run full tests, lint, format, packaging, and documentation builds. The final
+  repository-wide suite, Ruff checks, format check, package build, and docs build
+  all pass.
 
 ## Test Strategy
 
