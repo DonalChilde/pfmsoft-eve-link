@@ -1,7 +1,8 @@
 """Build a typed operation index for the eve-link rewrite.
 
 Parameter schemas retain their keywords and nested references for later validation.
-Body, security, and most response metadata are not yet normalized.
+Declared rate-limit groups and window specifications are indexed without enforcing
+capacity. Body, security, and most response metadata are not yet normalized.
 """
 
 import math
@@ -80,6 +81,15 @@ class ParameterMetadata:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class RateLimitMetadata:
+    """Schema-declared group, capacity, and original window specification."""
+
+    group: str
+    max_tokens: int
+    window_size: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class OperationIdentity:
     """The schema-defined identity and parameters of an ESI operation."""
 
@@ -88,6 +98,7 @@ class OperationIdentity:
     path: str
     parameters: tuple[ParameterMetadata, ...] = ()
     pagination: PaginationMetadata = "undetermined"
+    rate_limit: RateLimitMetadata | None = None
     request_body_required: bool = False
     request_body_schema: Mapping[str, FrozenJson] | None = None
 
@@ -134,10 +145,17 @@ class _Document(msgspec.Struct):
     paths: dict[str, object]
 
 
+class _RateLimit(msgspec.Struct):
+    group: str
+    max_tokens: int = msgspec.field(name="max-tokens")
+    window_size: str = msgspec.field(name="window-size")
+
+
 class _Operation(msgspec.Struct):
     operation_id: str = msgspec.field(name="operationId")
     parameters: list[object] | msgspec.UnsetType = msgspec.UNSET
     responses: dict[str, object] | msgspec.UnsetType = msgspec.UNSET
+    rate_limit: object = msgspec.field(name="x-rate-limit", default=msgspec.UNSET)
     request_body: dict[str, object] | msgspec.UnsetType = msgspec.field(
         name="requestBody",
         default=msgspec.UNSET,
@@ -295,6 +313,26 @@ def _pagination(
     return "x-pages"
 
 
+def _rate_limit(value: object) -> RateLimitMetadata | None:
+    if isinstance(value, msgspec.UnsetType):
+        return None
+    try:
+        declared = msgspec.convert(value, type=_RateLimit, strict=True)
+    except msgspec.ValidationError as exc:
+        raise SchemaIndexError("Invalid rate-limit metadata") from exc
+    if (
+        not declared.group.strip()
+        or declared.max_tokens <= 0
+        or not declared.window_size.strip()
+    ):
+        raise SchemaIndexError("Invalid rate-limit metadata")
+    return RateLimitMetadata(
+        group=declared.group,
+        max_tokens=declared.max_tokens,
+        window_size=declared.window_size,
+    )
+
+
 def _request_body_schema(
     root: object,
     request_body: Mapping[str, object],
@@ -323,8 +361,9 @@ def build_operation_index(schema: object) -> OperationIndex:
 
     Local path-item and parameter reference chains are resolved. Parameter schema
     keywords and nested references are preserved for later validation against the
-    pinned document. Unknown or duplicate operation IDs cannot be silently omitted.
-    Returned metadata does not retain mutable data from the input.
+    pinned document. Declared rate-limit fields are retained for later admission;
+    their window text is not interpreted here. Unknown or duplicate operation IDs
+    cannot be silently omitted. Returned metadata does not retain mutable input.
     """
     try:
         raw_document = msgspec.convert(schema, type=dict[str, object], strict=True)
@@ -369,6 +408,7 @@ def build_operation_index(schema: object) -> OperationIndex:
                 path=path,
                 parameters=tuple(parameters.values()),
                 pagination=_pagination(snapshot, operation.responses),
+                rate_limit=_rate_limit(operation.rate_limit),
                 request_body_required=(
                     False
                     if isinstance(operation.request_body, msgspec.UnsetType)

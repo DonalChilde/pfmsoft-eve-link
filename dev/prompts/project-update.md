@@ -2249,6 +2249,9 @@ Verified implemented and tested:
   reservations check this and the route cooldown atomically; the built-in X-Pages
   collector reserves each page, retry, and consistency recheck, while uncoordinated
   custom paginators retain one reservation per collection;
+- schema operation indexes retain declared rate-limit groups, capacities, and raw
+  window specifications and reject structurally invalid declared metadata; these
+  limits are not yet interpreted or enforced by the reservation ledger;
 - recursive server-error redaction and runtime header/body request construction.
 - authenticated backend exceptions are withheld from result messages, and missing
   tokens are rejected before transport execution;

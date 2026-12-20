@@ -8,9 +8,65 @@ import pytest
 from pfmsoft.eve_link.schema.operation_index import (
     OperationIdentity,
     OperationIndex,
+    RateLimitMetadata,
     SchemaIndexError,
     build_operation_index,
 )
+
+
+def test_index_extracts_schema_rate_limit_metadata() -> None:
+    """Known groups and limits are pinned separately from unannotated routes."""
+    schema: dict[str, object] = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-07-21"},
+        "paths": {
+            "/limited/": {
+                "get": {
+                    "operationId": "GetLimited",
+                    "x-rate-limit": {
+                        "group": "char-access",
+                        "max-tokens": 600,
+                        "window-size": "15m",
+                    },
+                }
+            },
+            "/unlimited/": {"get": {"operationId": "GetUnknown"}},
+        },
+    }
+
+    index = build_operation_index(schema)
+    schema["paths"] = {}
+    assert index.operations["GetLimited"].rate_limit == RateLimitMetadata(
+        group="char-access", max_tokens=600, window_size="15m"
+    )
+    assert index.operations["GetUnknown"].rate_limit is None
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        None,
+        [],
+        {},
+        {"group": "", "max-tokens": 600, "window-size": "15m"},
+        {"group": "market", "max-tokens": 0, "window-size": "15m"},
+        {"group": "market", "max-tokens": True, "window-size": "15m"},
+        {"group": "market", "max-tokens": 600, "window-size": ""},
+    ],
+)
+def test_index_rejects_malformed_rate_limit_metadata(metadata: object) -> None:
+    """Invalid or incomplete declared limits cannot become an unknown bucket."""
+    schema = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-07-21"},
+        "paths": {
+            "/limited/": {
+                "get": {"operationId": "GetLimited", "x-rate-limit": metadata}
+            }
+        },
+    }
+    with pytest.raises(SchemaIndexError, match="rate-limit"):
+        build_operation_index(schema)
 
 
 def _schema() -> dict[str, object]:
