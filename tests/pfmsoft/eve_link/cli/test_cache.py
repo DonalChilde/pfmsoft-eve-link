@@ -142,3 +142,116 @@ def test_check_reports_healthy_store(monkeypatch, tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     assert "healthy" in result.stdout.lower()
+
+
+def test_check_requests_supports_correlated_json_output(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Request cache checks reuse schema validation and result envelopes."""
+    schema_file = tmp_path / "schema.json"
+    schema_file.write_text(
+        json.dumps(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    request_file = tmp_path / "status.request.json"
+    request_file.write_text(json.dumps({"operation_id": "GetStatus"}), encoding="utf-8")
+    monkeypatch.setattr(
+        cache_command,
+        "get_eve_link_settings_from_context",
+        lambda _ctx: _settings(tmp_path),
+    )
+
+    result = runner.invoke(
+        cache_command.app,
+        [
+            "check",
+            "--from",
+            str(request_file),
+            "--schema",
+            str(schema_file),
+            "--indent",
+            "2",
+            "--quiet",
+        ],
+    )
+
+    assert result.exit_code == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["input_index"] == 0
+    assert report["request"] == {"operation_id": "GetStatus"}
+    assert report["result"] == {
+        "status": "cache-status",
+        "cache_status": "not-cached",
+    }
+
+
+def test_check_requests_supports_jsonl(monkeypatch, tmp_path: Path) -> None:
+    """Request cache checks preserve JSONL streaming and overwrite options."""
+    schema_file = tmp_path / "schema.json"
+    schema_file.write_text(
+        json.dumps(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {}},
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    request_file = tmp_path / "status.requests.jsonl"
+    request_file.write_text(
+        '{"operation_id":"GetStatus"}\n{"operation_id":"GetStatus"}\n',
+        encoding="utf-8",
+    )
+    output_file = tmp_path / "cache-status.jsonl"
+    monkeypatch.setattr(
+        cache_command,
+        "get_eve_link_settings_from_context",
+        lambda _ctx: _settings(tmp_path),
+    )
+
+    result = runner.invoke(
+        cache_command.app,
+        [
+            "check",
+            "--from",
+            str(request_file),
+            "--to",
+            str(output_file),
+            "--schema",
+            str(schema_file),
+            "--quiet",
+            "--overwrite",
+        ],
+    )
+
+    assert result.exit_code == 0, result.stderr
+    records = [
+        json.loads(line)
+        for line in output_file.read_text(encoding="utf-8").splitlines()
+    ]
+    assert [record["input_index"] for record in records] == [0, 1]
+    assert [record["result"]["cache_status"] for record in records] == [
+        "not-cached",
+        "not-cached",
+    ]

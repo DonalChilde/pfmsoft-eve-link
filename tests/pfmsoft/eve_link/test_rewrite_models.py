@@ -6,6 +6,7 @@ import msgspec
 import pytest
 
 from pfmsoft.eve_link.models import (
+    EsiCacheStatus,
     EsiError,
     EsiFailure,
     EsiInvalid,
@@ -181,6 +182,30 @@ def test_utc_timestamps_and_duration_serialization() -> None:
         "elapsed": "PT1.2S",
         "http_elapsed": None,
         "page_count": 3,
+    }
+
+
+def test_cache_status_serializes_correlated_request_metadata() -> None:
+    """Cache checks use the result envelope without including response data."""
+    result = EsiResult(
+        input_index=0,
+        request={"operation_id": "GetStatus"},
+        result=EsiCacheStatus(
+            cache_status="expired",
+            expires_at=datetime(2026, 1, 1, tzinfo=UTC),
+            revalidatable=True,
+        ),
+    )
+
+    assert msgspec.to_builtins(result) == {
+        "input_index": 0,
+        "request": {"operation_id": "GetStatus"},
+        "result": {
+            "status": "cache-status",
+            "cache_status": "expired",
+            "expires_at": "2026-01-01T00:00:00Z",
+            "revalidatable": True,
+        },
     }
 
 

@@ -12,6 +12,7 @@ import msgspec
 # msgspec cannot analyze a recursive JSON union; the JSON boundary validates values.
 type JsonValue = object
 type CacheStatus = Literal["hit", "miss", "revalidated", "refreshed", "not-cacheable"]
+type CacheCheckStatus = Literal["fresh", "expired", "not-cached", "not-cacheable"]
 
 
 class EsiAuthorization(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
@@ -84,6 +85,23 @@ class EsiSuccess(msgspec.Struct, kw_only=True, tag="success", tag_field="status"
                 setattr(self, field, value.astimezone(UTC))
 
 
+class EsiCacheStatus(
+    msgspec.Struct, kw_only=True, tag="cache-status", tag_field="status"
+):
+    """Read-only cache state for one validated logical request."""
+
+    cache_status: CacheCheckStatus
+    expires_at: datetime | msgspec.UnsetType = msgspec.UNSET
+    revalidatable: bool | msgspec.UnsetType = msgspec.UNSET
+
+    def __post_init__(self) -> None:
+        """Normalize an exposed expiry timestamp to UTC."""
+        if isinstance(self.expires_at, datetime):
+            if self.expires_at.utcoffset() is None:
+                raise ValueError("expires_at must have a timezone")
+            self.expires_at = self.expires_at.astimezone(UTC)
+
+
 class EsiFailure(msgspec.Struct, kw_only=True, tag="error", tag_field="status"):
     """A failed or cancelled request."""
 
@@ -105,7 +123,7 @@ class EsiResult(msgspec.Struct, kw_only=True):
 
     input_index: int
     request: dict[str, JsonValue] | None
-    result: EsiSuccess | EsiFailure | EsiValid | EsiInvalid
+    result: EsiSuccess | EsiCacheStatus | EsiFailure | EsiValid | EsiInvalid
     warnings: list[EsiWarning] | msgspec.UnsetType = msgspec.UNSET
 
     def __post_init__(self) -> None:

@@ -20,6 +20,7 @@ from pfmsoft.eve_link.errors import EveLinkJobError
 from pfmsoft.eve_link.http import CachedHttpResponse, DiskCacheBackend, HttpBackendError
 from pfmsoft.eve_link.models import (
     EsiAuthorization,
+    EsiCacheStatus,
     EsiError,
     EsiFailure,
     EsiInvalid,
@@ -42,6 +43,7 @@ from pfmsoft.eve_link.request_decoding import (
     InvalidRequestRecord,
     decode_request_record,
 )
+from pfmsoft.eve_link.request_runtime import build_runtime_http_request
 from pfmsoft.eve_link.schema.operation_index import build_operation_index
 from pfmsoft.eve_link.schema_provider import SchemaProvider
 from pfmsoft.eve_link.schema_selection import SchemaSelection
@@ -4999,6 +5001,282 @@ def test_run_uses_supplied_paginator_and_cache(tmp_path: Path) -> None:
         assert transport.requests == []
         assert len(cache.values) == 1
         assert second_results[0].result.cache_status == "hit"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("entry_age", "expected"),
+    [(30, "fresh"), (120, "expired")],
+)
+def test_cache_check_reports_fresh_and_expired_entries(
+    tmp_path: Path, entry_age: int, expected: str
+) -> None:
+    """Cache checks inspect the normalized key without network or mutation."""
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/status/": {
+                    "get": {
+                        "operationId": "GetStatus",
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+
+    async def scenario() -> None:
+        request = EsiRequest(operation_id="GetStatus")
+        cache = _MemoryCache()
+        runtime = build_runtime_http_request(request, index=index)
+        cache.values[runtime.cache_key] = CachedHttpResponse(
+            status=200,
+            headers={"Cache-Control": "max-age=60", "ETag": '"one"'},
+            data={"players": 1},
+            received_at=datetime.now(UTC) - timedelta(seconds=entry_age),
+            expires_at=datetime.now(UTC) + timedelta(seconds=60),
+            version="one",
+        )
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            cache=cache,
+            schema_index=index,
+        )
+
+        result = await anext(eve_link.cache.check(request).results())
+
+        assert isinstance(result.result, EsiCacheStatus)
+        assert result.result.cache_status == expected
+        assert result.result.expires_at is not msgspec.UNSET
+        assert result.result.revalidatable is True
+        assert result.request == {"operation_id": "GetStatus"}
+        assert transport.requests == []
+        assert len(cache.values) == 1
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("operation", "parameters"),
+    [
+        ({"operationId": "PostAction", "responses": {"200": {}}}, {}),
+        (
+            {
+                "operationId": "GetItems",
+                "x-pagination": "cursor",
+                "parameters": [
+                    {
+                        "name": "after",
+                        "in": "query",
+                        "schema": {"type": "string"},
+                    },
+                    {
+                        "name": "before",
+                        "in": "query",
+                        "schema": {"type": "string"},
+                    },
+                ],
+                "responses": {"200": {}},
+            },
+            {"after": "opaque"},
+        ),
+    ],
+)
+def test_cache_check_reports_structurally_uncacheable_requests(
+    tmp_path: Path, operation: dict[str, object], parameters: dict[str, object]
+) -> None:
+    """Mutation and caller-managed continuation requests bypass cache lookup."""
+    method = "post" if operation["operationId"] == "PostAction" else "get"
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {"/action/": {method: operation}},
+        }
+    )
+
+    async def scenario() -> None:
+        transport = _FakeTransport()
+        cache = _MemoryCache()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            cache=cache,
+            schema_index=index,
+        )
+        request = EsiRequest(
+            operation_id=operation["operationId"], query_parameters=parameters
+        )
+
+        result = await anext(eve_link.cache.check(request).results())
+
+        assert isinstance(result.result, EsiCacheStatus)
+        assert result.result.cache_status == "not-cacheable"
+        assert transport.requests == []
+        assert cache.values == {}
+
+    asyncio.run(scenario())
+
+
+def test_cache_check_reports_not_cached(tmp_path: Path) -> None:
+    """A cacheable request with no entry reports not-cached."""
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/status/": {
+                    "get": {
+                        "operationId": "GetStatus",
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+
+    async def scenario() -> None:
+        result = await anext(
+            EveLink(
+                settings=EveLinkSettings(
+                    application_directory=tmp_path,
+                    scheduler=SchedulerSettings(),
+                    logging=LoggingSettings(),
+                ),
+                transport=_FakeTransport(),
+                cache=_MemoryCache(),
+                schema_index=index,
+            )
+            .cache.check(EsiRequest(operation_id="GetStatus"))
+            .results()
+        )
+
+        assert isinstance(result.result, EsiCacheStatus)
+        assert result.result.cache_status == "not-cached"
+        assert result.result.expires_at is msgspec.UNSET
+
+    asyncio.run(scenario())
+
+
+def test_cache_check_returns_validation_failures_without_inspecting_cache(
+    tmp_path: Path,
+) -> None:
+    """Invalid requests keep the standard correlated validation envelope."""
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/status/": {
+                    "get": {
+                        "operationId": "GetStatus",
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+
+    async def scenario() -> None:
+        transport = _FakeTransport()
+        cache = _MemoryCache()
+        result = await anext(
+            EveLink(
+                settings=EveLinkSettings(
+                    application_directory=tmp_path,
+                    scheduler=SchedulerSettings(),
+                    logging=LoggingSettings(),
+                ),
+                transport=transport,
+                cache=cache,
+                schema_index=index,
+            )
+            .cache.check(
+                EsiRequest(operation_id="GetStatus", query_parameters={"unknown": True})
+            )
+            .results()
+        )
+
+        assert isinstance(result.result, EsiInvalid)
+        assert result.result.errors[0].message == "Unknown query parameter"
+        assert transport.requests == []
+        assert cache.values == {}
+
+    asyncio.run(scenario())
+
+
+def test_cache_check_uses_authenticated_partition_without_refreshing_token(
+    tmp_path: Path,
+) -> None:
+    """Protected cache inspection resolves stable identity without token refresh."""
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/private/": {
+                    "get": {
+                        "operationId": "GetPrivate",
+                        "security": [{"OAuth2": []}],
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+
+    async def scenario() -> None:
+        request = EsiRequest(
+            operation_id="GetPrivate",
+            authorization=EsiAuthorization(
+                credential_name="eve-link", character_id=90000001
+            ),
+        )
+        auth = _FakeAuth()
+        cache = _MemoryCache()
+        runtime = build_runtime_http_request(request, index=index)
+        cache.values[
+            f"{runtime.cache_key}:credential:credential:eve-link:character:90000001"
+        ] = CachedHttpResponse(
+            status=200,
+            headers={"Cache-Control": "max-age=60"},
+            data={"secret": "redacted"},
+            received_at=datetime.now(UTC),
+            version="one",
+        )
+        result = await anext(
+            EveLink(
+                settings=EveLinkSettings(
+                    application_directory=tmp_path,
+                    scheduler=SchedulerSettings(),
+                    logging=LoggingSettings(),
+                ),
+                transport=_FakeTransport(),
+                cache=cache,
+                auth=auth,
+                schema_index=index,
+            )
+            .cache.check(request)
+            .results()
+        )
+
+        assert isinstance(result.result, EsiCacheStatus)
+        assert result.result.cache_status == "fresh"
+        assert auth.calls == []
+        assert "secret" not in msgspec.json.encode(result).decode()
 
     asyncio.run(scenario())
 

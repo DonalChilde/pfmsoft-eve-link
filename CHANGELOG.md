@@ -25,6 +25,8 @@ validated, cached, paginated, authenticated, and rate-limited ESI requests.
   conditional revalidation, bounded concurrency, and paced request starts.
 - Added shared floating-window rate admission, cooldowns, response-header
   reconciliation, Monolith throttling handling, and authenticated bucket identity.
+- Added read-only request cache status checks through `EveLink.cache.check()` and
+  `eve-link cache check --from`, with JSON/JSONL support and correlated results.
 - Added cache-backed schema refresh, export, documentation, and changelog commands.
 - Added runtime cache `status`, `clear`, `expire`, and integrity `check` commands.
 

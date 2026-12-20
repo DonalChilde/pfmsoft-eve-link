@@ -18,7 +18,7 @@ __url__ = "https://github.com/DonalChilde/pfmsoft-eve-link"
 __license__ = "MIT"
 
 
-from pfmsoft.eve_link.api import EveLink, EveLinkSchema
+from pfmsoft.eve_link.api import EveLink, EveLinkCache, EveLinkSchema
 from pfmsoft.eve_link.auth import AuthBackendError, EveAuthManagerAdapter
 from pfmsoft.eve_link.configuration import (
     SETTINGS_KEY,
@@ -35,6 +35,8 @@ from pfmsoft.eve_link.http import (
     HttpTransportAdapter,
 )
 from pfmsoft.eve_link.models import (
+    CacheCheckStatus,
+    EsiCacheStatus,
     EsiError,
     EsiFailure,
     EsiInvalid,
@@ -83,8 +85,10 @@ __all__ = [
     "AuthBackendError",
     "CacheBackend",
     "CacheBackendError",
+    "CacheCheckStatus",
     "CachedHttpResponse",
     "DiskCacheBackend",
+    "EsiCacheStatus",
     "EsiError",
     "EsiFailure",
     "EsiInvalid",
@@ -95,6 +99,7 @@ __all__ = [
     "EsiValid",
     "EveAuthManagerAdapter",
     "EveLink",
+    "EveLinkCache",
     "EveLinkError",
     "EveLinkJobError",
     "EveLinkSchema",

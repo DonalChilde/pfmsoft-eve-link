@@ -29,6 +29,8 @@ eve-link cache status --json
 eve-link cache expire
 eve-link cache clear
 eve-link cache check
+eve-link cache check --from request.json
+eve-link cache check --from requests.jsonl --to cache-status.jsonl
 ```
 
 Mutation commands default to the rebuildable response cache. Select the rate-limit
@@ -43,3 +45,40 @@ eve-link cache clear --scope rate-limit --force
 Use `--dry-run` to preview a clear. `check --fix` also requires confirmation or
 `--force`; stop all processes using the cache before repair. Schema artifacts remain
 managed by `eve-link schema`, separate from runtime response and rate-limit state.
+
+When `--from` is supplied, `cache check` inspects the request's logical cache entry
+instead of checking database integrity. It uses the same schema selection, request
+validation, and parameter normalization as `run`, but never sends an HTTP request or
+mutates the cache. Results retain the standard correlated envelope:
+
+```json
+{
+  "input_index": 0,
+  "request": {
+    "operation_id": "GetStatus"
+  },
+  "result": {
+    "status": "cache-status",
+    "cache_status": "fresh",
+    "expires_at": "2026-12-20T18:00:00Z"
+  }
+}
+```
+
+`cache_status` is one of:
+
+- `fresh`: a matching, usable entry exists and is not stale;
+- `expired`: an entry exists but must be fetched or revalidated;
+- `not-cached`: the request can be cached, but no matching entry exists;
+- `not-cacheable`: the request bypasses response caching, including state-changing,
+  cursor, and `from_id` requests.
+
+An `expired` result includes `revalidatable` when validators are available. HTTP
+cacheability remains response-driven, so a request that has not executed is
+normally `not-cached` rather than `not-cacheable`.
+
+The request-check mode supports the same stream controls as request commands:
+`--from`, `--to`, `--input-format`, `--output-format`, `--indent`, `--overwrite`,
+and `--quiet`. Use `--date` for a cached compatibility date or `--schema` for a
+local OpenAPI document. JSONL remains one complete result per line. The cache check
+returns metadata only and never exposes the cached response body.

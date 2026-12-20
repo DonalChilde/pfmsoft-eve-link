@@ -33,7 +33,9 @@ from pfmsoft.eve_link.http import (
     unsupported_vary,
 )
 from pfmsoft.eve_link.models import (
+    CacheCheckStatus,
     EsiAuthorization,
+    EsiCacheStatus,
     EsiDetails,
     EsiError,
     EsiFailure,
@@ -375,6 +377,23 @@ class EveLinkSchema:
             ) from error
 
 
+class EveLinkCache:
+    """Read-only cache inspection operations owned by a facade."""
+
+    def __init__(self, eve_link: EveLink) -> None:
+        """Bind cache inspection to its owning facade."""
+        self._eve_link = eve_link
+
+    def check(
+        self,
+        input_value: (
+            RequestInput | Iterable[RequestInput] | AsyncIterable[RequestInput]
+        ),
+    ) -> EveLinkJob:
+        """Check one or more requests without fetching or mutating responses."""
+        return self._eve_link.cache_check(input_value)
+
+
 class EveLinkJob:
     """One running or completed public rewrite job."""
 
@@ -573,6 +592,7 @@ class EveLink:
             send=self._send_schema_request,
         )
         self.schema = EveLinkSchema(self)
+        self.cache = EveLinkCache(self)
 
     def _bind_loop(self) -> asyncio.AbstractEventLoop:
         if self._closed:
@@ -691,6 +711,26 @@ class EveLink:
         self._jobs.add(job)
         return job
 
+    def cache_check(
+        self,
+        input_value: (
+            RequestInput | Iterable[RequestInput] | AsyncIterable[RequestInput]
+        ),
+    ) -> EveLinkJob:
+        """Start one read-only cache-status job."""
+        loop = self._bind_loop()
+        queue: asyncio.Queue[object] = asyncio.Queue(
+            maxsize=self._result_queue_size + 2
+        )
+        job = EveLinkJob(
+            loop=loop, task=None, queue=queue, total=_known_input_total(input_value)
+        )
+        task = loop.create_task(self._cache_check_job(input_value, queue, job))
+        job._task = task
+        task.add_done_callback(lambda _: self._finish_job(job))
+        self._jobs.add(job)
+        return job
+
     def _finish_job(self, job: EveLinkJob) -> None:
         job._finish()
         self._jobs.discard(job)
@@ -727,6 +767,28 @@ class EveLink:
         queue: asyncio.Queue[object],
         job: EveLinkJob,
     ) -> None:
+        await self._sequential_job(
+            input_value, queue, job, processor=self._validate_one
+        )
+
+    async def _cache_check_job(
+        self,
+        input_value: object,
+        queue: asyncio.Queue[object],
+        job: EveLinkJob,
+    ) -> None:
+        await self._sequential_job(
+            input_value, queue, job, processor=self._cache_check_one
+        )
+
+    async def _sequential_job(
+        self,
+        input_value: object,
+        queue: asyncio.Queue[object],
+        job: EveLinkJob,
+        *,
+        processor: Callable[..., Awaitable[EsiResult]],
+    ) -> None:
         accepted = 0
         completed = 0
         failed = 0
@@ -757,9 +819,7 @@ class EveLink:
                     )
                     in_flight_request = submitted
                     in_flight_index = input_index
-                    pending_result = await self._validate_one(
-                        submitted, input_index, job=job
-                    )
+                    pending_result = await processor(submitted, input_index, job=job)
                     completed += 1
                     failed += isinstance(
                         pending_result.result, (EsiFailure, EsiInvalid)
@@ -786,9 +846,7 @@ class EveLink:
                     )
                     in_flight_request = submitted
                     in_flight_index = input_index
-                    pending_result = await self._validate_one(
-                        submitted, input_index, job=job
-                    )
+                    pending_result = await processor(submitted, input_index, job=job)
                     completed += 1
                     failed += isinstance(
                         pending_result.result, (EsiFailure, EsiInvalid)
@@ -842,7 +900,7 @@ class EveLink:
             job._finish()
 
     async def _validate_one(
-        self, submitted: object, input_index: int, *, job: EveLinkJob
+        self, submitted: object, input_index: int, job: EveLinkJob
     ) -> EsiResult:
         if isinstance(submitted, InvalidRequestRecord):
             return EsiResult(
@@ -909,6 +967,200 @@ class EveLink:
             input_index=input_index,
             request=safe_request,
             result=EsiInvalid(errors=errors) if errors else EsiValid(),
+        )
+
+    async def _cache_check_one(
+        self, submitted: object, input_index: int, job: EveLinkJob
+    ) -> EsiResult:
+        validation = await self._validate_one(submitted, input_index, job)
+        if not isinstance(validation.result, EsiValid):
+            return validation
+        if isinstance(submitted, DecodedRequest):
+            request = submitted.request
+        elif isinstance(submitted, EsiRequest):
+            request = submitted
+        elif isinstance(submitted, Mapping):
+            try:
+                request = msgspec.convert(submitted, type=EsiRequest)
+            except msgspec.ValidationError as error:
+                return EsiResult(
+                    input_index=input_index,
+                    request=validation.request,
+                    result=EsiInvalid(
+                        errors=[EsiError(code="invalid_request", message=str(error))]
+                    ),
+                )
+        else:
+            return validation
+
+        try:
+            selected_index = self._select_request_schema(request, job=job)
+        except SchemaSelectionError as error:
+            return EsiResult(
+                input_index=input_index,
+                request=validation.request,
+                result=EsiFailure(
+                    error=EsiError(code="schema_error", message=str(error))
+                ),
+            )
+        if selected_index is None:
+            return EsiResult(
+                input_index=input_index,
+                request=validation.request,
+                result=EsiFailure(
+                    error=EsiError(
+                        code="schema_error", message="No schema index is configured"
+                    )
+                ),
+            )
+        try:
+            runtime = build_runtime_http_request(request, index=selected_index)
+        except Exception as error:  # noqa: BLE001
+            return EsiResult(
+                input_index=input_index,
+                request=validation.request,
+                result=EsiFailure(
+                    error=EsiError(
+                        code="validation_error",
+                        message=str(error) or error.__class__.__name__,
+                    )
+                ),
+            )
+        operation = selected_index.operations[request.operation_id]
+        cache_status: CacheCheckStatus
+        if runtime.method != "GET" or operation.pagination in {"cursor", "from-id"}:
+            cache_status = "not-cacheable"
+            return EsiResult(
+                input_index=input_index,
+                request=validation.request,
+                result=EsiCacheStatus(cache_status=cache_status),
+            )
+
+        cache_key = runtime.cache_key
+        authorization = request.authorization
+        if isinstance(authorization, EsiAuthorization):
+            if not isinstance(self._auth, IdentifiedAuthBackend):
+                return EsiResult(
+                    input_index=input_index,
+                    request=validation.request,
+                    result=EsiCacheStatus(cache_status="not-cacheable"),
+                )
+            try:
+                credential_id = await self._auth.lookup_credential_id(
+                    credential_name=authorization.credential_name
+                )
+                if credential_id is None:
+                    return EsiResult(
+                        input_index=input_index,
+                        request=validation.request,
+                        result=EsiFailure(
+                            error=EsiError(
+                                code="auth_error",
+                                message=(
+                                    "Authorization backend returned no usable "
+                                    "credential identity"
+                                ),
+                            )
+                        ),
+                    )
+                if not await self._auth.authorization_valid(
+                    credential_id=credential_id,
+                    character_id=authorization.character_id,
+                ):
+                    return EsiResult(
+                        input_index=input_index,
+                        request=validation.request,
+                        result=EsiFailure(
+                            error=EsiError(
+                                code="auth_error",
+                                message="Cached authorization is no longer available",
+                            )
+                        ),
+                    )
+            except Exception:  # noqa: BLE001
+                return EsiResult(
+                    input_index=input_index,
+                    request=validation.request,
+                    result=EsiFailure(
+                        error=EsiError(
+                            code="auth_error",
+                            message="Unable to resolve authorization identity",
+                        )
+                    ),
+                )
+            cache_key = (
+                f"{cache_key}:credential:{credential_id}:"
+                f"character:{authorization.character_id}"
+            )
+
+        if self._cache is None:
+            return EsiResult(
+                input_index=input_index,
+                request=validation.request,
+                result=EsiCacheStatus(cache_status="not-cached"),
+            )
+        try:
+            cached = await self._cache.get(cache_key)
+        except Exception as error:  # noqa: BLE001
+            return EsiResult(
+                input_index=input_index,
+                request=validation.request,
+                result=EsiFailure(
+                    error=EsiError(
+                        code="cache_error",
+                        message=str(error) or error.__class__.__name__,
+                    )
+                ),
+            )
+        if not isinstance(cached, CachedHttpResponse):
+            if cached is not None:
+                return EsiResult(
+                    input_index=input_index,
+                    request=validation.request,
+                    result=EsiFailure(
+                        error=EsiError(
+                            code="cache_error",
+                            message="Cached response has an invalid type",
+                        )
+                    ),
+                )
+            return EsiResult(
+                input_index=input_index,
+                request=validation.request,
+                result=EsiCacheStatus(cache_status="not-cached"),
+            )
+        if operation.pagination == "x-pages" and cached.page_count is None:
+            return EsiResult(
+                input_index=input_index,
+                request=validation.request,
+                result=EsiCacheStatus(cache_status="not-cached"),
+            )
+
+        cacheable, expires_at, revalidate = evaluate_http_cache_policy(
+            cached.headers,
+            received_at=cached.received_at,
+            now=datetime.now(UTC),
+        )
+        if not cacheable:
+            return EsiResult(
+                input_index=input_index,
+                request=validation.request,
+                result=EsiCacheStatus(cache_status="not-cacheable"),
+            )
+        normalized_headers = {
+            name.casefold(): value for name, value in cached.headers.items()
+        }
+        revalidatable = bool(
+            normalized_headers.get("etag") or normalized_headers.get("last-modified")
+        )
+        return EsiResult(
+            input_index=input_index,
+            request=validation.request,
+            result=EsiCacheStatus(
+                cache_status="expired" if revalidate else "fresh",
+                expires_at=expires_at if expires_at is not None else msgspec.UNSET,
+                revalidatable=revalidatable,
+            ),
         )
 
     async def _run_job(

@@ -49,7 +49,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     through cancellation until their cleanup completes; worker failures during
     cancellation are surfaced without exposing backend error text.
   - `api.py` provides EveLinkJob cancellation, progress snapshots, one-active-stream
-    enforcement, and explicit close behavior for queued results.
+    enforcement, explicit close behavior for queued results, and read-only request
+    cache inspection through `EveLink.cache.check(...)`.
   - `snippets/` contains externally maintained code snippets. Do not edit files in
     this package without explicit permission.
   - `models.py` contains in-progress rewrite request and result models.
@@ -160,6 +161,7 @@ eve-link run --from ./status.request.json
 cat ./status.request.json | eve-link run
 eve-link validate --from ./status.request.json
 eve-link cache status
+eve-link cache check --from request.json
 eve-link cache expire
 eve-link schema refresh
 eve-link schema list
