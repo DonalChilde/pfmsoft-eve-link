@@ -319,7 +319,9 @@ class SchemaCacheManager:
                     SchemaCacheEntry(
                         compatibility_date=parsed.compatibility_date,
                         timestamp=(
-                            Instant.from_timestamp_nanos(parsed.timestamp).format_iso()
+                            Instant.from_timestamp(
+                                parsed.timestamp, unit="nanosecond"
+                            ).format_iso()
                             if parsed.timestamp is not None
                             else None
                         ),

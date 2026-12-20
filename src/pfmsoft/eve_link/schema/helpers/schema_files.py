@@ -108,6 +108,8 @@ def default_file_name_for_cached_schema(schema: EsiSchema) -> str:
         ``schema_<compatibility_date>_<timestamp_nanos>_esi_schema.json``.
     """
     timestamp_nanos = (
-        schema.timestamp_instant.timestamp_nanos() if schema.timestamp_instant else None
+        schema.timestamp_instant.timestamp(unit="nanosecond")
+        if schema.timestamp_instant
+        else None
     )
     return f"schema_{schema.compatibility_date}_{timestamp_nanos}_esi_schema.json"
