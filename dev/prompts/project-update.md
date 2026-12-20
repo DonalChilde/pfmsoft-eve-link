@@ -2184,6 +2184,8 @@ Verified implemented and tested:
 - rewrite `EveLink`, `EveLinkJob`, `EveLink.validate(...)`, settings snapshots,
   protocol-based HTTP/cache/auth, pagination, and schema operations;
 - compatibility-date selection and explicit cached/live schema initialization;
+- selected schema snapshots are reused within a selection instance; job-level
+  snapshot pinning across concurrent refreshes remains incomplete;
 - diskcache-oxide HTTP/rate-limit adapters and transactional versioned cache
   publication; invalidation generation fences are not yet integrated with writes;
 - facade cache hits now require verifiable freshness; no-store responses are not

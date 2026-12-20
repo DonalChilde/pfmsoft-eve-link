@@ -88,6 +88,17 @@ class SchemaSelection:
     def select(self, selector: str | None) -> OperationIndex:
         """Resolve and reuse an operation index for one pinned date."""
         resolved_selector = "latest" if selector is None else selector
+        resolved_date = (
+            max(self.available_dates)
+            if resolved_selector == "latest" and self.available_dates
+            else resolved_selector
+        )
+        if (
+            isinstance(resolved_date, str)
+            and resolved_date in self.available_dates
+            and resolved_date in self._indexes
+        ):
+            return self._indexes[resolved_date]
         index = select_schema_index(
             resolved_selector,
             available_dates=self.available_dates,

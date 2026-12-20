@@ -4,7 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from pfmsoft.eve_link.schema_selection import SchemaSelectionError, select_schema_index
+from pfmsoft.eve_link.schema_selection import (
+    SchemaSelection,
+    SchemaSelectionError,
+    select_schema_index,
+)
 
 
 def _schema(date: str) -> dict[str, object]:
@@ -35,6 +39,25 @@ def test_selects_exact_and_latest_dates() -> None:
 
     assert exact.compatibility_date == "2026-11-19"
     assert latest.compatibility_date == "2026-12-10"
+
+
+def test_selection_reuses_pinned_snapshot_for_latest_and_exact() -> None:
+    """Reloading a changed schema cannot alter an already pinned selection."""
+    document = _schema("2026-11-19")
+    loads: list[str] = []
+
+    def loader(date: str) -> dict[str, object]:
+        loads.append(date)
+        return document
+
+    selection = SchemaSelection(available_dates=("2026-11-19",), loader=loader)
+    original = selection.select(None)
+    document["paths"] = {"/status": {"get": {"operationId": "New", "responses": {}}}}
+
+    assert selection.select("latest") is original
+    assert selection.select("2026-11-19") is original
+    assert "New" not in original.operations
+    assert loads == ["2026-11-19"]
 
 
 def test_missing_date_is_explicit() -> None:
