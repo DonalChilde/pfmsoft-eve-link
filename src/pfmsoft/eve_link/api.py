@@ -1139,6 +1139,12 @@ class EveLink:
                     raise
             else:
                 last_response = response
+                _LOGGER.debug(
+                    "ESI attempt operation=%s attempt=%d status=%d",
+                    operation_id,
+                    attempt + 1,
+                    response.status,
+                )
                 if (
                     response.status in (420, 429)
                     or response.status == 520
@@ -2228,6 +2234,11 @@ class EveLink:
                     else:
                         await cache.delete(cache_key)
             except Exception as error:
+                _LOGGER.warning(
+                    "HTTP cache operation failed operation=%s index=%d",
+                    operation_id,
+                    input_index,
+                )
                 return EsiResult(
                     input_index=input_index,
                     request=safe_request,

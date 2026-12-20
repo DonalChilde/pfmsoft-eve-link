@@ -2583,7 +2583,7 @@ rewrite remain to be implemented.
 - [x] Implement cancellation and progress snapshots.
 - [x] Add EveLinkJob cancellation, accepted/completed/cancelled progress snapshots,
   concurrent-consumer rejection, and close/discard behavior.
-- [ ] Add performance and cache-failure logging with safe request identifiers.
+- [x] Add performance and cache-failure logging with safe request identifiers.
 - [x] Normalize HTTP and backend failures into public result types.
 - [ ] Remove application behavior from CLI modules.
 
