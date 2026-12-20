@@ -1591,9 +1591,9 @@ def test_jobs_accept_decoded_records_with_recoverable_errors(
             "header_parameters": {"Authorization": "[REDACTED]"},
         }
         if operation == "run":
-            assert isinstance(results[0].result, EsiFailure)
-            assert results[0].result.error.code == "duplicate_key"
-            assert isinstance(results[1].result, EsiFailure)
+            assert isinstance(results[0].result, EsiInvalid)
+            assert results[0].result.errors[0].code == "duplicate_key"
+            assert isinstance(results[1].result, EsiInvalid)
             assert isinstance(results[2].result, EsiSuccess)
             assert len(transport.requests) == 1
         else:

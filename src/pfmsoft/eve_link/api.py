@@ -1010,7 +1010,11 @@ class EveLink:
                     if submitted.submitted is not None
                     else None
                 ),
-                result=EsiFailure(error=submitted.error),
+                result=(
+                    EsiFailure(error=submitted.error)
+                    if submitted.error.code == "invalid_json"
+                    else EsiInvalid(errors=[submitted.error])
+                ),
             )
         try:
             if isinstance(submitted, DecodedRequest):
