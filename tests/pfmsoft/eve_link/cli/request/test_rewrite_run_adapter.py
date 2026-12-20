@@ -15,6 +15,7 @@ from pfmsoft.eve_auth_manager.settings import (
     SETTINGS_KEY as AUTH_MANAGER_SETTINGS_KEY,
 )
 from pfmsoft.eve_auth_manager.settings import EveAuthManagerSettings
+from rich.progress import Progress, TaskID
 from typer.testing import CliRunner
 
 import pfmsoft.eve_link.cli.request.run as run_command
@@ -697,6 +698,41 @@ def test_run_adapter_progress_is_not_structured_stdout(tmp_path: Path) -> None:
     assert result.exit_code == 0
     assert json.loads(result.stdout)["result"]["status"] == "success"
     assert "1/1" in result.stderr
+
+
+def test_run_progress_updates_before_the_batch_finishes(
+    request_services: _NetworkTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Streaming progress reflects each completed result, not only the final count."""
+    updates: list[int] = []
+    seen_during_second: list[int] = []
+    original_update = run_command.Progress.update
+
+    def observe_update(
+        progress: Progress, task_id: TaskID, *, completed: float | None = None
+    ) -> None:
+        if isinstance(completed, int):
+            updates.append(completed)
+        original_update(progress, task_id, completed=completed)
+
+    async def send(request: HttpRequest) -> HttpResponse:
+        request_services.requests.append(request)
+        if len(request_services.requests) == 2:
+            await asyncio.sleep(0)
+            seen_during_second.extend(updates)
+        return HttpResponse(status=200, data={"ok": True})
+
+    monkeypatch.setattr(run_command.Progress, "update", observe_update)
+    monkeypatch.setattr(request_services, "send", send)
+    result = runner.invoke(
+        app,
+        ["--input-format", "jsonl"],
+        input='{"operation_id":"GetStatus"}\n{"operation_id":"GetStatus"}\n',
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert 1 in seen_during_second
+    assert updates[-1] == 2
 
 
 def test_run_adapter_reports_broken_pipe_without_traceback(

@@ -1,7 +1,7 @@
 """Rewrite run command adapted from legacy CLI options."""
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from pathlib import Path
 from typing import Annotated, Literal
@@ -142,6 +142,7 @@ def make_requests(
 
     async def execute(
         writer: ResultWriter,
+        update_progress: Callable[[int], None] | None = None,
     ) -> tuple[int, bool, EveLinkJobError | None]:
         settings = get_eve_link_settings_from_context(ctx)
         auth = _LazyCliAuth(ctx)
@@ -198,6 +199,8 @@ def make_requests(
                             async for result in job.results():
                                 writer.write(result)
                                 count += 1
+                                if update_progress is not None:
+                                    update_progress(count)
                                 has_failure |= isinstance(
                                     result.result, (EsiFailure, EsiInvalid)
                                 )
@@ -242,8 +245,14 @@ def make_requests(
                         "Executing",
                         total=len(requests) if requests is not None else None,
                     )
-                    count, has_failure, job_error = asyncio.run(execute(writer))
-                    progress.update(task, completed=count)
+                    _, has_failure, job_error = asyncio.run(
+                        execute(
+                            writer,
+                            update_progress=lambda count: progress.update(
+                                task, completed=count
+                            ),
+                        )
+                    )
             writer.finish()
         if file_out != Path("-") and not quiet:
             typer.echo(f"EveLink result written to {file_out}", err=True)
