@@ -441,6 +441,183 @@ class PersistentRateLimitState:
                 f"Unable to reserve rate-limit bucket '{bucket}': {error}"
             ) from error
 
+    async def reserve_many(
+        self,
+        *,
+        buckets: tuple[str, ...],
+        cost: int,
+    ) -> tuple[RateLimitReservation, ...]:
+        """Atomically reserve the same cost against every distinct bucket."""
+        unique_buckets = tuple(dict.fromkeys(buckets))
+        if not unique_buckets or any(not bucket.strip() for bucket in unique_buckets):
+            raise RateLimitStateError("Rate-limit bucket list must be nonempty")
+        if type(cost) is not int or cost <= 0:
+            raise RateLimitStateError(
+                "Rate-limit reservation cost must be a positive integer"
+            )
+
+        def reserve_sync() -> tuple[RateLimitReservation, ...]:
+            with self._cache.transact():
+                now = datetime.now(UTC)
+                candidate_deadline = now + self._attempt_timeout
+                missing = object()
+                global_value = self._cache.get(
+                    f"eve-link:rate-limit:cooldown:{GLOBAL_ERROR_LIMIT_BUCKET}",
+                    missing,
+                )
+                if (
+                    global_value is not missing
+                    and _validated_cooldown(
+                        global_value, bucket=GLOBAL_ERROR_LIMIT_BUCKET
+                    )
+                    > now
+                ):
+                    raise RateLimitStateError(
+                        f"Rate-limit cooldown active for '{GLOBAL_ERROR_LIMIT_BUCKET}'"
+                    )
+                reservations: list[RateLimitReservation] = []
+                for bucket in unique_buckets:
+                    cooldown_value = self._cache.get(
+                        f"eve-link:rate-limit:cooldown:{bucket}", missing
+                    )
+                    if (
+                        cooldown_value is not missing
+                        and _validated_cooldown(cooldown_value, bucket=bucket) > now
+                    ):
+                        raise RateLimitStateError(
+                            f"Rate-limit cooldown active for '{bucket}'"
+                        )
+                    ledger_key = f"eve-link:rate-limit:ledger:{bucket}"
+                    policy_value = self._cache.get(
+                        f"eve-link:rate-limit:policy:{bucket}", None
+                    )
+                    policy = (
+                        None
+                        if policy_value is None
+                        else _validated_policy(policy_value, bucket=bucket)
+                    )
+                    ledger = {
+                        key: value
+                        for key, value in _validated_ledger(
+                            self._cache.get(ledger_key, {}), bucket=bucket
+                        ).items()
+                        if _validated_datetime(
+                            value[0], label=f"reservation ledger for '{bucket}'"
+                        )
+                        > now
+                    }
+                    usage = _validated_usage(
+                        self._cache.get(f"eve-link:rate-limit:usage:{bucket}", []),
+                        bucket=bucket,
+                    )
+                    retained_deadline = candidate_deadline
+                    if policy is not None:
+                        max_tokens, window_seconds = policy
+                        usage = [
+                            item
+                            for item in usage
+                            if _validated_datetime(
+                                item[0], label=f"usage ledger for '{bucket}'"
+                            )
+                            + timedelta(seconds=window_seconds)
+                            > now
+                        ]
+                        usable = math.floor(max_tokens * 0.95)
+                        if usable <= 0 or cost > usable:
+                            raise RateLimitStateError(
+                                f"Reservation cost {cost} exceeds usable capacity "
+                                f"{usable} for '{bucket}'"
+                            )
+                        consumed = sum(item[1] for item in usage) + sum(
+                            item[1] for item in ledger.values()
+                        )
+                        observation = self._cache.get(
+                            f"eve-link:rate-limit:remaining:{bucket}", None
+                        )
+                        observation_limit = usable
+                        if observation is not None:
+                            observed_at, remaining = _validated_remaining(
+                                observation, bucket=bucket
+                            )
+                            if observed_at + timedelta(seconds=window_seconds) <= now:
+                                self._cache.delete(
+                                    f"eve-link:rate-limit:remaining:{bucket}"
+                                )
+                            else:
+                                observation_limit = max(
+                                    0,
+                                    remaining
+                                    - sum(
+                                        item[1]
+                                        for item in usage
+                                        if _validated_datetime(
+                                            item[0],
+                                            label=f"usage ledger for '{bucket}'",
+                                        )
+                                        >= observed_at
+                                    )
+                                    - sum(item[1] for item in ledger.values()),
+                                )
+                        if consumed + cost > usable or cost > observation_limit:
+                            available = min(
+                                [
+                                    _validated_datetime(
+                                        item[0],
+                                        label=f"usage ledger for '{bucket}'",
+                                    )
+                                    + timedelta(seconds=window_seconds)
+                                    for item in usage
+                                ]
+                                + [
+                                    _validated_datetime(
+                                        item[0],
+                                        label=f"reservation ledger for '{bucket}'",
+                                    )
+                                    for item in ledger.values()
+                                ],
+                                default=now,
+                            )
+                            raise RateLimitCapacityError(
+                                f"Rate-limit capacity unavailable for '{bucket}'",
+                                available_at=max(now, available),
+                            )
+                        retained_deadline = candidate_deadline + timedelta(
+                            seconds=window_seconds + 5
+                        )
+                    reservation_id = str(uuid.uuid4())
+                    ledger[reservation_id] = (
+                        retained_deadline.isoformat(),
+                        cost,
+                    )
+                    self._cache.set(
+                        ledger_key,
+                        ledger,
+                        expire=_store_expiry(
+                            reservations=ledger,
+                            usage=[],
+                            window_seconds=None,
+                        ),
+                    )
+                    reservations.append(
+                        RateLimitReservation(
+                            reservation_id=reservation_id,
+                            bucket=bucket,
+                            cost=cost,
+                            admitted_at=now,
+                            deadline=candidate_deadline,
+                        )
+                    )
+                return tuple(reservations)
+
+        try:
+            return await run_blocking("reserving rate-limit capacity", reserve_sync)
+        except RateLimitStateError:
+            raise
+        except Exception as error:
+            raise RateLimitStateError(
+                f"Unable to reserve rate-limit buckets {unique_buckets}: {error}"
+            ) from error
+
     async def release(
         self,
         reservation: object,

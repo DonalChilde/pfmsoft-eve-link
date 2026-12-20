@@ -155,6 +155,11 @@ class RateLimitBackend(Protocol):
     async def reserve(self, *, bucket: str, cost: int) -> object:
         """Atomically check applicable cooldowns and reserve bucket capacity."""
 
+    async def reserve_many(
+        self, *, buckets: tuple[str, ...], cost: int
+    ) -> tuple[object, ...]:
+        """Atomically reserve every distinct applicable bucket."""
+
     async def release(
         self,
         reservation: object,

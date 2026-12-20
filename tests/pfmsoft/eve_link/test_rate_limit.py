@@ -82,6 +82,33 @@ def test_bucket_capacity_is_shared_between_handles(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_multi_bucket_reservation_is_atomic_on_failure(tmp_path: Path) -> None:
+    """No group is reserved when another applicable group lacks capacity."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        for bucket in ("esi:group:schema:public", "esi:group:observed:public"):
+            await state.configure_bucket(
+                bucket=bucket,
+                max_tokens=10,
+                window=timedelta(minutes=15),
+            )
+        blocker = await state.reserve(bucket="esi:group:observed:public", cost=9)
+        with pytest.raises(RateLimitCapacityError):
+            await state.reserve_many(
+                buckets=("esi:group:schema:public", "esi:group:observed:public"),
+                cost=5,
+            )
+        schema_reservation = await state.reserve(
+            bucket="esi:group:schema:public", cost=5
+        )
+        assert await state.release(schema_reservation)
+        assert await state.release(blocker)
+        await state.close()
+
+    asyncio.run(scenario())
+
+
 def test_server_remaining_constrains_subsequent_reservations(tmp_path: Path) -> None:
     """A valid remaining-token observation caps later local admission."""
 

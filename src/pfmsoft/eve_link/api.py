@@ -1063,6 +1063,7 @@ class EveLink:
         http_request: HttpRequest,
         operation_id: str,
         bucket: str,
+        additional_buckets: tuple[str, ...] = (),
         job: EveLinkJob | None,
         sender: PageSender | None = None,
     ) -> HttpResponse:
@@ -1071,6 +1072,7 @@ class EveLink:
             return await self._send_once(
                 http_request=http_request,
                 bucket=bucket,
+                additional_buckets=additional_buckets,
                 job=job,
                 sender=sender,
             )
@@ -1081,6 +1083,7 @@ class EveLink:
                 response = await self._send_once(
                     http_request=http_request,
                     bucket=bucket,
+                    additional_buckets=additional_buckets,
                     job=job,
                     sender=sender,
                 )
@@ -1123,13 +1126,15 @@ class EveLink:
         *,
         http_request: HttpRequest,
         bucket: str,
+        additional_buckets: tuple[str, ...] = (),
         job: EveLinkJob | None,
         sender: PageSender | None = None,
     ) -> HttpResponse:
         """Reserve and send one HTTP attempt."""
-        reservation = None
+        reservations: tuple[object, ...] = ()
+        applicable_buckets = tuple(dict.fromkeys((bucket, *additional_buckets)))
         if self._rate_limit is not None:
-            reservation = await self._reserve_attempt(bucket, job=job)
+            reservations = await self._reserve_attempt(applicable_buckets, job=job)
         send_started = False
         try:
             async with self._request_slots:
@@ -1148,12 +1153,8 @@ class EveLink:
                 send_started = True
                 response = await send(http_request)
         except asyncio.CancelledError:
-            if (
-                not send_started
-                and reservation is not None
-                and self._rate_limit is not None
-            ):
-                await self._release_unsent_attempt(reservation)
+            if not send_started and reservations and self._rate_limit is not None:
+                await self._release_unsent_attempt(reservations)
             raise
         except HttpBackendError as error:
             if error.http_status is not None:
@@ -1162,10 +1163,12 @@ class EveLink:
         await self._invalidate_after_response(http_request, response.status)
         if job is not None:
             job._set_request_outcome(False)
-        if reservation is not None and self._rate_limit is not None:
+        if reservations and self._rate_limit is not None:
             try:
                 await self._release_attempt(
-                    reservation, response=response, bucket=bucket
+                    reservations,
+                    response=response,
+                    buckets=applicable_buckets,
                 )
             except RateLimitOperationError as release_error:
                 if response.status in (420, 429):
@@ -1214,13 +1217,18 @@ class EveLink:
             await self._persist_response_cooldown(response, bucket=bucket)
         return response
 
-    async def _release_unsent_attempt(self, reservation: object) -> None:
+    async def _release_unsent_attempt(self, reservations: tuple[object, ...]) -> None:
         """Release capacity when cancellation happened before network send."""
         rate_limit = self._rate_limit
         if rate_limit is None:
             return
         try:
-            released = await rate_limit.release(reservation, used=0)
+            released = all(
+                [
+                    await rate_limit.release(reservation, used=0)
+                    for reservation in reservations
+                ]
+            )
         except Exception as error:
             raise RateLimitOperationError(
                 f"Unable to release unsent rate-limit reservation: {error}"
@@ -1231,14 +1239,23 @@ class EveLink:
             )
 
     async def _reserve_attempt(
-        self, bucket: str, *, job: EveLinkJob | None = None
-    ) -> object:
+        self,
+        buckets: tuple[str, ...],
+        *,
+        job: EveLinkJob | None = None,
+    ) -> tuple[object, ...]:
         rate_limit = self._rate_limit
         if rate_limit is None:
             raise RateLimitOperationError("No rate-limit backend is configured")
         while True:
             try:
-                reservation = await rate_limit.reserve(bucket=bucket, cost=5)
+                if len(buckets) == 1:
+                    reservation = await rate_limit.reserve(bucket=buckets[0], cost=5)
+                    reservations = () if reservation is None else (reservation,)
+                else:
+                    reservations = await rate_limit.reserve_many(
+                        buckets=buckets, cost=5
+                    )
             except RateLimitCapacityError as error:
                 delay = max(
                     0.0, (error.available_at - datetime.now(UTC)).total_seconds()
@@ -1249,15 +1266,19 @@ class EveLink:
                 continue
             except Exception as error:
                 raise RateLimitOperationError(
-                    f"Unable to reserve rate-limit bucket '{bucket}': {error}"
+                    f"Unable to reserve rate-limit buckets {buckets}: {error}"
                 ) from error
             break
-        if reservation is None:
+        if not reservations or len(reservations) != len(buckets):
             raise RateLimitOperationError("Rate-limit backend returned no reservation")
-        return reservation
+        return reservations
 
     async def _release_attempt(
-        self, reservation: object, *, response: HttpResponse, bucket: str
+        self,
+        reservations: tuple[object, ...],
+        *,
+        response: HttpResponse,
+        buckets: tuple[str, ...],
     ) -> None:
         rate_limit = self._rate_limit
         if rate_limit is None:
@@ -1267,20 +1288,30 @@ class EveLink:
         used = _header_integer(response.headers, name="x-ratelimit-used")
         remaining = _header_integer(response.headers, name="x-ratelimit-remaining")
         learned = _response_rate_limit(response)
-        target_bucket = (
-            f"esi:group:{learned[0]}:{_bucket_identity(bucket)}"
-            if learned is not None
-            else None
-        )
         try:
-            released = await rate_limit.release(
-                reservation,
-                used=(_response_token_cost(response.status) if used is None else used),
-                remaining=remaining,
-                target_bucket=target_bucket,
-                max_tokens=learned[1] if learned is not None else None,
-                window=learned[2] if learned is not None else None,
-            )
+            released = True
+            for reservation, source_bucket in zip(reservations, buckets, strict=True):
+                route_scoped = not source_bucket.startswith("esi:group:")
+                target_bucket = (
+                    f"esi:group:{learned[0]}:{_bucket_identity(source_bucket)}"
+                    if learned is not None and route_scoped
+                    else None
+                )
+                released = (
+                    await rate_limit.release(
+                        reservation,
+                        used=(
+                            _response_token_cost(response.status)
+                            if used is None
+                            else used
+                        ),
+                        remaining=remaining,
+                        target_bucket=target_bucket,
+                        max_tokens=learned[1] if target_bucket is not None else None,
+                        window=learned[2] if target_bucket is not None else None,
+                    )
+                    and released
+                )
         except Exception as error:
             raise RateLimitOperationError(
                 f"Unable to release rate-limit reservation: {error}",
@@ -1683,7 +1714,9 @@ class EveLink:
                     if isinstance(authorization, EsiAuthorization)
                     else "public"
                 )
-                bucket = f"esi:{identity}:{operation_id}"
+                route_bucket = f"esi:{identity}:{operation_id}"
+                bucket = route_bucket
+                additional_buckets: tuple[str, ...] = ()
                 if self._rate_limit is not None:
                     try:
                         rate_limit_metadata = (
@@ -1691,6 +1724,17 @@ class EveLink:
                             if selected_index is not None
                             else None
                         )
+                        learned_policy = await self._rate_limit.resolve_bucket(
+                            route_bucket
+                        )
+                        learned_bucket: str | None = None
+                        if learned_policy is not None:
+                            learned_bucket, max_tokens, window_seconds = learned_policy
+                            await self._rate_limit.configure_bucket(
+                                bucket=learned_bucket,
+                                max_tokens=max_tokens,
+                                window=timedelta(seconds=window_seconds),
+                            )
                         if rate_limit_metadata is not None:
                             bucket = f"esi:group:{rate_limit_metadata.group}:{identity}"
                             await self._rate_limit.configure_bucket(
@@ -1698,19 +1742,16 @@ class EveLink:
                                 max_tokens=rate_limit_metadata.max_tokens,
                                 window=rate_limit_metadata.window_duration,
                             )
-                        else:
-                            learned_policy = await self._rate_limit.resolve_bucket(
-                                bucket
-                            )
-                            if learned_policy is not None:
-                                bucket, max_tokens, window_seconds = learned_policy
-                                await self._rate_limit.configure_bucket(
-                                    bucket=bucket,
-                                    max_tokens=max_tokens,
-                                    window=timedelta(seconds=window_seconds),
-                                )
+                            if learned_bucket is not None and learned_bucket != bucket:
+                                additional_buckets = (learned_bucket,)
+                        elif learned_bucket is not None:
+                            bucket = learned_bucket
                         active_bucket: str | None = None
-                        for scope in (GLOBAL_ERROR_LIMIT_BUCKET, bucket):
+                        for scope in (
+                            GLOBAL_ERROR_LIMIT_BUCKET,
+                            bucket,
+                            *additional_buckets,
+                        ):
                             if (
                                 await self._rate_limit.remaining_cooldown(bucket=scope)
                                 is not None
@@ -1761,6 +1802,7 @@ class EveLink:
                                 http_request=page_request,
                                 operation_id=operation_id,
                                 bucket=bucket,
+                                additional_buckets=additional_buckets,
                                 job=job,
                                 sender=sender,
                             )
@@ -1769,19 +1811,27 @@ class EveLink:
                             http_request, send_page=send_page
                         )
                     else:
-                        reservation = None
+                        reservations: tuple[object, ...] = ()
                         if self._rate_limit is not None:
-                            reservation = await self._reserve_attempt(bucket, job=job)
+                            reservations = await self._reserve_attempt(
+                                tuple(dict.fromkeys((bucket, *additional_buckets))),
+                                job=job,
+                            )
                         response = await self._paginator.collect(http_request)
-                        if reservation is not None and self._rate_limit is not None:
+                        if reservations and self._rate_limit is not None:
                             await self._release_attempt(
-                                reservation, response=response, bucket=bucket
+                                reservations,
+                                response=response,
+                                buckets=tuple(
+                                    dict.fromkeys((bucket, *additional_buckets))
+                                ),
                             )
                 else:
                     response = await self._send_with_retries(
                         http_request=conditional_request,
                         operation_id=operation_id,
                         bucket=bucket,
+                        additional_buckets=additional_buckets,
                         job=job,
                     )
                     if response.status == 304 and fenced_cache is not None:
@@ -1801,6 +1851,7 @@ class EveLink:
                                 http_request=http_request,
                                 operation_id=operation_id,
                                 bucket=bucket,
+                                additional_buckets=additional_buckets,
                                 job=job,
                             )
         except PaginationRateLimit as error:

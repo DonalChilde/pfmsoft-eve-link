@@ -125,6 +125,11 @@ class _LazyCliRateLimit:
     async def reserve(self, *, bucket: str, cost: int) -> object:
         return await self._get_state().reserve(bucket=bucket, cost=cost)
 
+    async def reserve_many(
+        self, *, buckets: tuple[str, ...], cost: int
+    ) -> tuple[object, ...]:
+        return await self._get_state().reserve_many(buckets=buckets, cost=cost)
+
     async def resolve_bucket(self, route_bucket: str) -> tuple[str, int, float] | None:
         return await self._get_state().resolve_bucket(route_bucket)
 

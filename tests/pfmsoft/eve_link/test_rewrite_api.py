@@ -82,6 +82,13 @@ class _FakeRateLimit:
         self.reserved.append((bucket, cost))
         return reservation
 
+    async def reserve_many(
+        self, *, buckets: tuple[str, ...], cost: int
+    ) -> tuple[object, ...]:
+        return tuple(
+            [await self.reserve(bucket=bucket, cost=cost) for bucket in buckets]
+        )
+
     async def resolve_bucket(self, route_bucket: str) -> tuple[str, int, float] | None:
         return None
 
@@ -1320,6 +1327,69 @@ def test_schema_rate_limit_configures_group_admission(tmp_path: Path) -> None:
         ]
         assert rate_limit.reserved == [("esi:group:market:public", 5)]
         assert rate_limit.released[0][1] == 2
+
+    asyncio.run(scenario())
+
+
+def test_conflicting_schema_and_observed_groups_are_both_reserved(
+    tmp_path: Path,
+) -> None:
+    """A stale or conflicting assignment cannot receive one independent budget."""
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/status/": {
+                    "get": {
+                        "operationId": "GetStatus",
+                        "x-rate-limit": {
+                            "group": "schema",
+                            "max-tokens": 600,
+                            "window-size": "15m",
+                        },
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+
+    async def scenario() -> None:
+        class ConflictRateLimit(_FakeRateLimit):
+            async def resolve_bucket(
+                self, route_bucket: str
+            ) -> tuple[str, int, float] | None:
+                return (
+                    "esi:group:observed:public",
+                    600,
+                    timedelta(minutes=15).total_seconds(),
+                )
+
+        rate_limit = ConflictRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            rate_limit=rate_limit,
+            schema_index=index,
+        )
+        result = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ][0]
+
+        assert isinstance(result.result, EsiSuccess)
+        assert rate_limit.reserved == [
+            ("esi:group:schema:public", 5),
+            ("esi:group:observed:public", 5),
+        ]
+        assert len(rate_limit.released) == 2
 
     asyncio.run(scenario())
 
