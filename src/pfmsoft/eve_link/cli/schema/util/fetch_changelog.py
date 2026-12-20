@@ -8,6 +8,7 @@ from typing import Annotated
 
 import typer
 
+from pfmsoft.eve_link import build_eve_link_user_agent
 from pfmsoft.eve_link.http import HttpTransportAdapter
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 
@@ -60,7 +61,7 @@ def fetch_schema_changelog(
         indent = None
     transport = HttpTransportAdapter(
         timeout_seconds=60,
-        user_agent="eve-link",
+        user_agent=build_eve_link_user_agent(),
     )
 
     async def fetch() -> HttpResponse:

@@ -1,5 +1,24 @@
 # Making Requests Via the API
 
+## User-Agent for embedded transports
+
+When constructing `HttpTransportAdapter`, use `build_eve_link_user_agent` to
+identify both your application and eve-link:
+
+```python
+from pfmsoft.eve_link import HttpTransportAdapter, build_eve_link_user_agent
+
+transport = HttpTransportAdapter(
+    user_agent=build_eve_link_user_agent(
+        [{"product_name": "MyApp", "version": "1.0", "contact": "https://example.com"}]
+    )
+)
+```
+
+The host comes first; eve-link's version and project URL are appended. Call
+`build_eve_link_user_agent()` without arguments to identify eve-link alone. Invalid
+identity fields raise `ValueError`. Close the transport when finished.
+
 ## Rewrite job progress
 
 The rewrite `EveLink.run()` and `EveLink.validate()` methods return a job. Read

@@ -4,6 +4,7 @@ from typing import Annotated
 
 import typer
 
+from pfmsoft.eve_link import build_eve_link_user_agent
 from pfmsoft.eve_link.cli.helpers import get_eve_link_settings_from_context
 from pfmsoft.eve_link.http import HttpTransportAdapter
 from pfmsoft.eve_link.schema.cache.schema_cache_disk import (
@@ -54,7 +55,7 @@ def update_cache(
 
     transport = HttpTransportAdapter(
         timeout_seconds=60,
-        user_agent="eve-link",
+        user_agent=build_eve_link_user_agent(),
     )
 
     async def refresh() -> tuple[str, ...]:

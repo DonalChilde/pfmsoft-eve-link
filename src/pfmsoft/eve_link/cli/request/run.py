@@ -14,7 +14,7 @@ from pfmsoft.eve_auth_manager.settings import EveAuthManagerSettings
 from rich.console import Console
 from rich.progress import BarColumn, Progress, TextColumn
 
-from pfmsoft.eve_link import __version__
+from pfmsoft.eve_link import build_eve_link_user_agent
 from pfmsoft.eve_link.api import EveLink
 from pfmsoft.eve_link.auth import EveAuthManagerAdapter
 from pfmsoft.eve_link.cli.helpers import (
@@ -203,7 +203,7 @@ def make_requests(
             await stack.enter_async_context(aclosing(job_source))
 
             transport = HttpTransportAdapter(
-                user_agent=f"eve-link/{__version__} (https://github.com/DonalChilde/pfmsoft-eve-link)"
+                user_agent=build_eve_link_user_agent()
             )
             rate_limit = _LazyCliRateLimit(
                 directory=settings.application_directory / "rate_limit"

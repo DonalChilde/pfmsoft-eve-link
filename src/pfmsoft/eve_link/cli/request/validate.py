@@ -7,7 +7,7 @@ from typing import Annotated, Literal, TextIO
 
 import typer
 
-from pfmsoft.eve_link import __version__
+from pfmsoft.eve_link import build_eve_link_user_agent
 from pfmsoft.eve_link.api import EveLink
 from pfmsoft.eve_link.cli.helpers import (
     check_output_destination,
@@ -109,7 +109,7 @@ def validate_requests(
             )
             settings = get_eve_link_settings_from_context(ctx)
             transport = HttpTransportAdapter(
-                user_agent=f"eve-link/{__version__} (https://github.com/DonalChilde/pfmsoft-eve-link)"
+                user_agent=build_eve_link_user_agent()
             )
             try:
                 selection = await select_cli_schemas(

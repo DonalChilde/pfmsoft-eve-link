@@ -35,6 +35,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   - `http.py` provides diskcache-oxide and httpx2 backend adapters with explicit
     storage errors, typed cached responses, redirect-disabled HTTP, and 60-second
     transport deadlines.
+  - `user_agent.py` composes validated host identities with eve-link's product,
+    version, and project URL for CLI and embedded transport User-Agent headers.
   - `request_runtime.py` converts validated schema operations into transport URLs,
     effective query values, and deterministic cache keys.
   - `schema_selection.py` resolves exact or `latest` compatibility dates and pins

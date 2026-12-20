@@ -67,6 +67,7 @@ from pfmsoft.eve_link.schema_selection import (
     SchemaSelectionError,
     select_schema_index,
 )
+from pfmsoft.eve_link.user_agent import build_eve_link_user_agent
 
 __all__ = [
     "EsiRequest",
@@ -114,4 +115,5 @@ __all__ = [
     "CacheBackendError",
     "PaginationError",
     "XPagesCollector",
+    "build_eve_link_user_agent",
 ]

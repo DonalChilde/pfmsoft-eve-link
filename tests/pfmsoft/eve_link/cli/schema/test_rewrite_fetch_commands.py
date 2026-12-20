@@ -1,10 +1,13 @@
 """Tests for rewrite schema fetch utility commands."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
 
+from pfmsoft.eve_link import __url__, __version__
+from pfmsoft.eve_link.cli.schema.cache import update as update_command
 from pfmsoft.eve_link.cli.schema.util import fetch as fetch_command
 from pfmsoft.eve_link.cli.schema.util import fetch_changelog as changelog_command
 from pfmsoft.eve_link.cli.schema.util import fetch_dates as dates_command
@@ -17,12 +20,45 @@ class _Transport:
         self.response = response
 
 
+def test_refresh_identifies_eve_link(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Schema refresh uses the same complete application identity."""
+
+    class Client:
+        def __init__(self, **kwargs: object) -> None:
+            assert kwargs["user_agent"] == f"eve-link/{__version__} ({__url__})"
+
+        async def close(self) -> None:
+            pass
+
+    class Provider:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        async def refresh(self, transport: object) -> tuple[str, ...]:
+            return ()
+
+    def settings(ctx: object) -> SimpleNamespace:
+        return SimpleNamespace(application_directory=tmp_path)
+
+    monkeypatch.setattr(
+        update_command,
+        "get_eve_link_settings_from_context",
+        settings,
+    )
+    monkeypatch.setattr(update_command, "HttpTransportAdapter", Client)
+    monkeypatch.setattr(update_command, "SchemaProvider", Provider)
+    result = runner.invoke(update_command.app, ["--quiet"])
+    assert result.exit_code == 0, result.exception
+
+
 def test_fetch_dates_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fetch compatibility dates through the protocol transport."""
 
     class Client:
         def __init__(self, **kwargs: object) -> None:
-            pass
+            assert kwargs["user_agent"] == f"eve-link/{__version__} ({__url__})"
 
         async def send(self, request: object):
             from pfmsoft.eve_link.protocols import HttpResponse
@@ -47,7 +83,7 @@ def test_fetch_schema_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
 
     class Client:
         def __init__(self, **kwargs: object) -> None:
-            pass
+            assert kwargs["user_agent"] == f"eve-link/{__version__} ({__url__})"
 
         async def send(self, request: object):
             from pfmsoft.eve_link.protocols import HttpResponse
@@ -82,7 +118,7 @@ def test_fetch_changelog_file_output(
 
     class Client:
         def __init__(self, **kwargs: object) -> None:
-            pass
+            assert kwargs["user_agent"] == f"eve-link/{__version__} ({__url__})"
 
         async def send(self, request: object):
             from pfmsoft.eve_link.protocols import HttpResponse

@@ -2252,6 +2252,8 @@ Verified implemented and tested:
 - schema operation indexes retain declared rate-limit groups, capacities, and raw
   window specifications and reject structurally invalid declared metadata; these
   limits are not yet interpreted or enforced by the reservation ledger;
+- CLI transports identify eve-link by name, version, and project URL; embedded
+  transports can use `build_eve_link_user_agent` to prepend a validated host chain;
 - recursive server-error redaction and runtime header/body request construction.
 - authenticated backend exceptions are withheld from result messages, and missing
   tokens are rejected before transport execution;
