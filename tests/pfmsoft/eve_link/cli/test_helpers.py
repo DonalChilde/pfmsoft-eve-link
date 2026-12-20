@@ -113,3 +113,34 @@ def test_get_eve_link_settings_from_context_rejects_invalid_settings(
 
     with pytest.raises(ValueError, match="settings"):
         helpers.get_eve_link_settings_from_context(ctx)
+
+
+def test_staged_output_file_publishes_only_after_success(tmp_path: Path) -> None:
+    """Multiple writes remain private until the completed file is published."""
+    destination = tmp_path / "output.json"
+    destination.write_text("original", encoding="utf-8")
+
+    with helpers.staged_output_file(
+        source=Path("-"), destination=destination, overwrite=True
+    ) as stream:
+        stream.write("[")
+        stream.write("1]")
+        assert destination.read_text(encoding="utf-8") == "original"
+
+    assert destination.read_text(encoding="utf-8") == "[1]"
+
+
+def test_staged_output_file_preserves_destination_on_failure(tmp_path: Path) -> None:
+    """Failed output does not replace a previously published file."""
+    destination = tmp_path / "output.json"
+    destination.write_text("original", encoding="utf-8")
+
+    with pytest.raises(OSError, match="write failed"):
+        with helpers.staged_output_file(
+            source=Path("-"), destination=destination, overwrite=True
+        ) as stream:
+            stream.write("partial")
+            raise OSError("write failed")
+
+    assert destination.read_text(encoding="utf-8") == "original"
+    assert list(tmp_path.iterdir()) == [destination]

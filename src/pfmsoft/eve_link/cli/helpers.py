@@ -3,7 +3,10 @@
 import os
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import TextIO
 
 import typer
 
@@ -35,10 +38,14 @@ def check_output_destination(
         raise FileExistsError(f"Refusing to overwrite existing output: {destination}")
 
 
-def write_output_file(
-    *, source: Path, destination: Path, content: str, overwrite: bool
-) -> None:
-    """Stage private output and publish it without replacing input or racing clobbers."""
+@contextmanager
+def staged_output_file(
+    *, source: Path, destination: Path, overwrite: bool
+) -> Iterator[TextIO]:
+    """Write private staged output, publishing it atomically on successful exit."""
+    check_output_destination(
+        source=source, destination=destination, overwrite=overwrite
+    )
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
     try:
@@ -53,7 +60,7 @@ def write_output_file(
             temporary_path = Path(temporary_file.name)
             if os.name == "posix":
                 os.fchmod(temporary_file.fileno(), 0o600)
-            temporary_file.write(content)
+            yield temporary_file
         check_output_destination(
             source=source, destination=destination, overwrite=overwrite
         )
@@ -64,6 +71,16 @@ def write_output_file(
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
+
+
+def write_output_file(
+    *, source: Path, destination: Path, content: str, overwrite: bool
+) -> None:
+    """Stage private output and publish it without replacing input or racing clobbers."""
+    with staged_output_file(
+        source=source, destination=destination, overwrite=overwrite
+    ) as stream:
+        stream.write(content)
 
 
 def get_stdin() -> str:
