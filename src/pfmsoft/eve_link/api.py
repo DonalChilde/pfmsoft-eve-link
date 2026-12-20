@@ -1,6 +1,7 @@
 """Public facade and job boundary for the eve-link rewrite."""
 
 import asyncio
+import logging
 import uuid
 from collections.abc import (
     AsyncIterable,
@@ -81,6 +82,7 @@ from pfmsoft.eve_link.schema_provider import SchemaCacheEmptyError, SchemaProvid
 from pfmsoft.eve_link.schema_selection import SchemaSelection, SchemaSelectionError
 
 _END = object()
+_LOGGER = logging.getLogger(__name__)
 
 type RequestInput = (
     EsiRequest | Mapping[str, Any] | DecodedRequest | InvalidRequestRecord
@@ -1323,7 +1325,29 @@ class EveLink:
             )
         used = _header_integer(response.headers, name="x-ratelimit-used")
         remaining = _header_integer(response.headers, name="x-ratelimit-remaining")
+        normalized_headers = {
+            name.casefold(): value for name, value in response.headers.items()
+        }
+        for header_name, parsed in (
+            ("X-Ratelimit-Used", used),
+            ("X-Ratelimit-Remaining", remaining),
+        ):
+            if header_name.casefold() in normalized_headers and parsed is None:
+                _LOGGER.warning("Invalid %s header", header_name)
+        if "x-ratelimit-group" in normalized_headers and (
+            "x-ratelimit-limit" not in normalized_headers
+        ):
+            _LOGGER.warning("Missing X-Ratelimit-Limit header")
+        if "x-ratelimit-limit" in normalized_headers:
+            if "x-ratelimit-group" not in normalized_headers:
+                _LOGGER.warning("Missing X-Ratelimit-Group header")
         learned = _response_rate_limit(response)
+        if (
+            "x-ratelimit-group" in normalized_headers
+            and "x-ratelimit-limit" in normalized_headers
+            and learned is None
+        ):
+            _LOGGER.warning("Invalid X-Ratelimit-Limit header")
         try:
             released = True
             for reservation, source_bucket in zip(reservations, buckets, strict=True):

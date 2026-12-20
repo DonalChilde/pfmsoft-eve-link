@@ -1555,6 +1555,45 @@ def test_response_rate_limit_headers_are_reconciled(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_invalid_rate_limit_headers_are_reported(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Malformed or partial bucket observations are explicit, not silent misses."""
+
+    async def scenario() -> None:
+        class HeaderTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                return HttpResponse(
+                    status=200,
+                    data={"ok": True},
+                    headers={
+                        "X-Ratelimit-Used": "-1",
+                        "X-Ratelimit-Limit": "600/15m",
+                    },
+                )
+
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=HeaderTransport(),
+            rate_limit=_FakeRateLimit(),
+        )
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ]
+        assert isinstance(results[0].result, EsiSuccess)
+
+    asyncio.run(scenario())
+    assert "Invalid X-Ratelimit-Used header" in caplog.text
+    assert "Missing X-Ratelimit-Group header" in caplog.text
+
+
 def test_response_headers_enable_group_for_later_requests(tmp_path: Path) -> None:
     """An unannotated route adopts the group from its prior response."""
 
