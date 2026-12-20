@@ -244,6 +244,7 @@ class EveLinkJob:
         self.error: EsiError | None = None
         self._warning_420_seen = False
         self._warning_429_seen = False
+        self._outcome_unknown = False
 
     @property
     def progress(self) -> ProgressSnapshot:
@@ -620,6 +621,7 @@ class EveLink:
                     accepted += 1
                     in_flight_request = submitted
                     in_flight_index = input_index
+                    job._outcome_unknown = False
                     result = await self._execute_one(submitted, input_index, job=job)
                     in_flight_request = None
                     in_flight_index = None
@@ -646,6 +648,7 @@ class EveLink:
                     accepted += 1
                     in_flight_request = submitted
                     in_flight_index = input_index
+                    job._outcome_unknown = False
                     result = await self._execute_one(submitted, input_index, job=job)
                     in_flight_request = None
                     in_flight_index = None
@@ -676,7 +679,13 @@ class EveLink:
                         input_index=in_flight_index,
                         request=_cancelled_request(in_flight_request),
                         result=EsiFailure(
-                            error=EsiError(code="cancelled", message="cancelled")
+                            error=EsiError(
+                                code="cancelled",
+                                message="cancelled",
+                                outcome_unknown=True
+                                if job._outcome_unknown
+                                else msgspec.UNSET,
+                            )
                         ),
                     )
                 )
@@ -708,12 +717,14 @@ class EveLink:
         http_request: HttpRequest,
         operation_id: str,
         bucket: str,
+        job: EveLinkJob | None,
     ) -> HttpResponse:
         """Send a GET with at most two eligible retries."""
         if http_request.method != "GET":
             return await self._send_once(
                 http_request=http_request,
                 bucket=bucket,
+                job=job,
             )
         last_response: HttpResponse | None = None
         last_error: Exception | None = None
@@ -722,6 +733,7 @@ class EveLink:
                 response = await self._send_once(
                     http_request=http_request,
                     bucket=bucket,
+                    job=job,
                 )
             except Exception as error:
                 last_error = error
@@ -748,6 +760,7 @@ class EveLink:
         *,
         http_request: HttpRequest,
         bucket: str,
+        job: EveLinkJob | None,
     ) -> HttpResponse:
         """Reserve and send one HTTP attempt."""
         reservation = None
@@ -756,11 +769,19 @@ class EveLink:
                 bucket=bucket,
                 cost=1,
             )
-        try:
-            return await self._transport.send(http_request)
-        finally:
-            if reservation is not None:
-                await self._rate_limit.release(reservation)
+        if job is not None:
+            job._outcome_unknown = http_request.method not in {
+                "GET",
+                "HEAD",
+                "OPTIONS",
+                "TRACE",
+            }
+        response = await self._transport.send(http_request)
+        if job is not None:
+            job._outcome_unknown = False
+        if reservation is not None and self._rate_limit is not None:
+            await self._rate_limit.release(reservation)
+        return response
 
     async def _execute_one(
         self,
@@ -983,16 +1004,15 @@ class EveLink:
                             bucket=bucket,
                             cost=1,
                         )
-                    try:
-                        response = await self._paginator.collect(http_request)
-                    finally:
-                        if reservation is not None and self._rate_limit is not None:
-                            await self._rate_limit.release(reservation)
+                    response = await self._paginator.collect(http_request)
+                    if reservation is not None and self._rate_limit is not None:
+                        await self._rate_limit.release(reservation)
                 else:
                     response = await self._send_with_retries(
                         http_request=http_request,
                         operation_id=operation_id,
                         bucket=bucket,
+                        job=job,
                     )
         except Exception as error:
             if isinstance(error, CacheBackendError):

@@ -2202,6 +2202,8 @@ Verified implemented and tested:
 - recursive server-error redaction and runtime header/body request construction.
 - authenticated backend exceptions are withheld from result messages, and missing
   tokens are rejected before transport execution;
+- cancelled sent mutations report an unknown outcome; reservations for attempts
+  that might have been sent are retained until their deadline;
 
 Verified package state:
 
@@ -2215,8 +2217,8 @@ Remaining implementation priorities:
 
 - [x] strict duplicate-key/Unicode decoding components (CLI integration remains);
 - [ ] complete async-stream/bounded backpressure and job cancellation cleanup;
-  bounded queued results and sanitized cancellation records now survive cancellation,
-  but unknown outcomes and reservation retention for sent requests remain incomplete;
+  bounded queued results and sanitized cancellation records survive cancellation,
+  with sent mutation outcomes and uncertain reservations tracked conservatively;
 - implement credential-ID-partitioned caching; authenticated requests currently
   skip the response cache to prevent cross-identity reuse;
 - complete known-token redaction so authenticated HTTP error details can be

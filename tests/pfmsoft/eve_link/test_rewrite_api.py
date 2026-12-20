@@ -851,6 +851,119 @@ def test_cancel_preserves_inflight_cancellation_result(
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_cancel_after_send_retains_reservation_and_marks_mutation_unknown(
+    tmp_path: Path, method: str
+) -> None:
+    """Cancellation cannot release a reservation for a request possibly sent."""
+
+    async def scenario() -> None:
+        started = asyncio.Event()
+
+        class BlockingTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                started.set()
+                await asyncio.Event().wait()
+                raise AssertionError("unreachable")
+
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/action/": {
+                        method.lower(): {
+                            "operationId": "Action",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        transport = BlockingTransport()
+        rate_limit = _FakeRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=rate_limit,
+            schema_index=index,
+        )
+        job = eve_link.run(EsiRequest(operation_id="Action"))
+        await started.wait()
+        await job.cancel()
+        results = [result async for result in job.results()]
+
+        assert len(rate_limit.reserved) == 1
+        assert rate_limit.released == []
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.code == "cancelled"
+        assert results[0].result.error.outcome_unknown is (
+            True if method == "POST" else msgspec.UNSET
+        )
+
+    asyncio.run(scenario())
+
+
+def test_cancel_before_send_does_not_inherit_prior_unknown_outcome(
+    tmp_path: Path,
+) -> None:
+    """Unsent work remains distinguishable from a previous failed mutation."""
+
+    async def scenario() -> None:
+        waiting = asyncio.Event()
+
+        class RateLimit(_FakeRateLimit):
+            async def reserve(self, *, bucket: str, cost: int) -> object:
+                if self.reserved:
+                    waiting.set()
+                    await asyncio.Event().wait()
+                return await super().reserve(bucket=bucket, cost=cost)
+
+        class FailingTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                raise RuntimeError("response lost")
+
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/action/": {
+                        "post": {
+                            "operationId": "Action",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=FailingTransport(),
+            rate_limit=RateLimit(),
+            schema_index=index,
+        )
+        job = eve_link.run([EsiRequest(operation_id="Action")] * 2)
+        await waiting.wait()
+        await job.cancel()
+        results = [result async for result in job.results()]
+
+        assert isinstance(results[1].result, EsiFailure)
+        assert results[1].result.error.code == "cancelled"
+        assert results[1].result.error.outcome_unknown is msgspec.UNSET
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("method", ["run", "validate"])
 def test_cancelled_result_redacts_submitted_authorization(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
@@ -2036,7 +2149,7 @@ def test_pagination_failure_is_request_failure(tmp_path: Path) -> None:
         assert isinstance(results[0].result, EsiFailure)
         assert results[0].result.error.code == "pagination_error"
         assert results[0].result.error.message == "page 2 failed"
-        assert len(rate_limit.released) == 1
+        assert rate_limit.released == []
 
     asyncio.run(scenario())
 
