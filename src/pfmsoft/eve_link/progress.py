@@ -1,11 +1,14 @@
 """Progress snapshots for rewrite jobs."""
 
+from typing import Literal
+
 import msgspec
 
 
 class ProgressSnapshot(msgspec.Struct, kw_only=True, frozen=True):
-    """Current batch counts, including cancelled requests in completed."""
+    """Current job state and counts; completed includes cancelled requests."""
 
+    state: Literal["running", "completed", "cancelled", "failed"] = "running"
     accepted: int = 0
     completed: int = 0
     cancelled: int = 0

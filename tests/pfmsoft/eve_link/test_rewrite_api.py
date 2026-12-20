@@ -148,6 +148,7 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
 
         settings.scheduler.max_in_flight = 99
         job = eve_link.run(EsiRequest(operation_id="GetStatus"))
+        assert job.progress.state == "running"
         results = [result async for result in job.results()]
 
         assert len(results) == 1
@@ -157,6 +158,7 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
         assert transport.requests[0].url.endswith("/GetStatus")
         assert job.progress.accepted == 1
         assert job.progress.completed == 1
+        assert job.progress.state == "completed"
 
     asyncio.run(scenario())
 
@@ -1043,6 +1045,7 @@ def test_cancel_preserves_inflight_cancellation_result(
         await started.wait()
         assert job.progress.accepted == 1
         assert job.progress.completed == 0
+        assert job.progress.state == "running"
         await asyncio.wait_for(job.cancel(), timeout=1)
 
         async def collect() -> list[EsiResult]:
@@ -1054,6 +1057,7 @@ def test_cancel_preserves_inflight_cancellation_result(
         assert results[0].result.error.code == "cancelled"
         assert job.progress.completed == 1
         assert job.progress.cancelled == 1
+        assert job.progress.state == "cancelled"
 
     asyncio.run(scenario())
 
@@ -1273,6 +1277,7 @@ def test_cancel_before_job_starts_has_a_terminated_stream(
             return [result async for result in job.results()]
 
         assert await asyncio.wait_for(collect(), timeout=1) == []
+        assert job.progress.state == "cancelled"
 
     asyncio.run(scenario())
 
@@ -1312,6 +1317,7 @@ def test_job_failure_is_visible_with_full_result_queue(
         await asyncio.sleep(0)
         assert job.error is not None
         assert job.error.code == "job_error"
+        assert job.progress.state == "failed"
         stream = job.results()
         assert (await anext(stream)).input_index == 0
         with pytest.raises(EveLinkJobError):
@@ -1495,6 +1501,7 @@ def test_validate_streams_valid_and_invalid_results_without_transport(
         assert isinstance(batch_results[0].result, EsiValid)
         assert isinstance(batch_results[1].result, EsiInvalid)
         assert [result.input_index for result in batch_results] == [0, 1]
+        assert batch.progress.state == "completed"
         assert transport.requests == []
 
     asyncio.run(scenario())
@@ -2908,6 +2915,7 @@ def test_cancel_waits_for_failed_cache_write_and_reports_failure(
         assert cancelled.result.error.code == "cancelled"
         assert job.error is not None
         assert job.error.code == "backend_error"
+        assert job.progress.state == "failed"
         assert "OSError" in job.error.message
         assert "sensitive storage details" not in job.error.message
         await cache.close()

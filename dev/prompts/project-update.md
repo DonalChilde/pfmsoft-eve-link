@@ -2228,6 +2228,8 @@ Verified implemented and tested:
   result warnings and failure summaries on stderr even in quiet mode;
 - job snapshots count accepted work immediately and completed results before output
   delivery, including cancelled results in the completed and cancelled counts;
+  snapshots also distinguish running, completed, cancelled, and failed jobs, with
+  cleanup errors taking precedence over cancellation;
 - output format is inferred from `.json` or `.jsonl` destinations, defaults to JSON
   for stdout, and requires an explicit option for unrecognized filenames;
 - streamed jobs publish completed results after a later input failure;

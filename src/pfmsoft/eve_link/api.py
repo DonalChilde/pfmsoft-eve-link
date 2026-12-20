@@ -291,6 +291,13 @@ class EveLinkJob:
 
     def _finish(self) -> None:
         if not self._terminal_enqueued:
+            if self.error is not None:
+                state = "failed"
+            elif self._task is not None and self._task.cancelling():
+                state = "cancelled"
+            else:
+                state = "completed"
+            self._progress = msgspec.structs.replace(self._progress, state=state)
             self._terminal_enqueued = True
             self._queue.put_nowait(_END)
 
