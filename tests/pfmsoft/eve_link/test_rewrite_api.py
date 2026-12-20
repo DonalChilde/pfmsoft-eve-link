@@ -19,6 +19,7 @@ from pfmsoft.eve_link.errors import EveLinkJobError
 from pfmsoft.eve_link.http import CachedHttpResponse, DiskCacheBackend, HttpBackendError
 from pfmsoft.eve_link.models import (
     EsiAuthorization,
+    EsiError,
     EsiFailure,
     EsiInvalid,
     EsiRequest,
@@ -1056,8 +1057,63 @@ def test_cancel_preserves_inflight_cancellation_result(
         assert isinstance(results[0].result, EsiFailure)
         assert results[0].result.error.code == "cancelled"
         assert job.progress.completed == 1
+        assert job.progress.failed == 0
         assert job.progress.cancelled == 1
         assert job.progress.state == "cancelled"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("method", ["run", "validate"])
+@pytest.mark.parametrize("streamed", [False, True], ids=["list", "stream"])
+def test_progress_preserves_failed_count_on_cancellation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, streamed: bool
+) -> None:
+    """Failed and cancelled results contribute to separate progress counters."""
+
+    async def scenario() -> None:
+        started = asyncio.Event()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+        )
+
+        async def execute(
+            submitted: object, input_index: int, **kwargs: object
+        ) -> EsiResult:
+            if input_index == 1:
+                started.set()
+                await asyncio.Event().wait()
+            error = EsiError(code="invalid_request", message="invalid")
+            result = (
+                EsiFailure(error=error)
+                if method == "run"
+                else EsiInvalid(errors=[error])
+            )
+            return EsiResult(input_index=input_index, request=None, result=result)
+
+        monkeypatch.setattr(eve_link, "_execute_one", execute)
+        monkeypatch.setattr(eve_link, "_validate_one", execute)
+        inputs = [EsiRequest(operation_id="one"), EsiRequest(operation_id="two")]
+
+        async def source() -> AsyncIterator[EsiRequest]:
+            for item in inputs:
+                yield item
+
+        job = getattr(eve_link, method)(source() if streamed else inputs)
+        await started.wait()
+        assert job.progress.completed == 1
+        assert job.progress.failed == 1
+        await job.cancel()
+        records = [record async for record in job.results()]
+        assert len(records) == 2
+        assert job.progress.completed == 2
+        assert job.progress.failed == 1
+        assert job.progress.cancelled == 1
 
     asyncio.run(scenario())
 

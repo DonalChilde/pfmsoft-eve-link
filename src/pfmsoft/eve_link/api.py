@@ -552,6 +552,7 @@ class EveLink:
     ) -> None:
         accepted = 0
         completed = 0
+        failed = 0
         rate_limit_420_count = 0
         rate_limit_429_count = 0
         cumulative_wait = 0.0
@@ -583,9 +584,13 @@ class EveLink:
                         submitted, input_index, job=job
                     )
                     completed += 1
+                    failed += isinstance(
+                        pending_result.result, (EsiFailure, EsiInvalid)
+                    )
                     job._progress = ProgressSnapshot(
                         accepted=accepted,
                         completed=completed,
+                        failed=failed,
                         rate_limit_420_count=rate_limit_420_count,
                         rate_limit_429_count=rate_limit_429_count,
                         cumulative_rate_limit_wait_seconds=cumulative_wait,
@@ -607,9 +612,13 @@ class EveLink:
                         submitted, input_index, job=job
                     )
                     completed += 1
+                    failed += isinstance(
+                        pending_result.result, (EsiFailure, EsiInvalid)
+                    )
                     job._progress = ProgressSnapshot(
                         accepted=accepted,
                         completed=completed,
+                        failed=failed,
                         rate_limit_420_count=rate_limit_420_count,
                         rate_limit_429_count=rate_limit_429_count,
                         cumulative_rate_limit_wait_seconds=cumulative_wait,
@@ -639,6 +648,7 @@ class EveLink:
             job._progress = ProgressSnapshot(
                 accepted=accepted,
                 completed=completed,
+                failed=failed,
                 cancelled=cancelled,
             )
             return
@@ -729,6 +739,7 @@ class EveLink:
     ) -> None:
         accepted = 0
         completed = 0
+        failed = 0
         rate_limit_420_count = 0
         rate_limit_429_count = 0
         cumulative_wait = 0.0
@@ -768,9 +779,11 @@ class EveLink:
                             rate_limit_429_count += 1
                     pending_result = result
                     completed += 1
+                    failed += isinstance(result.result, (EsiFailure, EsiInvalid))
                     job._progress = ProgressSnapshot(
                         accepted=accepted,
                         completed=completed,
+                        failed=failed,
                         rate_limit_420_count=rate_limit_420_count,
                         rate_limit_429_count=rate_limit_429_count,
                         cumulative_rate_limit_wait_seconds=cumulative_wait,
@@ -798,9 +811,11 @@ class EveLink:
                             rate_limit_429_count += 1
                     pending_result = result
                     completed += 1
+                    failed += isinstance(result.result, (EsiFailure, EsiInvalid))
                     job._progress = ProgressSnapshot(
                         accepted=accepted,
                         completed=completed,
+                        failed=failed,
                         rate_limit_420_count=rate_limit_420_count,
                         rate_limit_429_count=rate_limit_429_count,
                         cumulative_rate_limit_wait_seconds=cumulative_wait,
@@ -834,6 +849,7 @@ class EveLink:
             job._progress = ProgressSnapshot(
                 accepted=accepted,
                 completed=completed,
+                failed=failed,
                 rate_limit_420_count=rate_limit_420_count,
                 rate_limit_429_count=rate_limit_429_count,
                 cumulative_rate_limit_wait_seconds=cumulative_wait,

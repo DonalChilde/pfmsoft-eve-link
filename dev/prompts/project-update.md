@@ -2227,7 +2227,7 @@ Verified implemented and tested:
 - streamed execution updates terminal-only progress per result; both commands report
   result warnings and failure summaries on stderr even in quiet mode;
 - job snapshots count accepted work immediately and completed results before output
-  delivery, including cancelled results in the completed and cancelled counts;
+  delivery, tracking failed and cancelled results separately within completed;
   snapshots also distinguish running, completed, cancelled, and failed jobs, with
   cleanup errors taking precedence over cancellation;
 - output format is inferred from `.json` or `.jsonl` destinations, defaults to JSON
