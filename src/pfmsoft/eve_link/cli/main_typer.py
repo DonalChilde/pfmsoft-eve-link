@@ -16,7 +16,7 @@ from pfmsoft.eve_link.configuration import (
     SETTINGS_KEY,
     initialize_nested_configuration,
 )
-from pfmsoft.eve_link.logging_config import (
+from pfmsoft.eve_link.snippets.log_config import (
     flush_deferred_handler,
     init_deferred_handler,
     setup_logging,
