@@ -10,7 +10,6 @@ from typing import Any, Protocol, Self
 
 import msgspec
 
-from pfmsoft.eve_link.auth import AuthBackendError
 from pfmsoft.eve_link.configuration import EveLinkSettings
 from pfmsoft.eve_link.errors import EveLinkError, EveLinkJobError
 from pfmsoft.eve_link.http import (
@@ -19,6 +18,7 @@ from pfmsoft.eve_link.http import (
     evaluate_http_cache_policy,
 )
 from pfmsoft.eve_link.models import (
+    EsiAuthorization,
     EsiDetails,
     EsiError,
     EsiFailure,
@@ -842,10 +842,20 @@ class EveLink:
             selected_index is not None
             and selected_index.operations[operation_id].pagination == "x-pages"
         )
-        if (
-            not isinstance(request.authorization, msgspec.UnsetType)
-            and request.authorization is not None
-        ):
+        authorization: object = request.authorization
+        if not isinstance(authorization, (EsiAuthorization, msgspec.UnsetType)):
+            return EsiResult(
+                input_index=input_index,
+                request=msgspec.to_builtins(request),
+                result=EsiFailure(
+                    error=EsiError(
+                        code="auth_error",
+                        message="Invalid authorization settings",
+                    )
+                ),
+            )
+        authorized = isinstance(authorization, EsiAuthorization)
+        if isinstance(authorization, EsiAuthorization):
             if self._auth is None:
                 return EsiResult(
                     input_index=input_index,
@@ -859,22 +869,28 @@ class EveLink:
                 )
             try:
                 token = await self._auth.lookup_token(
-                    credential_name=request.authorization.credential_name,
-                    character_id=request.authorization.character_id,
+                    credential_name=authorization.credential_name,
+                    character_id=authorization.character_id,
                 )
-            except Exception as error:
-                code = (
-                    "auth_error"
-                    if isinstance(error, AuthBackendError)
-                    else "auth_error"
-                )
+            except Exception:
                 return EsiResult(
                     input_index=input_index,
                     request=msgspec.to_builtins(request),
                     result=EsiFailure(
                         error=EsiError(
-                            code=code,
-                            message=str(error) or error.__class__.__name__,
+                            code="auth_error",
+                            message="Unable to obtain authorization from the backend",
+                        )
+                    ),
+                )
+            if not isinstance(token, str) or not token:
+                return EsiResult(
+                    input_index=input_index,
+                    request=msgspec.to_builtins(request),
+                    result=EsiFailure(
+                        error=EsiError(
+                            code="auth_error",
+                            message="Authorization backend returned no usable token",
                         )
                     ),
                 )
@@ -935,7 +951,11 @@ class EveLink:
                             result=EsiFailure(
                                 error=EsiError(
                                     code="rate_limit_error",
-                                    message=str(error) or error.__class__.__name__,
+                                    message=(
+                                        "Authenticated request backend failed"
+                                        if authorized
+                                        else str(error) or error.__class__.__name__
+                                    ),
                                 )
                             ),
                         )
@@ -987,8 +1007,11 @@ class EveLink:
                 result=EsiFailure(
                     error=EsiError(
                         code=code,
-                        message=str(error) or error.__class__.__name__,
-                        http_status=None,
+                        message=(
+                            "Authenticated request backend failed"
+                            if authorized
+                            else str(error) or error.__class__.__name__
+                        ),
                         server_error=None if code == "http_error" else msgspec.UNSET,
                     )
                 ),
@@ -1010,7 +1033,11 @@ class EveLink:
                         result=EsiFailure(
                             error=EsiError(
                                 code="rate_limit_error",
-                                message=str(error) or error.__class__.__name__,
+                                message=(
+                                    "Authenticated request backend failed"
+                                    if authorized
+                                    else str(error) or error.__class__.__name__
+                                ),
                                 http_status=response.status,
                             )
                         ),
@@ -1029,7 +1056,11 @@ class EveLink:
                         result=EsiFailure(
                             error=EsiError(
                                 code="rate_limit_error",
-                                message=str(error) or error.__class__.__name__,
+                                message=(
+                                    "Authenticated request backend failed"
+                                    if authorized
+                                    else str(error) or error.__class__.__name__
+                                ),
                                 http_status=response.status,
                             )
                         ),

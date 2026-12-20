@@ -1333,6 +1333,71 @@ def test_authorized_requests_do_not_share_public_or_other_character_cache(
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("failure_source", ["auth", "missing", "transport"])
+def test_authorized_backend_failures_do_not_expose_tokens(
+    tmp_path: Path, failure_source: str
+) -> None:
+    """Backend exception text cannot leak credentials in result envelopes."""
+
+    async def scenario() -> None:
+        class FailingAuth(_FakeAuth):
+            async def lookup_token(
+                self, *, credential_name: str, character_id: int
+            ) -> str | None:
+                if failure_source == "auth":
+                    raise RuntimeError("access_token=secret-token")
+                if failure_source == "missing":
+                    return None
+                return "secret-token"
+
+        class FailingTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                raise RuntimeError("Authorization: Bearer secret-token")
+
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/notes/": {
+                        "post": {
+                            "operationId": "PostNotes",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=FailingTransport(),
+            auth=FailingAuth(),
+            schema_index=index,
+        )
+        results = [
+            item
+            async for item in eve_link.run(
+                EsiRequest(
+                    operation_id="PostNotes",
+                    authorization=EsiAuthorization(
+                        credential_name="app", character_id=1
+                    ),
+                )
+            ).results()
+        ]
+
+        assert isinstance(results[0].result, EsiFailure)
+        assert "secret-token" not in msgspec.json.encode(results[0]).decode()
+        if failure_source == "missing":
+            assert results[0].result.error.code == "auth_error"
+
+    asyncio.run(scenario())
+
+
 def test_state_changing_requests_do_not_use_response_cache(tmp_path: Path) -> None:
     """Repeated POST requests must each reach the transport."""
 

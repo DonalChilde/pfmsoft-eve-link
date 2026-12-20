@@ -2199,6 +2199,8 @@ Verified implemented and tested:
 - CLI `run` now sends HTTP requests using the selected schema and collects declared
   X-Pages responses; auth, response caching, and shared rate admission remain unwired;
 - recursive server-error redaction and runtime header/body request construction.
+- authenticated backend exceptions are withheld from result messages, and missing
+  tokens are rejected before transport execution;
 
 Verified package state:
 
