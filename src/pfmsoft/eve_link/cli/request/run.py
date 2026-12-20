@@ -1,10 +1,10 @@
 """Rewrite run command adapted from legacy CLI options."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable
-from contextlib import aclosing
+from collections.abc import AsyncGenerator, AsyncIterable, Callable
+from contextlib import AsyncExitStack, aclosing
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TextIO
 
 import typer
 from pfmsoft.eve_auth_manager.settings import (
@@ -22,9 +22,13 @@ from pfmsoft.eve_link.cli.helpers import (
     get_eve_link_settings_from_context,
     output_stream,
 )
+from pfmsoft.eve_link.cli.request.input import (
+    open_json_requests,
+    stream_json_document,
+    stream_jsonl_requests,
+)
 from pfmsoft.eve_link.cli.request.input import parse_requests as _parse_requests
 from pfmsoft.eve_link.cli.request.input import read_input as _read_input
-from pfmsoft.eve_link.cli.request.input import stream_jsonl_requests
 from pfmsoft.eve_link.cli.request.output import (
     ResultWriter,
     report_warnings,
@@ -130,9 +134,15 @@ def make_requests(
     stream_jsonl = input_format == "jsonl" or (
         input_format is None and file_in.suffix.lower() == ".jsonl"
     )
+    stream_json = input_format == "json" or (
+        input_format is None and file_in.suffix.lower() == ".json"
+    )
     if stream_jsonl:
         requests = None
         is_batch = True
+    elif stream_json:
+        requests = None
+        is_batch = False
     else:
         try:
             requests, is_batch = _parse_requests(
@@ -145,59 +155,80 @@ def make_requests(
             raise typer.Exit(code=1) from error
 
     async def execute(
-        writer: ResultWriter,
+        stream: TextIO,
         update_progress: Callable[[int], None] | None = None,
     ) -> tuple[int, bool, EveLinkJobError | None]:
-        settings = get_eve_link_settings_from_context(ctx)
-        auth = _LazyCliAuth(ctx)
+        async with AsyncExitStack() as stack:
+            if stream_json:
+                batch, source = await stack.enter_async_context(
+                    open_json_requests(stream_json_document(file_in))
+                )
+            elif requests is None:
+                batch = True
+                source = stream_jsonl_requests(file_in)
+                await stack.enter_async_context(aclosing(source))
+            else:
+                batch, source = is_batch, requests
+            writer = ResultWriter(
+                stream=stream,
+                output_format=selected_output_format,
+                is_batch=batch,
+                indent=indent,
+            )
+            settings = get_eve_link_settings_from_context(ctx)
+            auth = _LazyCliAuth(ctx)
 
-        def prepare_auth(record: DecodedRequest | InvalidRequestRecord) -> None:
-            if isinstance(record, DecodedRequest) and isinstance(
-                record.request.authorization, EsiAuthorization
-            ):
-                auth.prepare()
+            def prepare_auth(record: DecodedRequest | InvalidRequestRecord) -> None:
+                if isinstance(record, DecodedRequest) and isinstance(
+                    record.request.authorization, EsiAuthorization
+                ):
+                    auth.prepare()
 
-        async def streamed_requests() -> AsyncGenerator[
-            DecodedRequest | InvalidRequestRecord
-        ]:
-            async with aclosing(stream_jsonl_requests(file_in)) as source:
-                async for record in source:
+            async def streamed_requests(
+                records: AsyncIterable[DecodedRequest | InvalidRequestRecord],
+            ) -> AsyncGenerator[DecodedRequest | InvalidRequestRecord]:
+                async for record in records:
                     prepare_auth(record)
                     yield record
 
-        if requests is not None:
-            for record in requests:
-                prepare_auth(record)
-        transport = HttpTransportAdapter(
-            user_agent=f"eve-link/{__version__} (https://github.com/DonalChilde/pfmsoft-eve-link)"
-        )
-        rate_limit: PersistentRateLimitState | None = None
-        try:
-            rate_limit = PersistentRateLimitState(
-                directory=settings.application_directory / "rate_limit"
+            if isinstance(source, AsyncGenerator):
+                prepared = streamed_requests(source)
+                await stack.enter_async_context(aclosing(prepared))
+                job_source = prepared
+            else:
+                for record in source:
+                    prepare_auth(record)
+                job_source = source
+
+            transport = HttpTransportAdapter(
+                user_agent=f"eve-link/{__version__} (https://github.com/DonalChilde/pfmsoft-eve-link)"
             )
-            selection = await select_cli_schemas(
-                settings=settings,
-                transport=transport,
-                schema_file=schema_file,
-                compatibility_date=compatibility_date,
-            )
-            async with EveLink(
-                settings=settings,
-                transport=transport,
-                auth=auth,
-                rate_limit=rate_limit,
-                schema_selection=selection,
-                paginator=XPagesCollector(
+            rate_limit: PersistentRateLimitState | None = None
+            try:
+                rate_limit = PersistentRateLimitState(
+                    directory=settings.application_directory / "rate_limit"
+                )
+                selection = await select_cli_schemas(
+                    settings=settings,
                     transport=transport,
-                    max_in_flight=settings.scheduler.max_in_flight,
-                ),
-            ) as eve_link:
-                source = streamed_requests() if requests is None else requests
-                job = eve_link.run(source)
-                count = 0
-                has_failure = False
-                try:
+                    schema_file=schema_file,
+                    compatibility_date=compatibility_date,
+                )
+                async with EveLink(
+                    settings=settings,
+                    transport=transport,
+                    auth=auth,
+                    rate_limit=rate_limit,
+                    schema_selection=selection,
+                    paginator=XPagesCollector(
+                        transport=transport,
+                        max_in_flight=settings.scheduler.max_in_flight,
+                    ),
+                ) as eve_link:
+                    job = eve_link.run(job_source)
+                    count = 0
+                    has_failure = False
+                    job_error: EveLinkJobError | None = None
                     async with job:
                         try:
                             async for result in job.results():
@@ -212,31 +243,24 @@ def make_requests(
                         except EveLinkJobError as error:
                             if not count:
                                 raise
-                            return count, True, error
-                    return count, has_failure, None
-                finally:
-                    if isinstance(source, AsyncGenerator):
-                        await source.aclose()
-        finally:
-            try:
-                if rate_limit is not None:
-                    await rate_limit.close()
+                            has_failure = True
+                            job_error = error
             finally:
-                await transport.close()
+                try:
+                    if rate_limit is not None:
+                        await rate_limit.close()
+                finally:
+                    await transport.close()
+            writer.finish()
+            return count, has_failure, job_error
 
     stderr_console = Console(stderr=True)
     try:
         with output_stream(
             source=file_in, destination=file_out, overwrite=overwrite
         ) as stream:
-            writer = ResultWriter(
-                stream=stream,
-                output_format=selected_output_format,
-                is_batch=is_batch,
-                indent=indent,
-            )
             if quiet:
-                _, has_failure, job_error = asyncio.run(execute(writer))
+                _, has_failure, job_error = asyncio.run(execute(stream))
             else:
                 with Progress(
                     TextColumn("{task.description}"),
@@ -250,15 +274,16 @@ def make_requests(
                         "Executing",
                         total=len(requests) if requests is not None else None,
                     )
-                    _, has_failure, job_error = asyncio.run(
+                    count, has_failure, job_error = asyncio.run(
                         execute(
-                            writer,
+                            stream,
                             update_progress=lambda count: progress.update(
                                 task, completed=count
                             ),
                         )
                     )
-            writer.finish()
+                    if requests is None and job_error is None:
+                        progress.update(task, total=count)
         if file_out != Path("-") and not quiet:
             typer.echo(f"EveLink result written to {file_out}", err=True)
     except KeyboardInterrupt:

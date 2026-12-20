@@ -86,9 +86,9 @@ https://github.com/DonalChilde/pfmsoft-eve-link
 - `src/pfmsoft/eve_link/cli/request/` contains single/group execution, validation,
   and sample generation. `run` and `validate` use rewrite result envelopes; the
   legacy `run-group` and `uuid` commands are not registered. Both commands use
-  strict JSON/JSONL decoding and preserve batch output shape. Validation streams
-  explicitly selected or extension-identified JSON and JSONL input; execution
-  streams JSONL, while other input remains buffered. Completed
+  strict JSON/JSONL decoding and preserve batch output shape. Both commands stream
+  explicitly selected or extension-identified JSON and JSONL input; ambiguous
+  auto-detected input remains buffered. Completed
   results stream to stdout or privately staged files. Output filenames without a
   `.json` or `.jsonl` extension require `--output-format`.
 - `src/pfmsoft/eve_link/cli/schema/` contains schema cache management, fetching,

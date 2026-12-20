@@ -23,6 +23,7 @@ import pfmsoft.eve_link.cli.request.run as run_command
 from pfmsoft.eve_link.cli.request.run import app
 from pfmsoft.eve_link.cli.request.validate import app as validate_app
 from pfmsoft.eve_link.configuration import SETTINGS_KEY, EveLinkSettings
+from pfmsoft.eve_link.json_input import JsonDocumentEvent, JsonDocumentStart
 from pfmsoft.eve_link.models import EsiResult, EsiWarning
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 from pfmsoft.eve_link.request_decoding import (
@@ -438,6 +439,72 @@ def test_run_reads_jsonl_on_demand(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(json.loads(result.stdout)) == 2
 
 
+def test_run_reads_json_document_on_demand(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Execute a JSON array item before needing the next streamed item."""
+    first_written = False
+    original_write = run_command.ResultWriter.write
+
+    def observe_write(writer: run_command.ResultWriter, result: EsiResult) -> None:
+        nonlocal first_written
+        original_write(writer, result)
+        first_written = True
+
+    async def events(_: Path) -> AsyncIterator[JsonDocumentEvent]:
+        yield JsonDocumentStart(is_batch=True)
+        yield decode_request_record('{"operation_id":"GetStatus"}')
+        await asyncio.sleep(0)
+        if not first_written:
+            raise RuntimeError("input read ahead of output")
+        yield decode_request_record('{"operation_id":"GetStatus"}')
+
+    monkeypatch.setattr(run_command.ResultWriter, "write", observe_write)
+    monkeypatch.setattr(run_command, "stream_json_document", events, raising=False)
+    result = runner.invoke(app, ["--quiet", "--input-format", "json"], input="unused")
+
+    assert result.exit_code == 0, result.stderr
+    assert len(json.loads(result.stdout)) == 2
+
+
+def test_run_publishes_completed_results_after_malformed_json(
+    tmp_path: Path, request_services: _NetworkTransport
+) -> None:
+    """Late malformed JSON retains completed output but fails the invocation."""
+    destination = tmp_path / "results.json"
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "json", "--to", str(destination)],
+        input='[{"operation_id":"GetStatus"},]',
+    )
+
+    assert result.exit_code == 1
+    assert "input" in result.stderr.lower()
+    assert len(request_services.requests) == 1
+    records_out = json.loads(destination.read_text(encoding="utf-8"))
+    assert len(records_out) == 1
+    assert records_out[0]["result"]["status"] == "success"
+
+
+def test_streamed_json_initializes_authentication_per_record(
+    tmp_path: Path, request_services: _NetworkTransport
+) -> None:
+    """A later authorization setup failure preserves the preceding result."""
+    destination = tmp_path / "results.json"
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "json", "--to", str(destination)],
+        input=(
+            '[{"operation_id":"GetStatus"},'
+            '{"operation_id":"GetStatus","authorization":'
+            '{"credential_name":"app","character_id":42}}]'
+        ),
+    )
+
+    assert result.exit_code == 1
+    assert "authentication" in result.stderr.lower()
+    assert len(request_services.requests) == 1
+    assert len(json.loads(destination.read_text(encoding="utf-8"))) == 1
+
+
 def test_streamed_authorization_is_initialized_when_needed(
     tmp_path: Path,
     cli_settings: EveLinkSettings,
@@ -741,11 +808,15 @@ def test_run_progress_updates_before_the_batch_finishes(
     original_update = run_command.Progress.update
 
     def observe_update(
-        progress: Progress, task_id: TaskID, *, completed: float | None = None
+        progress: Progress,
+        task_id: TaskID,
+        *,
+        completed: float | None = None,
+        total: float | None = None,
     ) -> None:
         if isinstance(completed, int):
             updates.append(completed)
-        original_update(progress, task_id, completed=completed)
+        original_update(progress, task_id, completed=completed, total=total)
 
     async def send(request: HttpRequest) -> HttpResponse:
         request_services.requests.append(request)
