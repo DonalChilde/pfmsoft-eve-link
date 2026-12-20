@@ -68,18 +68,22 @@ async def _input_chunks(file_in: Path) -> AsyncGenerator[bytes]:
 
 async def stream_jsonl_requests(file_in: Path) -> AsyncGenerator[RequestRecord]:
     """Decode JSONL input on demand, closing files opened by this function."""
-    async with aclosing(_input_chunks(file_in)) as chunks:
-        async with aclosing(decode_jsonl_records(chunks)) as records:
-            async for record in records:
-                yield record
+    async with (
+        aclosing(_input_chunks(file_in)) as chunks,
+        aclosing(decode_jsonl_records(chunks)) as records,
+    ):
+        async for record in records:
+            yield record
 
 
 async def stream_json_document(file_in: Path) -> AsyncGenerator[JsonDocumentEvent]:
     """Decode a JSON document on demand, closing files opened by this function."""
-    async with aclosing(_input_chunks(file_in)) as chunks:
-        async with aclosing(decode_json_document(chunks)) as events:
-            async for event in events:
-                yield event
+    async with (
+        aclosing(_input_chunks(file_in)) as chunks,
+        aclosing(decode_json_document(chunks)) as events,
+    ):
+        async for event in events:
+            yield event
 
 
 @asynccontextmanager
@@ -93,13 +97,13 @@ async def open_json_requests(
         except (JsonDocumentError, OSError) as error:
             raise ValueError(f"Unable to read request input: {error}") from error
         if not isinstance(start, JsonDocumentStart):
-            raise ValueError("JSON document did not provide its input shape")
+            raise TypeError("JSON document did not provide its input shape")
 
         async def records() -> AsyncGenerator[RequestRecord]:
             try:
                 async for event in events:
                     if isinstance(event, JsonDocumentStart):
-                        raise ValueError("JSON document provided multiple input shapes")
+                        raise TypeError("JSON document provided multiple input shapes")
                     yield event
             except (JsonDocumentError, OSError) as error:
                 raise ValueError(f"Unable to read request input: {error}") from error

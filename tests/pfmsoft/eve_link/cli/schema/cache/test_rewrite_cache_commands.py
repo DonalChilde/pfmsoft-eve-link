@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Self
 
 import pytest
 from typer.testing import CliRunner
@@ -111,7 +112,7 @@ def test_schema_check_reports_stale_date_metadata(
     class Facade:
         schema = Schema()
 
-        async def __aenter__(self) -> Facade:
+        async def __aenter__(self) -> Self:
             return self
 
         async def __aexit__(self, *args: object) -> None:

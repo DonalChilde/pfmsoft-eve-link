@@ -46,8 +46,10 @@ def test_valid_unicode_and_non_runtime_header() -> None:
     [
         b'{"operation_id":"a","operation_id":"b"}',
         b'{"operation_id":"a","request_body":[{"x":1,"x":2}]}',
-        b'{"operation_id":"a","header_parameters":{"Authorization":"one",'
-        b'"Authorization":"two"}}',
+        (
+            b'{"operation_id":"a","header_parameters":{"Authorization":"one",'
+            b'"Authorization":"two"}}'
+        ),
     ],
 )
 def test_duplicate_keys_never_echo_record(raw: bytes) -> None:

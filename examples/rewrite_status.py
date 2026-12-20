@@ -45,12 +45,9 @@ async def main(application_directory: Path | None = None) -> None:
     )
     async with eve_link:
         try:
-            result = [
-                item
-                async for item in eve_link.run(
-                    EsiRequest(operation_id="GetStatus")
-                ).results()
-            ][0]
+            result = await anext(
+                eve_link.run(EsiRequest(operation_id="GetStatus")).results()
+            )
             print(msgspec.json.format(msgspec.json.encode(result)).decode())
         finally:
             await rate_limit.close()

@@ -59,7 +59,7 @@ class _LazyCliAuth:
         context_data: dict[str, object] = self._ctx.obj
         nested_settings = context_data.get(AUTH_MANAGER_SETTINGS_KEY)
         if not isinstance(nested_settings, EveAuthManagerSettings):
-            raise ValueError("Authentication manager settings are missing or invalid")
+            raise TypeError("Authentication manager settings are missing or invalid")
         try:
             self._adapter = EveAuthManagerAdapter(
                 database_path=nested_settings.authorization_database_path

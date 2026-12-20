@@ -122,8 +122,8 @@ def get_eve_link_settings_from_context(ctx: typer.Context) -> EveLinkSettings:
         The Eve ESI Link settings.
     """
     if not isinstance(ctx.obj, dict):
-        raise ValueError("EveLink settings are missing from the CLI context")
+        raise TypeError("EveLink settings are missing from the CLI context")
     settings = ctx.obj.get(SETTINGS_KEY)
     if not isinstance(settings, EveLinkSettings):
-        raise ValueError("EveLink settings are missing or invalid in the CLI context")
+        raise TypeError("EveLink settings are missing or invalid in the CLI context")
     return settings

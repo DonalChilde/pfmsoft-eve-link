@@ -164,24 +164,22 @@ def validate_request_parameters(
                 managed_page=managed_page,
             )
         )
-    if operation.request_body_required:
-        if (
-            isinstance(request.request_body, msgspec.UnsetType)
-            or request.request_body is None
-        ):
-            errors.append(_error("Missing required request body"))
+    if operation.request_body_required and (
+        isinstance(request.request_body, msgspec.UnsetType)
+        or request.request_body is None
+    ):
+        errors.append(_error("Missing required request body"))
     if (
         not isinstance(request.request_body, msgspec.UnsetType)
         and request.request_body is not None
         and operation.request_body_schema is not None
+    ) and (
+        validate_schema_value(
+            request.request_body,
+            schema=operation.request_body_schema,
+            index=index,
+        )
+        is not None
     ):
-        if (
-            validate_schema_value(
-                request.request_body,
-                schema=operation.request_body_schema,
-                index=index,
-            )
-            is not None
-        ):
-            errors.append(_error("Invalid request body"))
+        errors.append(_error("Invalid request body"))
     return errors

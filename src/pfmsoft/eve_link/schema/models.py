@@ -133,9 +133,7 @@ class SchemaOperation:
     @property
     def is_cached(self) -> bool:
         """Determine if the operation is cacheable."""
-        if self.method in {"GET", "get"}:
-            return True
-        return False
+        return self.method in {"GET", "get"}
 
     @property
     def summary(self) -> str | None:
@@ -168,6 +166,8 @@ class SchemaOperation:
 
 
 class EsiSchemaTD(TypedDict):
+    """Serialized EsiSchema envelope."""
+
     raw_schema: dict[str, Any] | None
     dereferenced_schema: dict[str, Any]
     timestamp: str | None
@@ -236,14 +236,14 @@ class EsiSchema:
 
         value = json.loads(json_str)
         if not isinstance(value, dict):
-            raise ValueError("Invalid EsiSchema JSON envelope")
+            raise TypeError("Invalid EsiSchema JSON envelope")
         dereferenced_schema = value.get("dereferenced_schema")
         raw_schema = value.get("raw_schema")
         timestamp = value.get("timestamp")
         if not isinstance(dereferenced_schema, dict):
-            raise ValueError("Invalid dereferenced schema")
+            raise TypeError("Invalid dereferenced schema")
         if raw_schema is not None and not isinstance(raw_schema, dict):
-            raise ValueError("Invalid raw schema")
+            raise TypeError("Invalid raw schema")
         if timestamp is not None and not isinstance(timestamp, str):
             raise ValueError("Invalid schema timestamp")
         return cls(

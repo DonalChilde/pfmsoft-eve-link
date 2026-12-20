@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 # /// script
 # requires-python = ">=3.14"
 # dependencies = [
@@ -67,6 +68,8 @@ MarketGroupIdsRoot = RootModel[list[int]]
 
 @dataclass(slots=True, kw_only=True)
 class MarketGroupDetailsResponse:
+    """Market group details returned by a completed request."""
+
     received_at: Instant
     """The timestamp when the market orders were fetched."""
     expires_at: Instant | None
@@ -261,7 +264,7 @@ def _collect_market_group_details(
 ) -> dict[int, MarketGroupDetail]:
     """Collects market group details from the ESI response group and returns a dictionary of market group details."""
     market_group_details: dict[int, MarketGroupDetail] = {}
-    for _, response in esi_response_group.successful_responses.items():
+    for response in esi_response_group.successful_responses.values():
         market_group_detail = MarketGroupDetailsRoot(root=response.response.json).root
         market_group_details[market_group_detail.market_group_id] = market_group_detail
     return market_group_details
@@ -318,7 +321,7 @@ def _check_failed_response(
     """Checks if the ESI response is a failed response and raises an error if so."""
     if isinstance(esi_response, FailedEsiResponse):
         logger.error("Failed response: %r", esi_response)
-        raise ValueError(
+        raise RuntimeError(  # noqa: TRY004
             f"Failed request to: {esi_response.esi_request.operation_id}, "
             f"error messages: {esi_response.failed_response.error_messages}"
         )

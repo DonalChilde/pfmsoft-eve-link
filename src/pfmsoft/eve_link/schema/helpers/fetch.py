@@ -31,11 +31,11 @@ class TimestampedSchema:
         """Deserialize a JSON string into a TimestampedSchema instance."""
         value = json.loads(json_string)
         if not isinstance(value, dict):
-            raise ValueError("Invalid timestamped schema JSON")
+            raise TypeError("Invalid timestamped schema JSON")
         schema = value.get("schema")
         timestamp = value.get("timestamp")
         if not isinstance(schema, dict) or not isinstance(timestamp, str):
-            raise ValueError("Invalid timestamped schema JSON")
+            raise TypeError("Invalid timestamped schema JSON")
         return cls(schema=schema, timestamp=timestamp)
 
     def serialize(self, indent: int | None = None) -> str:
@@ -66,13 +66,13 @@ class TimestampedCompatibilityDates:
         """Deserialize a JSON string into a TimestampedCompatibilityDates instance."""
         value = json.loads(json_string)
         if not isinstance(value, dict):
-            raise ValueError("Invalid compatibility-dates JSON")
+            raise TypeError("Invalid compatibility-dates JSON")
         compatibility_dates = value.get("compatibility_dates")
         timestamp = value.get("timestamp")
         if not isinstance(compatibility_dates, list) or not isinstance(timestamp, str):
-            raise ValueError("Invalid compatibility-dates JSON")
+            raise TypeError("Invalid compatibility-dates JSON")
         if not all(isinstance(item, str) for item in compatibility_dates):
-            raise ValueError("Invalid compatibility-dates JSON")
+            raise TypeError("Invalid compatibility-dates JSON")
         return cls(
             compatibility_dates=tuple(compatibility_dates),
             timestamp=timestamp,
@@ -142,6 +142,8 @@ def fetch_schema(
 
 
 class CompatibilityDatesResponse(TypedDict):
+    """Typed HTTP compatibility-date response."""
+
     compatibility_dates: list[str]
 
 

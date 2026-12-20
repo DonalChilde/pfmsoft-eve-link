@@ -373,7 +373,7 @@ def main(argv: list[str] | None = None) -> int:
 
         file_out.parent.mkdir(parents=True, exist_ok=True)
         file_out.write_text(report, encoding="utf-8")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         print(f"Error: Failed to generate schema report - {e}", file=sys.stderr)
         return 1
 

@@ -29,12 +29,12 @@ async def run_blocking[**P, T](
                 await asyncio.shield(task)
             except asyncio.CancelledError:
                 continue
-            except Exception:
+            except Exception:  # noqa: BLE001
                 break
         if not task.cancelled():
             try:
                 task.result()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 raise BlockingOperationCancelled(
                     description, type(error).__name__
                 ) from None

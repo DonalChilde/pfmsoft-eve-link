@@ -111,7 +111,7 @@ def test_get_eve_link_settings_from_context_rejects_invalid_settings(
     """Embedded commands report missing or invalid settings explicitly."""
     ctx = SimpleNamespace(obj=obj)
 
-    with pytest.raises(ValueError, match="settings"):
+    with pytest.raises(TypeError, match="settings"):
         helpers.get_eve_link_settings_from_context(ctx)
 
 
@@ -135,9 +135,12 @@ def test_staged_output_file_preserves_destination_on_failure(tmp_path: Path) -> 
     destination = tmp_path / "output.json"
     destination.write_text("original", encoding="utf-8")
 
-    with pytest.raises(OSError, match="write failed"), helpers.staged_output_file(
-        source=Path("-"), destination=destination, overwrite=True
-    ) as stream:
+    with (
+        pytest.raises(OSError, match="write failed"),
+        helpers.staged_output_file(
+            source=Path("-"), destination=destination, overwrite=True
+        ) as stream,
+    ):
         stream.write("partial")
         raise OSError("write failed")
 

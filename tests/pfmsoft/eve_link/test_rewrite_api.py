@@ -1119,12 +1119,9 @@ def test_reservation_deadline_expires_before_send(tmp_path: Path) -> None:
             transport=transport,
             rate_limit=rate_limit,
         )
-        result = [
-            result
-            async for result in eve_link.run(
-                EsiRequest(operation_id="GetStatus")
-            ).results()
-        ][0]
+        result = await anext(
+            eve_link.run(EsiRequest(operation_id="GetStatus")).results()
+        )
 
         assert transport.requests == []
         assert isinstance(result.result, EsiFailure)
@@ -1167,12 +1164,9 @@ def test_network_deadline_keeps_uncertain_reservations(tmp_path: Path) -> None:
             transport=transport,
             rate_limit=rate_limit,
         )
-        result = [
-            result
-            async for result in eve_link.run(
-                EsiRequest(operation_id="GetStatus")
-            ).results()
-        ][0]
+        result = await anext(
+            eve_link.run(EsiRequest(operation_id="GetStatus")).results()
+        )
 
         assert len(transport.requests) == 3
         assert rate_limit.released == []
@@ -1399,12 +1393,9 @@ def test_temporary_capacity_waits_until_next_available_deadline(tmp_path: Path) 
             rate_limit=rate_limit,
         )
         before = asyncio.get_running_loop().time()
-        result = [
-            result
-            async for result in eve_link.run(
-                EsiRequest(operation_id="GetStatus")
-            ).results()
-        ][0]
+        result = await anext(
+            eve_link.run(EsiRequest(operation_id="GetStatus")).results()
+        )
 
         assert isinstance(result.result, EsiSuccess)
         assert rate_limit.attempts == 2
@@ -1443,7 +1434,7 @@ def test_capacity_wait_is_cancellable_before_any_send(tmp_path: Path) -> None:
         job = eve_link.run(EsiRequest(operation_id="GetStatus"))
         await asyncio.wait_for(entered.wait(), timeout=1)
         await job.cancel()
-        result = [result async for result in job.results()][0]
+        result = await anext(job.results())
 
         assert transport.requests == []
         assert isinstance(result.result, EsiFailure)
@@ -1560,12 +1551,9 @@ def test_conflicting_schema_and_observed_groups_are_both_reserved(
             rate_limit=rate_limit,
             schema_index=index,
         )
-        result = [
-            result
-            async for result in eve_link.run(
-                EsiRequest(operation_id="GetStatus")
-            ).results()
-        ][0]
+        result = await anext(
+            eve_link.run(EsiRequest(operation_id="GetStatus")).results()
+        )
 
         assert isinstance(result.result, EsiSuccess)
         assert rate_limit.reserved == [
@@ -1649,7 +1637,7 @@ def test_matching_response_retires_stale_route_group(tmp_path: Path) -> None:
         )
         request = EsiRequest(operation_id="GetStatus")
         for _ in range(2):
-            result = [result async for result in eve_link.run(request).results()][0]
+            result = await anext(eve_link.run(request).results())
             assert isinstance(result.result, EsiSuccess)
 
         assert rate_limit.reserved == [
@@ -1702,7 +1690,7 @@ def test_authenticated_rate_limit_identity_includes_credential(
             operation_id="GetStatus",
             authorization=EsiAuthorization(credential_name="primary", character_id=7),
         )
-        result = [result async for result in eve_link.run(request).results()][0]
+        result = await anext(eve_link.run(request).results())
 
         assert isinstance(result.result, EsiSuccess)
         assert rate_limit.reserved == [
@@ -2959,8 +2947,8 @@ def test_authorized_get_reuses_only_its_partitioned_cache_entry(tmp_path: Path) 
             operation_id="GetStatus",
             authorization=EsiAuthorization(credential_name="primary", character_id=7),
         )
-        first = [result async for result in eve_link.run(request).results()][0]
-        second = [result async for result in eve_link.run(request).results()][0]
+        first = await anext(eve_link.run(request).results())
+        second = await anext(eve_link.run(request).results())
 
         assert isinstance(first.result, EsiSuccess)
         assert isinstance(second.result, EsiSuccess)
@@ -2968,8 +2956,10 @@ def test_authorized_get_reuses_only_its_partitioned_cache_entry(tmp_path: Path) 
         assert len(transport.requests) == 1
         assert auth.calls == [("primary", 7)]
         assert list(cache.values) == [
-            "eve-link:http:GET:https://esi.evetech.net/latest/GetStatus:"
-            "credential:credential:primary:character:7"
+            (
+                "eve-link:http:GET:https://esi.evetech.net/latest/GetStatus:"
+                "credential:credential:primary:character:7"
+            )
         ]
 
     asyncio.run(scenario())
@@ -3010,7 +3000,7 @@ def test_revoked_authorization_does_not_receive_protected_cache_hit(
         )
         [result async for result in eve_link.run(request).results()]
         auth.valid = False
-        result = [result async for result in eve_link.run(request).results()][0]
+        result = await anext(eve_link.run(request).results())
 
         assert isinstance(result.result, EsiFailure)
         assert result.result.error.code == "auth_error"
@@ -3118,9 +3108,8 @@ def test_authorized_server_error_is_returned_after_token_redaction(
             transport=ErrorTransport(),
             auth=_FakeAuth("secret-token"),
         )
-        result = [
-            result
-            async for result in eve_link.run(
+        result = await anext(
+            eve_link.run(
                 EsiRequest(
                     operation_id="GetStatus",
                     authorization=EsiAuthorization(
@@ -3128,7 +3117,7 @@ def test_authorized_server_error_is_returned_after_token_redaction(
                     ),
                 )
             ).results()
-        ][0]
+        )
 
         assert isinstance(result.result, EsiFailure)
         assert result.result.error.server_error == {"error": "Bearer [REDACTED]"}

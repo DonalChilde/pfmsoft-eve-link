@@ -352,7 +352,7 @@ class EveLinkSchema:
 
         dereferenced = thaw(dict(index.schema_document))
         if not isinstance(dereferenced, dict):
-            raise ValueError("Schema document could not be converted for documentation")
+            raise TypeError("Schema document could not be converted for documentation")
         schema = EsiSchema(dereferenced_schema=dereferenced)
         from pfmsoft.eve_link.schema.schema_report import (
             generate_esi_schema_markdown_report,
@@ -831,7 +831,7 @@ class EveLink:
                 cancelled=cancelled,
             )
             return
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             job_error = EsiError(
                 code="job_error",
                 message=str(error) or error.__class__.__name__,
@@ -1066,7 +1066,7 @@ class EveLink:
                 cancelled=cancelled,
             )
             return
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             job_error = EsiError(
                 code="job_error",
                 message=str(error) or error.__class__.__name__,
@@ -1362,9 +1362,11 @@ class EveLink:
             "x-ratelimit-limit" not in normalized_headers
         ):
             _LOGGER.warning("Missing X-Ratelimit-Limit header")
-        if "x-ratelimit-limit" in normalized_headers:
-            if "x-ratelimit-group" not in normalized_headers:
-                _LOGGER.warning("Missing X-Ratelimit-Group header")
+        if (
+            "x-ratelimit-limit" in normalized_headers
+            and "x-ratelimit-group" not in normalized_headers
+        ):
+            _LOGGER.warning("Missing X-Ratelimit-Group header")
         learned = _response_rate_limit(response)
         if (
             "x-ratelimit-group" in normalized_headers
@@ -1525,7 +1527,7 @@ class EveLink:
                 )
             try:
                 runtime = build_runtime_http_request(request, index=selected_index)
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 return EsiResult(
                     input_index=input_index,
                     request=safe_request,
@@ -1617,7 +1619,7 @@ class EveLink:
                         credential_name=authorization.credential_name,
                         character_id=authorization.character_id,
                     )
-            except Exception:
+            except Exception:  # noqa: BLE001
                 return EsiResult(
                     input_index=input_index,
                     request=safe_request,
@@ -1749,7 +1751,7 @@ class EveLink:
                             credential_name=authorization.credential_name,
                             character_id=authorization.character_id,
                         )
-                    except Exception:
+                    except Exception:  # noqa: BLE001
                         return EsiResult(
                             input_index=input_index,
                             request=safe_request,
@@ -1850,7 +1852,7 @@ class EveLink:
                             ):
                                 active_bucket = scope
                                 break
-                    except Exception as error:
+                    except Exception as error:  # noqa: BLE001
                         return EsiResult(
                             input_index=input_index,
                             request=safe_request,
@@ -1948,7 +1950,7 @@ class EveLink:
                             )
         except PaginationRateLimit as error:
             response = error.response
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             if isinstance(error, HttpBackendError) and error.http_status in (420, 429):
                 try:
                     await self._persist_response_cooldown(
@@ -1960,16 +1962,21 @@ class EveLink:
                         ),
                         bucket=f"esi:public:{operation_id}",
                     )
-                except Exception as cooldown_error:
+                except Exception as cooldown_error:  # noqa: BLE001
                     error = RateLimitOperationError(
                         f"Unable to persist cooldown: {cooldown_error}",
                         http_status=error.http_status,
                     )
             if isinstance(error, CacheBackendError):
                 code = "cache_error"
-            elif isinstance(error, RateLimitOperationError) or isinstance(error, HttpBackendError) and error.http_status in (
-                420,
-                429,
+            elif (
+                isinstance(error, RateLimitOperationError)
+                or isinstance(error, HttpBackendError)
+                and error.http_status
+                in (
+                    420,
+                    429,
+                )
             ):
                 code = "rate_limit_error"
             elif isinstance(error, PaginationError):
@@ -2036,7 +2043,7 @@ class EveLink:
                         max_tokens=metadata.max_tokens,
                         window=metadata.window_duration,
                     )
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001
                     return EsiResult(
                         input_index=input_index,
                         request=safe_request,
@@ -2066,7 +2073,7 @@ class EveLink:
             )
             try:
                 await self._persist_response_cooldown(response, bucket=bucket)
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 return EsiResult(
                     input_index=input_index,
                     request=safe_request,
@@ -2231,7 +2238,7 @@ class EveLink:
                             raise CacheBackendError("Cache removal conflict")
                     else:
                         await cache.delete(cache_key)
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 _LOGGER.warning(
                     "HTTP cache operation failed operation=%s index=%d",
                     operation_id,

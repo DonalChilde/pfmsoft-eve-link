@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 # /// script
 # requires-python = ">=3.14"
 # dependencies = [
@@ -68,6 +69,8 @@ RegionalOrdersRoot = RootModel[list[GetMarketsRegionIdOrdersDetail]]
 
 @dataclass(slots=True, kw_only=True)
 class DividedOrders:
+    """Market orders split into buy and sell collections."""
+
     buy_orders: list[GetMarketsRegionIdOrdersDetail] = field(
         default_factory=list[GetMarketsRegionIdOrdersDetail]
     )
@@ -82,6 +85,8 @@ OrdersDict = dict[TypeId, DividedOrders]  # type_id -> DividedOrders
 
 @dataclass(slots=True, kw_only=True)
 class MarketOrdersResponse:
+    """Market-order response data for one region."""
+
     region_id: int
     """The region ID for which the market orders were fetched."""
     received_at: Instant
@@ -255,7 +260,7 @@ def _check_failed_response(
     """Checks if the ESI response is a failed response and raises an error if so."""
     if isinstance(esi_response, FailedEsiResponse):
         logger.error("Failed response: %r", esi_response)
-        raise ValueError(
+        raise RuntimeError(  # noqa: TRY004
             f"Failed request to: {esi_response.esi_request.operation_id}, "
             f"error messages: {esi_response.failed_response.error_messages}"
         )

@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from multiprocessing.queues import Queue
 from multiprocessing.synchronize import Event
 from pathlib import Path
+from typing import ClassVar
 
 import msgspec
 import pytest
@@ -26,7 +27,7 @@ from pfmsoft.eve_link.http import (
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 
 
-def test_disk_cache_round_trips_typed_cached_response(tmp_path: Path) -> None:
+def test_disk_cache_round_trips_serialized_cached_value(tmp_path: Path) -> None:
     """The cache adapter stores and retrieves structured values by string key."""
 
     async def scenario() -> None:
@@ -736,7 +737,7 @@ def test_http_adapter_send_uses_async_client(monkeypatch, tmp_path: Path) -> Non
 
     class _FakeResponse:
         status_code = 200
-        headers = {"content-type": "application/json"}
+        headers: ClassVar[dict[str, str]] = {"content-type": "application/json"}
 
         def json(self) -> object:
             return {"status": "ok"}
@@ -818,7 +819,7 @@ def test_http_adapter_preserves_status_for_malformed_response(
 
     class _FakeResponse:
         status_code = 201
-        headers: dict[str, str] = {}
+        headers: ClassVar[dict[str, str]] = {}
 
         def json(self) -> object:
             raise ValueError("not JSON")
@@ -854,7 +855,7 @@ def test_http_adapter_preserves_cooldown_for_malformed_response(
 
     class _FakeResponse:
         status_code = 429
-        headers = {"Retry-After": "60"}
+        headers: ClassVar[dict[str, str]] = {"Retry-After": "60"}
 
         def json(self) -> object:
             raise ValueError("not JSON")
@@ -909,7 +910,7 @@ def test_http_adapter_enforces_total_network_deadline(
 
     class _BodylessResponse:
         status_code = 204
-        headers: dict[str, str] = {}
+        headers: ClassVar[dict[str, str]] = {}
 
     monkeypatch.setattr("pfmsoft.eve_link.http.AsyncClient", _SlowClient)
 
