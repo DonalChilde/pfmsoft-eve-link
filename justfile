@@ -49,12 +49,18 @@ build:
     @echo "Building distributions..."
     uv build
 
+# Run type checks with typer
+ty-check:
+    @echo "Running type checks..."
+    ty check src tests
+
+
 # Reproduce the GitHub CI checks
 ci:
     @echo "Installing locked dependencies..."
     uv sync --locked
     just ruff
-    just ty
+    just ty-check
     _TYPER_FORCE_DISABLE_TERMINAL=1 just test
     just build
     
