@@ -4,6 +4,7 @@ import asyncio
 import importlib
 import json
 import os
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -20,7 +21,13 @@ import pfmsoft.eve_link.cli.request.run as run_command
 from pfmsoft.eve_link.cli.request.run import app
 from pfmsoft.eve_link.cli.request.validate import app as validate_app
 from pfmsoft.eve_link.configuration import SETTINGS_KEY, EveLinkSettings
+from pfmsoft.eve_link.models import EsiResult
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
+from pfmsoft.eve_link.request_decoding import (
+    DecodedRequest,
+    InvalidRequestRecord,
+    decode_request_record,
+)
 
 runner = CliRunner()
 
@@ -402,6 +409,97 @@ def test_run_streams_each_result_before_executing_the_next(
     assert json.loads(observed[0])["input_index"] == 0
     records = [json.loads(line) for line in destination.read_text().splitlines()]
     assert [record["input_index"] for record in records] == [0, 1]
+
+
+def test_run_reads_jsonl_on_demand(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Execution produces the first result before requiring the next input."""
+    first_written = False
+    original_write = run_command.ResultWriter.write
+
+    def observe_write(writer: run_command.ResultWriter, result: EsiResult) -> None:
+        nonlocal first_written
+        original_write(writer, result)
+        first_written = True
+
+    async def records(_: Path) -> AsyncIterator[DecodedRequest | InvalidRequestRecord]:
+        yield decode_request_record('{"operation_id":"GetStatus"}')
+        await asyncio.sleep(0)
+        if not first_written:
+            raise RuntimeError("input read ahead of output")
+        yield decode_request_record('{"operation_id":"GetStatus"}')
+
+    monkeypatch.setattr(run_command.ResultWriter, "write", observe_write)
+    monkeypatch.setattr(run_command, "stream_jsonl_requests", records, raising=False)
+    result = runner.invoke(app, ["--quiet", "--input-format", "jsonl"], input="unused")
+
+    assert result.exit_code == 0, result.stderr
+    assert len(json.loads(result.stdout)) == 2
+
+
+def test_streamed_authorization_is_initialized_when_needed(
+    tmp_path: Path,
+    cli_settings: EveLinkSettings,
+    request_services: _NetworkTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A later authorized input uses the nested authentication configuration."""
+    auth_settings = EveAuthManagerSettings(
+        application_directory=tmp_path / "auth",
+        authorization_database_path=tmp_path / "auth" / "credentials.sqlite",
+        logging_directory=tmp_path / "auth" / "logs",
+    )
+    initialized: list[int] = []
+
+    class Auth:
+        def __init__(self, *, database_path: Path) -> None:
+            initialized.append(len(request_services.requests))
+            assert database_path == auth_settings.authorization_database_path
+
+        async def lookup_token(
+            self, *, credential_name: str, character_id: int
+        ) -> str | None:
+            return "secret-token"
+
+    monkeypatch.setattr(run_command, "EveAuthManagerAdapter", Auth)
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "jsonl"],
+        input=(
+            '{"operation_id":"GetStatus"}\n'
+            '{"operation_id":"GetStatus","authorization":'
+            '{"credential_name":"app","character_id":42}}\n'
+        ),
+        obj={SETTINGS_KEY: cli_settings, AUTH_MANAGER_SETTINGS_KEY: auth_settings},
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert initialized == [1]
+    assert "Authorization" not in request_services.requests[0].headers
+    assert (
+        request_services.requests[1].headers["Authorization"] == "Bearer secret-token"
+    )
+    assert "secret-token" not in result.stdout + result.stderr
+
+
+def test_streamed_auth_failure_preserves_completed_file(
+    tmp_path: Path, request_services: _NetworkTransport
+) -> None:
+    """Missing authentication settings after a success retain that result."""
+    destination = tmp_path / "results.json"
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "jsonl", "--to", str(destination)],
+        input=(
+            '{"operation_id":"GetStatus"}\n'
+            '{"operation_id":"GetStatus","authorization":'
+            '{"credential_name":"app","character_id":42}}\n'
+        ),
+    )
+
+    assert result.exit_code == 1
+    assert "authentication" in result.stderr.lower()
+    assert len(request_services.requests) == 1
+    assert len(json.loads(destination.read_text(encoding="utf-8"))) == 1
 
 
 @pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])

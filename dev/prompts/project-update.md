@@ -2218,13 +2218,14 @@ Verified implemented and tested:
 - facade run and validation jobs accept decoded records, preserving safe submitted
   objects and reporting record errors without stopping subsequent requests;
 - CLI run and validate use strict JSON/JSONL decoding, preserve single versus batch
-  JSON output shape, and continue after invalid JSONL records; validation streams
+  JSON output shape, and continue after invalid JSONL records; both commands stream
   explicit or `.jsonl` input, while other input remains buffered;
 - CLI run and validate stream completed results to stdout or privately staged files,
   cancel jobs on output errors, and publish finalized files atomically;
-- streamed validation publishes completed results after a later input failure;
+- streamed jobs publish completed results after a later input failure;
   POSIX pipe reads can be cancelled without closing caller-owned stdin; other
   platforms' event-loop pipe support and cancellation remain unverified;
+- authentication adapters for streamed execution initialize when first required;
 - CLI `validate` calls the public facade using cached or explicitly supplied schemas;
 - CLI `run` sends HTTP requests using the selected schema, obtains authorized
   tokens from nested eve-auth settings, and collects declared X-Pages responses;

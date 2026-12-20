@@ -1,6 +1,8 @@
 """Rewrite run command adapted from legacy CLI options."""
 
 import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -22,8 +24,10 @@ from pfmsoft.eve_link.cli.helpers import (
 )
 from pfmsoft.eve_link.cli.request.input import parse_requests as _parse_requests
 from pfmsoft.eve_link.cli.request.input import read_input as _read_input
+from pfmsoft.eve_link.cli.request.input import stream_jsonl_requests
 from pfmsoft.eve_link.cli.request.output import ResultWriter
 from pfmsoft.eve_link.cli.request.services import select_cli_schemas
+from pfmsoft.eve_link.errors import EveLinkJobError
 from pfmsoft.eve_link.http import HttpTransportAdapter
 from pfmsoft.eve_link.models import (
     EsiAuthorization,
@@ -33,9 +37,40 @@ from pfmsoft.eve_link.models import (
 from pfmsoft.eve_link.pagination import XPagesCollector
 from pfmsoft.eve_link.protocols import AuthBackend
 from pfmsoft.eve_link.rate_limit import PersistentRateLimitState
-from pfmsoft.eve_link.request_decoding import DecodedRequest
+from pfmsoft.eve_link.request_decoding import DecodedRequest, InvalidRequestRecord
 
 app = typer.Typer(no_args_is_help=True)
+
+
+class _LazyCliAuth:
+    """Initialize the authentication adapter only when a request requires it."""
+
+    def __init__(self, ctx: typer.Context) -> None:
+        self._ctx = ctx
+        self._adapter: AuthBackend | None = None
+
+    def prepare(self) -> None:
+        if self._adapter is not None:
+            return
+        context_data: dict[str, object] = self._ctx.obj
+        nested_settings = context_data.get(AUTH_MANAGER_SETTINGS_KEY)
+        if not isinstance(nested_settings, EveAuthManagerSettings):
+            raise ValueError("Authentication manager settings are missing or invalid")
+        try:
+            self._adapter = EveAuthManagerAdapter(
+                database_path=nested_settings.authorization_database_path
+            )
+        except Exception as error:
+            raise RuntimeError("Unable to initialize authentication backend") from error
+
+    async def lookup_token(
+        self, *, credential_name: str, character_id: int
+    ) -> str | None:
+        if self._adapter is None:
+            raise RuntimeError("Authentication backend was not initialized")
+        return await self._adapter.lookup_token(
+            credential_name=credential_name, character_id=character_id
+        )
 
 
 @app.command(name="run")
@@ -85,15 +120,22 @@ def make_requests(
     except (OSError, ValueError) as error:
         typer.echo(f"Unable to prepare output: {error}", err=True)
         raise typer.Exit(code=1) from error
-    try:
-        requests, is_batch = _parse_requests(
-            _read_input(file_in),
-            input_format=input_format,
-            file_in=file_in,
-        )
-    except (OSError, ValueError) as error:
-        typer.echo(f"Unable to read request input: {error}", err=True)
-        raise typer.Exit(code=1) from error
+    stream_jsonl = input_format == "jsonl" or (
+        input_format is None and file_in.suffix.lower() == ".jsonl"
+    )
+    if stream_jsonl:
+        requests = None
+        is_batch = True
+    else:
+        try:
+            requests, is_batch = _parse_requests(
+                _read_input(file_in),
+                input_format=input_format,
+                file_in=file_in,
+            )
+        except (OSError, ValueError) as error:
+            typer.echo(f"Unable to read request input: {error}", err=True)
+            raise typer.Exit(code=1) from error
 
     selected_output_format = output_format
     if selected_output_format is None:
@@ -101,28 +143,29 @@ def make_requests(
             "jsonl" if file_out.suffix.lower() == ".jsonl" else "json"
         )
 
-    async def execute(writer: ResultWriter) -> tuple[int, bool]:
+    async def execute(
+        writer: ResultWriter,
+    ) -> tuple[int, bool, EveLinkJobError | None]:
         settings = get_eve_link_settings_from_context(ctx)
-        auth: AuthBackend | None = None
-        if any(
-            isinstance(record, DecodedRequest)
-            and isinstance(record.request.authorization, EsiAuthorization)
-            for record in requests
-        ):
-            context_data: dict[str, object] = ctx.obj
-            nested_settings = context_data.get(AUTH_MANAGER_SETTINGS_KEY)
-            if not isinstance(nested_settings, EveAuthManagerSettings):
-                raise ValueError(
-                    "Authentication manager settings are missing or invalid"
-                )
-            try:
-                auth = EveAuthManagerAdapter(
-                    database_path=nested_settings.authorization_database_path
-                )
-            except Exception as error:
-                raise RuntimeError(
-                    "Unable to initialize authentication backend"
-                ) from error
+        auth = _LazyCliAuth(ctx)
+
+        def prepare_auth(record: DecodedRequest | InvalidRequestRecord) -> None:
+            if isinstance(record, DecodedRequest) and isinstance(
+                record.request.authorization, EsiAuthorization
+            ):
+                auth.prepare()
+
+        async def streamed_requests() -> AsyncGenerator[
+            DecodedRequest | InvalidRequestRecord
+        ]:
+            async with aclosing(stream_jsonl_requests(file_in)) as source:
+                async for record in source:
+                    prepare_auth(record)
+                    yield record
+
+        if requests is not None:
+            for record in requests:
+                prepare_auth(record)
         transport = HttpTransportAdapter(
             user_agent=f"eve-link/{__version__} (https://github.com/DonalChilde/pfmsoft-eve-link)"
         )
@@ -148,17 +191,27 @@ def make_requests(
                     max_in_flight=settings.scheduler.max_in_flight,
                 ),
             ) as eve_link:
-                job = eve_link.run(requests)
+                source = streamed_requests() if requests is None else requests
+                job = eve_link.run(source)
                 count = 0
                 has_failure = False
-                async with job:
-                    async for result in job.results():
-                        writer.write(result)
-                        count += 1
-                        has_failure |= isinstance(
-                            result.result, (EsiFailure, EsiInvalid)
-                        )
-                return count, has_failure
+                try:
+                    async with job:
+                        try:
+                            async for result in job.results():
+                                writer.write(result)
+                                count += 1
+                                has_failure |= isinstance(
+                                    result.result, (EsiFailure, EsiInvalid)
+                                )
+                        except EveLinkJobError as error:
+                            if not count:
+                                raise
+                            return count, True, error
+                    return count, has_failure, None
+                finally:
+                    if isinstance(source, AsyncGenerator):
+                        await source.aclose()
         finally:
             try:
                 if rate_limit is not None:
@@ -178,7 +231,7 @@ def make_requests(
                 indent=indent,
             )
             if quiet:
-                _, has_failure = asyncio.run(execute(writer))
+                _, has_failure, job_error = asyncio.run(execute(writer))
             else:
                 with Progress(
                     TextColumn("{task.description}"),
@@ -190,9 +243,9 @@ def make_requests(
                 ) as progress:
                     task = progress.add_task(
                         "Executing",
-                        total=len(requests),
+                        total=len(requests) if requests is not None else None,
                     )
-                    count, has_failure = asyncio.run(execute(writer))
+                    count, has_failure, job_error = asyncio.run(execute(writer))
                     progress.update(task, completed=count)
             writer.finish()
         if file_out != Path("-") and not quiet:
@@ -204,6 +257,9 @@ def make_requests(
         typer.echo(f"Unable to execute request: {error}", err=True)
         raise typer.Exit(code=1) from error
 
+    if job_error is not None:
+        typer.echo(f"Unable to execute request: {job_error}", err=True)
+        raise typer.Exit(code=1)
     if has_failure:
         if not quiet:
             typer.echo("One or more rewrite requests failed.", err=True)
