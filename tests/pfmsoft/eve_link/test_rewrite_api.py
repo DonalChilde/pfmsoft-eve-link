@@ -34,6 +34,7 @@ from pfmsoft.eve_link.rate_limit import (
     GLOBAL_ERROR_LIMIT_BUCKET,
     PersistentRateLimitState,
     RateLimitCapacityError,
+    RateLimitReconciliation,
     RateLimitReservation,
 )
 from pfmsoft.eve_link.request_decoding import (
@@ -115,6 +116,22 @@ class _FakeRateLimit:
     ) -> bool:
         self.released.append((reservation, used, remaining))
         return True
+
+    async def release_many(
+        self, reconciliations: tuple[RateLimitReconciliation, ...]
+    ) -> bool:
+        results = [
+            await self.release(
+                reconciliation.reservation,
+                used=reconciliation.used,
+                remaining=reconciliation.remaining,
+                target_bucket=reconciliation.target_bucket,
+                max_tokens=reconciliation.max_tokens,
+                window=reconciliation.window,
+            )
+            for reconciliation in reconciliations
+        ]
+        return all(results)
 
     async def set_cooldown(self, *, bucket: str, deadline: object) -> None:
         self.cooldowns.append((bucket, deadline))
@@ -1565,6 +1582,72 @@ def test_conflicting_schema_and_observed_groups_are_both_reserved(
     asyncio.run(scenario())
 
 
+def test_response_remaining_only_updates_observed_group(tmp_path: Path) -> None:
+    """A group observation cannot reduce an unrelated conflicting ledger."""
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/status/": {
+                    "get": {
+                        "operationId": "GetStatus",
+                        "x-rate-limit": {
+                            "group": "schema",
+                            "max-tokens": 600,
+                            "window-size": "15m",
+                        },
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+
+    async def scenario() -> None:
+        class ConflictRateLimit(_FakeRateLimit):
+            async def resolve_bucket(
+                self, route_bucket: str
+            ) -> tuple[str, int, float] | None:
+                return (
+                    "esi:group:observed:public",
+                    600,
+                    timedelta(minutes=15).total_seconds(),
+                )
+
+        class ObservedTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                return HttpResponse(
+                    status=200,
+                    data={"ok": True},
+                    headers={
+                        "X-Ratelimit-Group": "observed",
+                        "X-Ratelimit-Limit": "600/15m",
+                        "X-Ratelimit-Remaining": "4",
+                    },
+                )
+
+        rate_limit = ConflictRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=ObservedTransport(),
+            rate_limit=rate_limit,
+            schema_index=index,
+        )
+        result = await anext(
+            eve_link.run(EsiRequest(operation_id="GetStatus")).results()
+        )
+
+        assert isinstance(result.result, EsiSuccess)
+        assert [release[2] for release in rate_limit.released] == [None, 4]
+
+    asyncio.run(scenario())
+
+
 def test_matching_response_retires_stale_route_group(tmp_path: Path) -> None:
     """Schema/response agreement removes the conflicting group from new sends."""
     index = build_operation_index(
@@ -1714,6 +1797,8 @@ def test_response_rate_limit_headers_are_reconciled(tmp_path: Path) -> None:
                     status=200,
                     data={"ok": True},
                     headers={
+                        "x-ratelimit-group": "status",
+                        "x-ratelimit-limit": "100/15m",
                         "x-ratelimit-used": "1",
                         "X-Ratelimit-Remaining": "42",
                     },

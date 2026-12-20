@@ -13,6 +13,7 @@ from pfmsoft.eve_link.rate_limit import (
     GLOBAL_ERROR_LIMIT_BUCKET,
     PersistentRateLimitState,
     RateLimitCapacityError,
+    RateLimitReconciliation,
     RateLimitReservation,
     RateLimitStateError,
 )
@@ -104,6 +105,38 @@ def test_multi_bucket_reservation_is_atomic_on_failure(tmp_path: Path) -> None:
         )
         assert await state.release(schema_reservation)
         assert await state.release(blocker)
+        await state.close()
+
+    asyncio.run(scenario())
+
+
+def test_multi_bucket_release_is_atomic_on_missing_reservation(
+    tmp_path: Path,
+) -> None:
+    """A failed group release rolls back every other reconciliation."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        reservations = await state.reserve_many(
+            buckets=("esi:group:schema:public", "esi:group:observed:public"),
+            cost=5,
+        )
+        missing = RateLimitReservation(
+            reservation_id="missing",
+            bucket=reservations[1].bucket,
+            cost=reservations[1].cost,
+            admitted_at=reservations[1].admitted_at,
+            deadline=reservations[1].deadline,
+        )
+        with pytest.raises(RateLimitStateError, match="missing"):
+            await state.release_many(
+                (
+                    RateLimitReconciliation(reservation=reservations[0], used=2),
+                    RateLimitReconciliation(reservation=missing, used=2),
+                )
+            )
+        assert await state.release(reservations[0])
+        assert await state.release(reservations[1])
         await state.close()
 
     asyncio.run(scenario())

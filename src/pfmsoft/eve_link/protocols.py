@@ -182,6 +182,9 @@ class RateLimitBackend(Protocol):
     ) -> bool:
         """Release an existing reservation."""
 
+    async def release_many(self, reconciliations: tuple[object, ...]) -> bool:
+        """Atomically release and reconcile several reservations."""
+
     async def set_cooldown(self, *, bucket: str, deadline: object) -> None:
         """Persist a cooldown deadline."""
 

@@ -48,6 +48,18 @@ class RateLimitReservation:
     deadline: datetime
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RateLimitReconciliation:
+    """One reservation release reconciled in a shared transaction."""
+
+    reservation: object
+    used: int
+    remaining: object | None = None
+    target_bucket: str | None = None
+    max_tokens: object | None = None
+    window: object | None = None
+
+
 def _validated_cooldown(value: object, *, bucket: str) -> datetime:
     if not isinstance(value, str):
         raise RateLimitStateError(f"Invalid cooldown deadline for '{bucket}'")
@@ -807,6 +819,177 @@ class PersistentRateLimitState:
         except Exception as error:
             raise RateLimitStateError(
                 f"Unable to release reservation '{reservation.reservation_id}': {error}"
+            ) from error
+
+    async def release_many(
+        self,
+        reconciliations: tuple[RateLimitReconciliation, ...],
+    ) -> bool:
+        """Atomically reconcile every reservation or roll all changes back."""
+        if not reconciliations:
+            raise RateLimitStateError("No rate-limit reconciliations supplied")
+
+        def release_sync() -> bool:
+            with self._cache.transact():
+                for reconciliation in reconciliations:
+                    reservation = reconciliation.reservation
+                    if not isinstance(reservation, RateLimitReservation):
+                        raise RateLimitStateError("Invalid rate-limit reservation")
+                    used = reconciliation.used
+                    if type(used) is not int or used < 0:
+                        raise RateLimitStateError(
+                            "Rate-limit usage cost must be nonnegative"
+                        )
+                    remaining = reconciliation.remaining
+                    if remaining is not None and (
+                        type(remaining) is not int or remaining < 0
+                    ):
+                        raise RateLimitStateError(
+                            "Rate-limit remaining capacity must be a nonnegative integer"
+                        )
+                    target_bucket = reconciliation.target_bucket
+                    max_tokens = reconciliation.max_tokens
+                    window = reconciliation.window
+                    policy_args = (target_bucket, max_tokens, window)
+                    if any(value is not None for value in policy_args) and not all(
+                        value is not None for value in policy_args
+                    ):
+                        raise RateLimitStateError(
+                            "Incomplete learned rate-limit policy"
+                        )
+                    if target_bucket is not None and (
+                        not isinstance(target_bucket, str)
+                        or not target_bucket.strip()
+                        or type(max_tokens) is not int
+                        or max_tokens <= 0
+                        or not isinstance(window, timedelta)
+                        or window <= timedelta(0)
+                    ):
+                        raise RateLimitStateError("Invalid learned rate-limit policy")
+                    learned_window = (
+                        window.total_seconds()
+                        if isinstance(window, timedelta)
+                        else None
+                    )
+                    target = (
+                        target_bucket
+                        if target_bucket is not None
+                        else reservation.bucket
+                    )
+                    ledger_key = f"eve-link:rate-limit:ledger:{reservation.bucket}"
+                    ledger = _validated_ledger(
+                        self._cache.get(ledger_key, {}),
+                        bucket=reservation.bucket,
+                    )
+                    if reservation.reservation_id not in ledger:
+                        raise RateLimitStateError(
+                            "Rate-limit reservation was missing during release"
+                        )
+                    del ledger[reservation.reservation_id]
+                    now = datetime.now(UTC)
+                    live = {
+                        key: value
+                        for key, value in ledger.items()
+                        if _validated_datetime(
+                            value[0],
+                            label=f"reservation ledger for '{reservation.bucket}'",
+                        )
+                        > now
+                    }
+                    usage_key = f"eve-link:rate-limit:usage:{target}"
+                    usage = _validated_usage(
+                        self._cache.get(usage_key, []), bucket=target
+                    )
+                    policy_key = f"eve-link:rate-limit:policy:{target}"
+                    if target_bucket is not None and max_tokens is not None:
+                        assert learned_window is not None
+                        effective_max_tokens = max_tokens
+                        effective_window = learned_window
+                        existing_policy = self._cache.get(policy_key, None)
+                        if existing_policy is not None:
+                            existing_max, existing_window = _validated_policy(
+                                existing_policy, bucket=target
+                            )
+                            if (
+                                existing_max <= effective_max_tokens
+                                and existing_window >= effective_window
+                            ):
+                                effective_max_tokens = existing_max
+                                effective_window = existing_window
+                            elif not (
+                                effective_max_tokens <= existing_max
+                                and effective_window >= existing_window
+                            ):
+                                raise RateLimitStateError(
+                                    f"Conflicting bucket limit for '{target}'"
+                                )
+                        self._cache.set(
+                            policy_key,
+                            (effective_max_tokens, effective_window),
+                        )
+                        self._cache.set(
+                            f"eve-link:rate-limit:route:{reservation.bucket}",
+                            (target, effective_max_tokens, effective_window),
+                        )
+                    policy_value = self._cache.get(policy_key, None)
+                    window_seconds = (
+                        None
+                        if policy_value is None
+                        else _validated_policy(policy_value, bucket=target)[1]
+                    )
+                    if remaining is not None:
+                        if window_seconds is None:
+                            raise RateLimitStateError(
+                                f"No bucket limit for remaining observation '{target}'"
+                            )
+                        self._cache.set(
+                            f"eve-link:rate-limit:remaining:{target}",
+                            (now.isoformat(), remaining),
+                            expire=window_seconds,
+                        )
+                    if window_seconds is not None:
+                        usage = [
+                            item
+                            for item in usage
+                            if (
+                                _validated_datetime(
+                                    item[0],
+                                    label=f"usage ledger for '{target}'",
+                                )
+                                + timedelta(seconds=window_seconds)
+                                > now
+                            )
+                        ]
+                        if used:
+                            usage.append((reservation.admitted_at.isoformat(), used))
+                        self._cache.set(
+                            usage_key,
+                            usage,
+                            expire=_store_expiry(
+                                reservations={},
+                                usage=usage,
+                                window_seconds=window_seconds,
+                            ),
+                        )
+                    if live:
+                        self._cache.set(
+                            ledger_key,
+                            live,
+                            expire=_store_expiry(
+                                reservations=live,
+                                usage=[],
+                                window_seconds=None,
+                            ),
+                        )
+                    else:
+                        self._cache.delete(ledger_key)
+            return True
+
+        try:
+            return await run_blocking("releasing rate-limit reservations", release_sync)
+        except Exception as error:
+            raise RateLimitStateError(
+                f"Unable to release rate-limit reservations: {error}"
             ) from error
 
     async def resolve_bucket(self, route_bucket: str) -> tuple[str, int, float] | None:

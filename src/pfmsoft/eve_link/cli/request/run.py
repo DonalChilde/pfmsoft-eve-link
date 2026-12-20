@@ -40,7 +40,10 @@ from pfmsoft.eve_link.models import EsiAuthorization
 from pfmsoft.eve_link.pagination import XPagesCollector
 from pfmsoft.eve_link.progress import ProgressSnapshot
 from pfmsoft.eve_link.protocols import AuthBackend
-from pfmsoft.eve_link.rate_limit import PersistentRateLimitState
+from pfmsoft.eve_link.rate_limit import (
+    PersistentRateLimitState,
+    RateLimitReconciliation,
+)
 from pfmsoft.eve_link.request_decoding import DecodedRequest, InvalidRequestRecord
 
 app = typer.Typer(no_args_is_help=True)
@@ -166,6 +169,11 @@ class _LazyCliRateLimit:
             max_tokens=max_tokens,
             window=window,
         )
+
+    async def release_many(
+        self, reconciliations: tuple[RateLimitReconciliation, ...]
+    ) -> bool:
+        return await self._get_state().release_many(reconciliations)
 
     async def set_cooldown(self, *, bucket: str, deadline: object) -> None:
         await self._get_state().set_cooldown(bucket=bucket, deadline=deadline)

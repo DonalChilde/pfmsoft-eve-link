@@ -59,6 +59,7 @@ from pfmsoft.eve_link.protocols import (
 from pfmsoft.eve_link.rate_limit import (
     PersistentRateLimitState,
     RateLimitCapacityError,
+    RateLimitReconciliation,
     RateLimitReservation,
     RateLimitStateError,
 )
@@ -111,6 +112,7 @@ __all__ = [
     "ProgressSnapshot",
     "RateLimitBackend",
     "RateLimitCapacityError",
+    "RateLimitReconciliation",
     "RateLimitReservation",
     "RateLimitStateError",
     "RuntimeHttpRequest",

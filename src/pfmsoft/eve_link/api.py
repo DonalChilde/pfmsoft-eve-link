@@ -63,6 +63,7 @@ from pfmsoft.eve_link.rate_limit import (
     GLOBAL_ERROR_LIMIT_BUCKET,
     RateLimitCapacityError,
     RateLimitOperationError,
+    RateLimitReconciliation,
 )
 from pfmsoft.eve_link.redaction import redact_server_error
 from pfmsoft.eve_link.request_decoding import (
@@ -1375,29 +1376,46 @@ class EveLink:
         ):
             _LOGGER.warning("Invalid X-Ratelimit-Limit header")
         try:
-            released = True
+            reconciliations: list[RateLimitReconciliation] = []
             for reservation, source_bucket in zip(reservations, buckets, strict=True):
                 route_scoped = not source_bucket.startswith("esi:group:")
-                target_bucket = (
+                observed_bucket = (
                     f"esi:group:{learned[0]}:{_bucket_identity(source_bucket)}"
-                    if learned is not None and route_scoped
+                    if learned is not None
                     else None
                 )
-                released = (
-                    await rate_limit.release(
-                        reservation,
+                target_bucket = (
+                    observed_bucket if learned is not None and route_scoped else None
+                )
+                reconciled_bucket = target_bucket or source_bucket
+                reconciliations.append(
+                    RateLimitReconciliation(
+                        reservation=reservation,
                         used=(
                             _response_token_cost(response.status)
                             if used is None
                             else used
                         ),
-                        remaining=remaining,
+                        remaining=(
+                            remaining if reconciled_bucket == observed_bucket else None
+                        ),
                         target_bucket=target_bucket,
                         max_tokens=learned[1] if target_bucket is not None else None,
                         window=learned[2] if target_bucket is not None else None,
                     )
-                    and released
                 )
+            if len(reconciliations) == 1:
+                reconciliation = reconciliations[0]
+                released = await rate_limit.release(
+                    reconciliation.reservation,
+                    used=reconciliation.used,
+                    remaining=reconciliation.remaining,
+                    target_bucket=reconciliation.target_bucket,
+                    max_tokens=reconciliation.max_tokens,
+                    window=reconciliation.window,
+                )
+            else:
+                released = await rate_limit.release_many(tuple(reconciliations))
         except Exception as error:
             raise RateLimitOperationError(
                 f"Unable to release rate-limit reservation: {error}",
