@@ -991,6 +991,131 @@ def test_run_reserves_and_releases_rate_limit(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_facade_paces_repeated_request_starts(tmp_path: Path) -> None:
+    """Configured starts-per-minute applies across jobs on one facade."""
+
+    async def scenario() -> None:
+        class RecordingTransport(_FakeTransport):
+            def __init__(self) -> None:
+                super().__init__()
+                self.started_at: list[float] = []
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.started_at.append(asyncio.get_running_loop().time())
+                return await super().send(request)
+
+        transport = RecordingTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(max_in_flight=1, starts_per_minute=600),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+        )
+        for _ in range(2):
+            results = [
+                result
+                async for result in eve_link.run(
+                    EsiRequest(operation_id="GetStatus")
+                ).results()
+            ]
+            assert isinstance(results[0].result, EsiSuccess)
+
+        assert transport.started_at[1] - transport.started_at[0] >= 0.09
+
+    asyncio.run(scenario())
+
+
+def test_facade_bounds_in_flight_requests_across_jobs(tmp_path: Path) -> None:
+    """Concurrent facade jobs share the configured in-flight semaphore."""
+
+    async def scenario() -> None:
+        release = asyncio.Event()
+        entered = asyncio.Event()
+
+        class BlockingTransport(_FakeTransport):
+            def __init__(self) -> None:
+                super().__init__()
+                self.active = 0
+                self.maximum = 0
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.active += 1
+                self.maximum = max(self.maximum, self.active)
+                if self.maximum == 2:
+                    entered.set()
+                await release.wait()
+                self.active -= 1
+                return HttpResponse(status=200, data={}, headers={})
+
+        transport = BlockingTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(max_in_flight=2, starts_per_minute=6000),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+        )
+        jobs = [
+            eve_link.run(EsiRequest(operation_id=f"Operation{index}"))
+            for index in range(4)
+        ]
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        await asyncio.sleep(0.02)
+        assert transport.maximum == 2
+        release.set()
+        for job in jobs:
+            results = [result async for result in job.results()]
+            assert isinstance(results[0].result, EsiSuccess)
+
+    asyncio.run(scenario())
+
+
+def test_cancel_during_start_pacing_releases_unsent_reservation(
+    tmp_path: Path,
+) -> None:
+    """A paced-out reservation is definitely unsent and can be released."""
+
+    async def scenario() -> None:
+        second_reserved = asyncio.Event()
+
+        class Reservations(_FakeRateLimit):
+            async def reserve(self, *, bucket: str, cost: int) -> object:
+                reservation = await super().reserve(bucket=bucket, cost=cost)
+                if len(self.reserved) == 2:
+                    second_reserved.set()
+                return reservation
+
+        transport = _FakeTransport()
+        rate_limit = Reservations()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(max_in_flight=1, starts_per_minute=1),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=rate_limit,
+        )
+        job = eve_link.run(
+            [
+                EsiRequest(operation_id="First"),
+                EsiRequest(operation_id="Second"),
+            ]
+        )
+        await asyncio.wait_for(second_reserved.wait(), timeout=2)
+        await job.cancel()
+        results = [result async for result in job.results()]
+
+        assert len(transport.requests) == 1
+        assert isinstance(results[-1].result, EsiFailure)
+        assert rate_limit.released[-1][1] == 0
+
+    asyncio.run(scenario())
+
+
 def test_temporary_capacity_waits_until_next_available_deadline(tmp_path: Path) -> None:
     """Exhausted known buckets wait and then retry admission."""
 

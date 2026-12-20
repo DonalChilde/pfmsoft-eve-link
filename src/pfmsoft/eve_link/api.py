@@ -494,6 +494,10 @@ class EveLink:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._closed = False
         self._jobs: set[EveLinkJob] = set()
+        self._request_slots = asyncio.Semaphore(settings.scheduler.max_in_flight)
+        self._start_lock = asyncio.Lock()
+        self._next_start_at = monotonic()
+        self._start_interval = 60.0 / settings.scheduler.starts_per_minute
         self.schema = EveLinkSchema(self)
 
     def _bind_loop(self) -> asyncio.AbstractEventLoop:
@@ -1047,16 +1051,28 @@ class EveLink:
         reservation = None
         if self._rate_limit is not None:
             reservation = await self._reserve_attempt(bucket, job=job)
-        if job is not None:
-            job._outcome_unknown = http_request.method not in {
-                "GET",
-                "HEAD",
-                "OPTIONS",
-                "TRACE",
-            }
+        send_started = False
         try:
-            send = sender if sender is not None else self._transport.send
-            response = await send(http_request)
+            async with self._request_slots:
+                await self._wait_for_request_start()
+                if job is not None:
+                    job._outcome_unknown = http_request.method not in {
+                        "GET",
+                        "HEAD",
+                        "OPTIONS",
+                        "TRACE",
+                    }
+                send = sender if sender is not None else self._transport.send
+                send_started = True
+                response = await send(http_request)
+        except asyncio.CancelledError:
+            if (
+                not send_started
+                and reservation is not None
+                and self._rate_limit is not None
+            ):
+                await self._release_unsent_attempt(reservation)
+            raise
         except HttpBackendError as error:
             if error.http_status is not None:
                 await self._invalidate_after_response(http_request, error.http_status)
@@ -1081,6 +1097,32 @@ class EveLink:
                         ) from cooldown_error
                 raise
         return response
+
+    async def _wait_for_request_start(self) -> None:
+        """Pace request starts without holding the rate-state transaction."""
+        async with self._start_lock:
+            now = monotonic()
+            delay = max(0.0, self._next_start_at - now)
+            if delay:
+                await asyncio.sleep(delay)
+            now = monotonic()
+            self._next_start_at = max(self._next_start_at, now) + self._start_interval
+
+    async def _release_unsent_attempt(self, reservation: object) -> None:
+        """Release capacity when cancellation happened before network send."""
+        rate_limit = self._rate_limit
+        if rate_limit is None:
+            return
+        try:
+            released = await rate_limit.release(reservation, used=0)
+        except Exception as error:
+            raise RateLimitOperationError(
+                f"Unable to release unsent rate-limit reservation: {error}"
+            ) from error
+        if not released:
+            raise RateLimitOperationError(
+                "Rate-limit reservation was missing before network send"
+            )
 
     async def _reserve_attempt(
         self, bucket: str, *, job: EveLinkJob | None = None

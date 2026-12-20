@@ -2254,6 +2254,8 @@ Verified implemented and tested:
   custom paginators retain one reservation per collection;
 - X-Pages consistency restarts use the same randomized backoff as ordinary
   retries; page fetching remains sequential pending shared scheduler coordination;
+- network sends share one facade's configured in-flight semaphore and paced start
+  interval. A cancelled reservation is released if pacing ends before the send;
 - schema operation indexes retain declared rate-limit groups, capacities, and raw
   window specifications and reject structurally invalid declared metadata;
   documented minute/hour windows can be interpreted on demand and schema-selected
