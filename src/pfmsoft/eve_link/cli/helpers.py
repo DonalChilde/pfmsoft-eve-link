@@ -83,6 +83,20 @@ def write_output_file(
         stream.write(content)
 
 
+@contextmanager
+def output_stream(
+    *, source: Path, destination: Path, overwrite: bool
+) -> Iterator[TextIO]:
+    """Open stdout or an atomically published file for incremental output."""
+    if destination == Path("-"):
+        yield sys.stdout
+    else:
+        with staged_output_file(
+            source=source, destination=destination, overwrite=overwrite
+        ) as stream:
+            yield stream
+
+
 def get_stdin() -> str:
     """Read piped or redirected stdin content until EOF.
 

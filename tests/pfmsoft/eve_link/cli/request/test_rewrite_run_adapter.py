@@ -1,5 +1,6 @@
 """Tests for legacy run command adapted to the EveLink public facade."""
 
+import asyncio
 import importlib
 import json
 import os
@@ -364,6 +365,45 @@ def test_run_adapter_accepts_jsonl_and_writes_jsonl(tmp_path: Path) -> None:
     assert [record["input_index"] for record in records] == [0, 1]
 
 
+def test_run_streams_each_result_before_executing_the_next(
+    tmp_path: Path,
+    request_services: _NetworkTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Completed JSONL results reach private staging before later requests finish."""
+    destination = tmp_path / "output.jsonl"
+    observed: list[str] = []
+
+    async def send(request: HttpRequest) -> HttpResponse:
+        request_services.requests.append(request)
+        if len(request_services.requests) == 2:
+            await asyncio.sleep(0)
+            staged = list(tmp_path.glob(".output.jsonl.*.tmp"))
+            if staged and not destination.exists():
+                observed.append(staged[0].read_text(encoding="utf-8"))
+        return HttpResponse(status=200, data={"ok": True})
+
+    monkeypatch.setattr(request_services, "send", send)
+    result = runner.invoke(
+        app,
+        [
+            "--quiet",
+            "--input-format",
+            "jsonl",
+            "--to",
+            str(destination),
+        ],
+        input='{"operation_id":"GetStatus"}\n{"operation_id":"GetStatus"}\n',
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert len(request_services.requests) == 2
+    assert len(observed) == 1
+    assert json.loads(observed[0])["input_index"] == 0
+    records = [json.loads(line) for line in destination.read_text().splitlines()]
+    assert [record["input_index"] for record in records] == [0, 1]
+
+
 @pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
 def test_cli_continues_after_invalid_jsonl_records(command: typer.Typer) -> None:
     """Malformed and blank lines are indexed without exposing submitted secrets."""
@@ -500,15 +540,14 @@ def test_run_adapter_progress_is_not_structured_stdout(tmp_path: Path) -> None:
 
 
 def test_run_adapter_reports_broken_pipe_without_traceback(
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A broken stdout pipe exits cleanly instead of exposing a traceback."""
-    import pfmsoft.eve_link.cli.request.run as run_command
 
-    def broken_echo(*args: object, **kwargs: object) -> None:
+    def broken_write(*args: object, **kwargs: object) -> None:
         raise BrokenPipeError
 
-    monkeypatch.setattr(run_command.typer, "echo", broken_echo)
+    monkeypatch.setattr(run_command.ResultWriter, "write", broken_write)
     result = runner.invoke(
         app,
         ["--quiet", "--input-format", "json", "--output-format", "json"],
@@ -516,6 +555,32 @@ def test_run_adapter_reports_broken_pipe_without_traceback(
     )
 
     assert result.exit_code == 1
+    assert "Traceback" not in result.stderr
+
+
+def test_output_failure_cancels_job_without_publishing(
+    tmp_path: Path,
+    request_services: _NetworkTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed write stops a large job and preserves an existing destination."""
+    destination = tmp_path / "output.jsonl"
+    destination.write_text("original", encoding="utf-8")
+
+    def failed_write(*args: object, **kwargs: object) -> None:
+        raise OSError("output unavailable")
+
+    monkeypatch.setattr(run_command.ResultWriter, "write", failed_write)
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "jsonl", "--to", str(destination), "--overwrite"],
+        input='{"operation_id":"GetStatus"}\n' * 100,
+    )
+
+    assert result.exit_code == 1
+    assert "output unavailable" in result.stderr
+    assert len(request_services.requests) < 100
+    assert destination.read_text(encoding="utf-8") == "original"
 
 
 @pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])

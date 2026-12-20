@@ -2218,7 +2218,9 @@ Verified implemented and tested:
 - facade run and validation jobs accept decoded records, preserving safe submitted
   objects and reporting record errors without stopping subsequent requests;
 - CLI run and validate use strict JSON/JSONL decoding, preserve single versus batch
-  JSON output shape, and continue after invalid JSONL records; both remain buffered;
+  JSON output shape, and continue after invalid JSONL records; input remains buffered;
+- CLI run and validate stream completed results to stdout or privately staged files,
+  cancel jobs on output errors, and publish finalized files atomically;
 - CLI `validate` calls the public facade using cached or explicitly supplied schemas;
 - CLI `run` sends HTTP requests using the selected schema, obtains authorized
   tokens from nested eve-auth settings, and collects declared X-Pages responses;
@@ -2257,7 +2259,7 @@ Remaining implementation priorities:
 - complete multi-batch CLI output and Ctrl-C broken-pipe integration tests;
 - wire the CLI `run` command to the response cache and complete rate-limit
   admission and per-page reservations;
-- stream CLI input and output with bounded buffering and invocation-error cleanup;
+- stream CLI input with bounded buffering and invocation-error cleanup;
 - complete facade cache freshness handling and conditional revalidation edge cases;
   freshness metadata diagnostics remain incomplete;
 - complete unsupported-pagination detection, bounded concurrency, per-page rate

@@ -1,11 +1,9 @@
 """Rewrite run command adapted from legacy CLI options."""
 
 import asyncio
-import json
 from pathlib import Path
 from typing import Annotated, Literal
 
-import msgspec
 import typer
 from pfmsoft.eve_auth_manager.settings import (
     SETTINGS_KEY as AUTH_MANAGER_SETTINGS_KEY,
@@ -20,17 +18,17 @@ from pfmsoft.eve_link.auth import EveAuthManagerAdapter
 from pfmsoft.eve_link.cli.helpers import (
     check_output_destination,
     get_eve_link_settings_from_context,
-    write_output_file,
+    output_stream,
 )
 from pfmsoft.eve_link.cli.request.input import parse_requests as _parse_requests
 from pfmsoft.eve_link.cli.request.input import read_input as _read_input
+from pfmsoft.eve_link.cli.request.output import ResultWriter
 from pfmsoft.eve_link.cli.request.services import select_cli_schemas
 from pfmsoft.eve_link.http import HttpTransportAdapter
 from pfmsoft.eve_link.models import (
     EsiAuthorization,
     EsiFailure,
     EsiInvalid,
-    EsiResult,
 )
 from pfmsoft.eve_link.pagination import XPagesCollector
 from pfmsoft.eve_link.protocols import AuthBackend
@@ -97,7 +95,13 @@ def make_requests(
         typer.echo(f"Unable to read request input: {error}", err=True)
         raise typer.Exit(code=1) from error
 
-    async def execute() -> list[EsiResult]:
+    selected_output_format = output_format
+    if selected_output_format is None:
+        selected_output_format = (
+            "jsonl" if file_out.suffix.lower() == ".jsonl" else "json"
+        )
+
+    async def execute(writer: ResultWriter) -> tuple[int, bool]:
         settings = get_eve_link_settings_from_context(ctx)
         auth: AuthBackend | None = None
         if any(
@@ -145,7 +149,16 @@ def make_requests(
                 ),
             ) as eve_link:
                 job = eve_link.run(requests)
-                return [result async for result in job.results()]
+                count = 0
+                has_failure = False
+                async with job:
+                    async for result in job.results():
+                        writer.write(result)
+                        count += 1
+                        has_failure |= isinstance(
+                            result.result, (EsiFailure, EsiInvalid)
+                        )
+                return count, has_failure
         finally:
             try:
                 if rate_limit is not None:
@@ -155,23 +168,35 @@ def make_requests(
 
     stderr_console = Console(stderr=True)
     try:
-        if quiet:
-            results = asyncio.run(execute())
-        else:
-            with Progress(
-                TextColumn("{task.description}"),
-                BarColumn(),
-                TextColumn("{task.completed}/{task.total}"),
-                console=stderr_console,
-                redirect_stdout=False,
-                redirect_stderr=False,
-            ) as progress:
-                task = progress.add_task(
-                    "Executing",
-                    total=len(requests),
-                )
-                results = asyncio.run(execute())
-                progress.update(task, completed=len(results))
+        with output_stream(
+            source=file_in, destination=file_out, overwrite=overwrite
+        ) as stream:
+            writer = ResultWriter(
+                stream=stream,
+                output_format=selected_output_format,
+                is_batch=is_batch,
+                indent=indent,
+            )
+            if quiet:
+                _, has_failure = asyncio.run(execute(writer))
+            else:
+                with Progress(
+                    TextColumn("{task.description}"),
+                    BarColumn(),
+                    TextColumn("{task.completed}/{task.total}"),
+                    console=stderr_console,
+                    redirect_stdout=False,
+                    redirect_stderr=False,
+                ) as progress:
+                    task = progress.add_task(
+                        "Executing",
+                        total=len(requests),
+                    )
+                    count, has_failure = asyncio.run(execute(writer))
+                    progress.update(task, completed=count)
+            writer.finish()
+        if file_out != Path("-") and not quiet:
+            typer.echo(f"EveLink result written to {file_out}", err=True)
     except KeyboardInterrupt:
         typer.echo("Request cancelled.", err=True)
         raise typer.Exit(code=130) from None
@@ -179,49 +204,6 @@ def make_requests(
         typer.echo(f"Unable to execute request: {error}", err=True)
         raise typer.Exit(code=1) from error
 
-    builtins = [msgspec.to_builtins(item) for item in results]
-    if debug:
-        builtins = [msgspec.to_builtins(item) for item in results]
-    selected_output_format = output_format
-    if selected_output_format is None:
-        if file_out.suffix.lower() == ".jsonl":
-            selected_output_format = "jsonl"
-        elif file_out.suffix.lower() == ".json":
-            selected_output_format = "json"
-        else:
-            selected_output_format = "json"
-    if selected_output_format == "jsonl":
-        content = "\n".join(
-            json.dumps(record, ensure_ascii=False) for record in builtins
-        )
-    else:
-        content = json.dumps(
-            builtins if is_batch else builtins[0],
-            ensure_ascii=False,
-            indent=indent,
-        )
-    if file_out == Path("-"):
-        try:
-            typer.echo(content)
-        except BrokenPipeError:
-            raise typer.Exit(code=1) from None
-    else:
-        try:
-            write_output_file(
-                source=file_in,
-                destination=file_out,
-                content=content,
-                overwrite=overwrite,
-            )
-        except (OSError, ValueError) as error:
-            typer.echo(f"Unable to write result: {error}", err=True)
-            raise typer.Exit(code=1) from error
-        if not quiet:
-            typer.echo(f"EveLink result written to {file_out}", err=True)
-
-    has_failure = any(
-        isinstance(item.result, (EsiFailure, EsiInvalid)) for item in results
-    )
     if has_failure:
         if not quiet:
             typer.echo("One or more rewrite requests failed.", err=True)
