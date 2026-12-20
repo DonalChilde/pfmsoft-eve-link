@@ -2230,7 +2230,8 @@ Verified implemented and tested:
   delivery, tracking failed and cancelled results separately within completed;
   snapshots also distinguish running, completed, cancelled, and failed jobs, with
   cleanup errors taking precedence over cancellation, and report elapsed time that
-  stops advancing after termination;
+  stops advancing after termination; totals are available for single and sized inputs
+  and remain unknown for streamed or unsized input;
 - output format is inferred from `.json` or `.jsonl` destinations, defaults to JSON
   for stdout, and requires an explicit option for unrecognized filenames;
 - streamed jobs publish completed results after a later input failure;

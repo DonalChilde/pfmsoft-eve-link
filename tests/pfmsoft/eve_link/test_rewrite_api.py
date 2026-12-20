@@ -192,6 +192,40 @@ def test_job_progress_elapsed_time_stops_at_completion(
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("method", ["run", "validate"])
+def test_job_progress_reports_known_totals(tmp_path: Path, method: str) -> None:
+    """Single and sized inputs expose their totals, but streams do not."""
+
+    async def scenario() -> None:
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+        )
+
+        async def source() -> AsyncIterator[EsiRequest]:
+            yield EsiRequest(operation_id="one")
+
+        inputs = [
+            (EsiRequest(operation_id="one"), 1),
+            ({"operation_id": "one"}, 1),
+            ([EsiRequest(operation_id="one"), EsiRequest(operation_id="two")], 2),
+            ([], 0),
+            ((item for item in [EsiRequest(operation_id="one")]), None),
+            (source(), None),
+        ]
+        for value, expected in inputs:
+            job = getattr(eve_link, method)(value)
+            assert job.progress.total == expected
+            _ = [result async for result in job.results()]
+            assert job.progress.total == expected
+
+    asyncio.run(scenario())
+
+
 def test_get_retries_once_after_transient_5xx(tmp_path: Path) -> None:
     """A transient 5xx allows one retry and then a success."""
 
@@ -1136,12 +1170,14 @@ def test_progress_preserves_failed_count_on_cancellation(
         await started.wait()
         assert job.progress.completed == 1
         assert job.progress.failed == 1
+        assert job.progress.total == (None if streamed else 2)
         await job.cancel()
         records = [record async for record in job.results()]
         assert len(records) == 2
         assert job.progress.completed == 2
         assert job.progress.failed == 1
         assert job.progress.cancelled == 1
+        assert job.progress.total == (None if streamed else 2)
 
     asyncio.run(scenario())
 

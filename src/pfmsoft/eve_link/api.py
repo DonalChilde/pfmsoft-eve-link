@@ -3,7 +3,7 @@
 import asyncio
 import random
 import uuid
-from collections.abc import AsyncIterable, AsyncIterator, Iterable, Mapping
+from collections.abc import AsyncIterable, AsyncIterator, Iterable, Mapping, Sized
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from time import monotonic
@@ -66,6 +66,18 @@ _END = object()
 type RequestInput = (
     EsiRequest | Mapping[str, Any] | DecodedRequest | InvalidRequestRecord
 )
+
+
+def _known_input_total(input_value: object) -> int | None:
+    if isinstance(
+        input_value, (EsiRequest, Mapping, DecodedRequest, InvalidRequestRecord)
+    ):
+        return 1
+    if isinstance(input_value, AsyncIterable):
+        return None
+    if isinstance(input_value, Sized):
+        return len(input_value)
+    return None
 
 
 def _raise_if_cancelling() -> None:
@@ -257,6 +269,7 @@ class EveLinkJob:
         loop: asyncio.AbstractEventLoop,
         task: asyncio.Task[None] | None,
         queue: asyncio.Queue[object],
+        total: int | None = None,
     ) -> None:
         """Initialize a job with one undelivered-result queue."""
         self._loop = loop
@@ -267,7 +280,7 @@ class EveLinkJob:
         self._terminal_consumed = False
         self._stream_consumers = 0
         self._closed = False
-        self._progress = ProgressSnapshot()
+        self._progress = ProgressSnapshot(total=total)
         self._started_at = monotonic()
         self._finished_at: float | None = None
         self.error: EsiError | None = None
@@ -496,7 +509,9 @@ class EveLink:
         queue: asyncio.Queue[object] = asyncio.Queue(
             maxsize=self._result_queue_size + 2
         )
-        job = EveLinkJob(loop=loop, task=None, queue=queue)
+        job = EveLinkJob(
+            loop=loop, task=None, queue=queue, total=_known_input_total(input_value)
+        )
         task = loop.create_task(self._run_job(input_value, queue, job))
         job._task = task
         task.add_done_callback(lambda _: self._finish_job(job))
@@ -514,7 +529,9 @@ class EveLink:
         queue: asyncio.Queue[object] = asyncio.Queue(
             maxsize=self._result_queue_size + 2
         )
-        job = EveLinkJob(loop=loop, task=None, queue=queue)
+        job = EveLinkJob(
+            loop=loop, task=None, queue=queue, total=_known_input_total(input_value)
+        )
         task = loop.create_task(self._validate_job(input_value, queue, job))
         job._task = task
         task.add_done_callback(lambda _: self._finish_job(job))
@@ -594,7 +611,8 @@ class EveLink:
                     failed += isinstance(
                         pending_result.result, (EsiFailure, EsiInvalid)
                     )
-                    job._progress = ProgressSnapshot(
+                    job._progress = msgspec.structs.replace(
+                        job._progress,
                         accepted=accepted,
                         completed=completed,
                         failed=failed,
@@ -622,7 +640,8 @@ class EveLink:
                     failed += isinstance(
                         pending_result.result, (EsiFailure, EsiInvalid)
                     )
-                    job._progress = ProgressSnapshot(
+                    job._progress = msgspec.structs.replace(
+                        job._progress,
                         accepted=accepted,
                         completed=completed,
                         failed=failed,
@@ -652,7 +671,8 @@ class EveLink:
                 )
                 completed += 1
                 cancelled = 1
-            job._progress = ProgressSnapshot(
+            job._progress = msgspec.structs.replace(
+                job._progress,
                 accepted=accepted,
                 completed=completed,
                 failed=failed,
@@ -787,7 +807,8 @@ class EveLink:
                     pending_result = result
                     completed += 1
                     failed += isinstance(result.result, (EsiFailure, EsiInvalid))
-                    job._progress = ProgressSnapshot(
+                    job._progress = msgspec.structs.replace(
+                        job._progress,
                         accepted=accepted,
                         completed=completed,
                         failed=failed,
@@ -819,7 +840,8 @@ class EveLink:
                     pending_result = result
                     completed += 1
                     failed += isinstance(result.result, (EsiFailure, EsiInvalid))
-                    job._progress = ProgressSnapshot(
+                    job._progress = msgspec.structs.replace(
+                        job._progress,
                         accepted=accepted,
                         completed=completed,
                         failed=failed,
@@ -853,7 +875,8 @@ class EveLink:
                 )
                 completed += 1
                 cancelled = 1
-            job._progress = ProgressSnapshot(
+            job._progress = msgspec.structs.replace(
+                job._progress,
                 accepted=accepted,
                 completed=completed,
                 failed=failed,
