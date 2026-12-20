@@ -41,6 +41,11 @@ def export(
             "path_parameters": {"region_id": 10000002},
             "query_parameters": {"type_id": 34},
         },
+        "market-history-validation-failure.request.json": {
+            "operation_id": "GetMarketsRegionIdHistory",
+            "path_parameters": {"region_id": 10000002},
+            "query_parameters": {"type_id": "not-an-integer"},
+        },
         "character-attributes-authenticated.request.json": {
             "operation_id": "GetCharactersCharacterIdAttributes",
             "compatibility_date": "latest",

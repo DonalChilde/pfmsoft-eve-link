@@ -173,6 +173,22 @@ A request that uses parameters might look like:
 }
 ```
 
+The generated `market-history-validation-failure.request.json` intentionally uses
+`"not-an-integer"` for `type_id`. It is valid JSON and decodes into an EsiRequest,
+but `eve-link validate` must report a schema validation failure:
+
+```json
+{
+  "operation_id": "GetMarketsRegionIdHistory",
+  "path_parameters": {
+    "region_id": 10000002
+  },
+  "query_parameters": {
+    "type_id": "not-an-integer"
+  }
+}
+```
+
 and one that requires authentication would look like:
 
 ```json

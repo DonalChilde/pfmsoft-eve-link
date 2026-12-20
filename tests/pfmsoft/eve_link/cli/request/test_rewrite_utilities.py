@@ -42,6 +42,13 @@ def test_samples_export_rewrite_payloads(tmp_path: Path) -> None:
     assert names_post["operation_id"] == "PostUniverseNames"
     assert names_post["header_parameters"]["accept-language"] == "es"
     assert names_post["request_body"] == [34, 30000142]
+    invalid = json.loads(
+        (tmp_path / "market-history-validation-failure.request.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert invalid["operation_id"] == "GetMarketsRegionIdHistory"
+    assert invalid["query_parameters"]["type_id"] == "not-an-integer"
     batch = json.loads(
         (tmp_path / "market-history-three.request.json").read_text(encoding="utf-8")
     )
