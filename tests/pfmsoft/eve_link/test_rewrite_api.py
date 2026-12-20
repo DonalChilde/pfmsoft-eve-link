@@ -5028,6 +5028,47 @@ def test_facade_dispatches_only_declared_paginated_operations(
     asyncio.run(scenario())
 
 
+def test_facade_rejects_explicit_cursor_pagination(tmp_path: Path) -> None:
+    """A positive cursor contract fails instead of returning a partial response."""
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/items/": {
+                    "get": {
+                        "operationId": "GetItems",
+                        "x-pagination": "cursor",
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+
+    async def scenario() -> None:
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            schema_index=index,
+        )
+        result = await anext(
+            eve_link.run(EsiRequest(operation_id="GetItems")).results()
+        )
+
+        assert isinstance(result.result, EsiFailure)
+        assert result.result.error.code == "pagination_error"
+        assert "cursor" in result.result.error.message
+        assert transport.requests == []
+
+    asyncio.run(scenario())
+
+
 def test_pagination_failure_is_request_failure(tmp_path: Path) -> None:
     """Pagination exceptions remain per-request failures."""
 

@@ -23,7 +23,7 @@ type HttpMethod = Literal[
     "GET", "PUT", "POST", "DELETE", "OPTIONS", "HEAD", "PATCH", "TRACE"
 ]
 type ParameterLocation = Literal["path", "query", "header"]
-type PaginationMetadata = Literal["x-pages", "undetermined"]
+type PaginationMetadata = Literal["x-pages", "cursor", "from-id", "undetermined"]
 type FrozenJson = (
     str | int | float | bool | None | tuple[FrozenJson, ...] | Mapping[str, FrozenJson]
 )
@@ -174,6 +174,7 @@ class _Operation(msgspec.Struct):
     operation_id: str = msgspec.field(name="operationId")
     parameters: list[object] | msgspec.UnsetType = msgspec.UNSET
     responses: dict[str, object] | msgspec.UnsetType = msgspec.UNSET
+    pagination: object = msgspec.field(name="x-pagination", default=msgspec.UNSET)
     rate_limit: object = msgspec.field(name="x-rate-limit", default=msgspec.UNSET)
     request_body: dict[str, object] | msgspec.UnsetType = msgspec.field(
         name="requestBody",
@@ -308,14 +309,21 @@ def _parameters(
 
 
 def _pagination(
-    root: object, responses: dict[str, object] | msgspec.UnsetType
+    root: object,
+    responses: dict[str, object] | msgspec.UnsetType,
+    extension: object = msgspec.UNSET,
 ) -> PaginationMetadata:
+    explicit: PaginationMetadata | None = None
+    if not isinstance(extension, msgspec.UnsetType):
+        if extension not in {"cursor", "from-id"}:
+            raise SchemaIndexError("Invalid explicit pagination metadata")
+        explicit = cast(PaginationMetadata, extension)
     if isinstance(responses, msgspec.UnsetType) or "200" not in responses:
-        return "undetermined"
+        return explicit or "undetermined"
     try:
         response = resolve_reference_object(root, value=responses["200"])
         if "headers" not in response:
-            return "undetermined"
+            return explicit or "undetermined"
         headers = msgspec.convert(
             response["headers"], type=dict[str, object], strict=True
         )
@@ -325,10 +333,12 @@ def _pagination(
         if len(matches) > 1:
             raise SchemaIndexError("Duplicate X-Pages response headers")
         if not matches:
-            return "undetermined"
+            return explicit or "undetermined"
         resolve_reference_object(root, value=matches[0])
     except (msgspec.ValidationError, SchemaReferenceError) as exc:
         raise SchemaIndexError("Invalid pagination response metadata") from exc
+    if explicit is not None:
+        raise SchemaIndexError("Conflicting pagination metadata")
     return "x-pages"
 
 
@@ -427,7 +437,9 @@ def build_operation_index(schema: object) -> OperationIndex:
                 method=method,
                 path=path,
                 parameters=tuple(parameters.values()),
-                pagination=_pagination(snapshot, operation.responses),
+                pagination=_pagination(
+                    snapshot, operation.responses, operation.pagination
+                ),
                 rate_limit=_rate_limit(operation.rate_limit),
                 request_body_required=(
                     False

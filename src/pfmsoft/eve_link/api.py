@@ -1569,6 +1569,26 @@ class EveLink:
             selected_index is not None
             and selected_index.operations[operation_id].pagination == "x-pages"
         )
+        unsupported_pagination = (
+            selected_index.operations[operation_id].pagination
+            if selected_index is not None
+            and selected_index.operations[operation_id].pagination
+            not in {"x-pages", "undetermined"}
+            else None
+        )
+        if unsupported_pagination is not None:
+            return EsiResult(
+                input_index=input_index,
+                request=safe_request,
+                result=EsiFailure(
+                    error=EsiError(
+                        code="pagination_error",
+                        message=(
+                            f"Unsupported {unsupported_pagination} pagination strategy"
+                        ),
+                    )
+                ),
+            )
         uses_paginator = self._paginator is not None and (
             declared_paginated or selected_index is None
         )

@@ -202,6 +202,45 @@ def test_index_detects_x_pages_from_referenced_response() -> None:
     assert index.operations["GetOther"].pagination == "undetermined"
 
 
+def test_index_identifies_explicit_cursor_pagination() -> None:
+    """Positive x-pagination metadata is retained for explicit rejection."""
+    schema = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/items/": {
+                "get": {
+                    "operationId": "GetItems",
+                    "x-pagination": "cursor",
+                    "responses": {"200": {"description": "ok"}},
+                }
+            }
+        },
+    }
+
+    assert build_operation_index(schema).operations["GetItems"].pagination == "cursor"
+
+
+def test_index_rejects_unknown_explicit_pagination() -> None:
+    """Unknown positive pagination metadata cannot be treated as unpaged."""
+    schema = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/items/": {
+                "get": {
+                    "operationId": "GetItems",
+                    "x-pagination": "unknown",
+                    "responses": {"200": {"description": "ok"}},
+                }
+            }
+        },
+    }
+
+    with pytest.raises(SchemaIndexError, match="pagination"):
+        build_operation_index(schema)
+
+
 def test_index_does_not_infer_pagination_from_query_names_or_error_headers() -> None:
     """Unrecognized metadata is not evidence that an operation is unpaginated."""
     schema: dict[str, object] = {
