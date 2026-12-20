@@ -1,5 +1,20 @@
 # Making Requests Via the API
 
+## Rewrite job progress
+
+The rewrite `EveLink.run()` and `EveLink.validate()` methods return a job. Read
+`job.progress` for an immutable snapshot with `state`, `total`, `accepted`,
+`completed`, `failed`, `cancelled`, and `elapsed_seconds`. Failed and cancelled
+counts are included in completed; an individual failed request does not make the
+job itself fail.
+
+Single requests have a total of one. Sized inputs report their size at submission;
+avoid modifying them while the job runs. Unsized and async inputs have an unknown
+total (`None`) until successfully exhausted. Cancellation or an input failure may
+leave the total unknown. The final snapshot remains available after the job ends.
+
+The example below uses the legacy API and has not yet been updated for the rewrite.
+
 An example of using the API to make a request. This script can be found in the /examples directory, market_orders_env.py
 
 ```python
