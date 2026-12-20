@@ -378,6 +378,8 @@ class EveLinkJob:
         self._warning_420_seen = False
         self._warning_429_seen = False
         self._outcome_unknown = False
+        self._request_outcomes: dict[asyncio.Task[object], bool] = {}
+        self._pending_results: dict[asyncio.Task[EsiResult], EsiResult] = {}
         self._latest_schema_index: OperationIndex | None = None
 
     @property
@@ -390,6 +392,20 @@ class EveLinkJob:
             cumulative_rate_limit_wait_seconds=self._rate_limit_wait_seconds,
         )
 
+    def _set_request_outcome(
+        self, value: bool, *, task: asyncio.Task[object] | None = None
+    ) -> None:
+        current = task if task is not None else asyncio.current_task()
+        self._outcome_unknown = value
+        if current is not None:
+            self._request_outcomes[current] = value
+
+    def _request_outcome(self, *, task: asyncio.Task[object] | None = None) -> bool:
+        current = task if task is not None else asyncio.current_task()
+        if current is not None:
+            return self._request_outcomes.get(current, self._outcome_unknown)
+        return self._outcome_unknown
+
     async def cancel(self) -> None:
         """Request cancellation and wait for job cleanup."""
         if self._task is not None:
@@ -398,7 +414,12 @@ class EveLinkJob:
             await asyncio.gather(self._task, return_exceptions=True)
 
     async def _publish(self, result: EsiResult) -> None:
+        if self._closed:
+            return
         await self._result_slots.acquire()
+        if self._closed:
+            self._result_slots.release()
+            return
         self._queue.put_nowait(result)
 
     def _finish(self) -> None:
@@ -877,111 +898,129 @@ class EveLink:
         rate_limit_420_count = 0
         rate_limit_429_count = 0
         cumulative_wait = 0.0
-        in_flight_request: object | None = None
-        in_flight_index: int | None = None
-        pending_result: EsiResult | None = None
+        active: dict[asyncio.Task[EsiResult], tuple[object, int]] = {}
+        streamed = isinstance(input_value, AsyncIterable)
+
+        async def submitted_items() -> AsyncIterator[object]:
+            if isinstance(
+                input_value,
+                (EsiRequest, Mapping, DecodedRequest, InvalidRequestRecord),
+            ):
+                yield input_value
+            elif isinstance(input_value, AsyncIterable):
+                async for submitted in input_value:
+                    yield submitted
+            else:
+                for submitted in input_value:
+                    yield submitted
+
+        async def execute(submitted: object, input_index: int) -> EsiResult:
+            job._set_request_outcome(False)
+            try:
+                result = await self._execute_one(submitted, input_index, job=job)
+            except BlockingOperationCancelled as error:
+                job.error = EsiError(code="backend_error", message=str(error))
+                raise
+            current = asyncio.current_task()
+            assert current is not None
+            job._pending_results[current] = result
+            await publish_result(current, result)
+            return result
+
+        async def publish_result(
+            task: asyncio.Task[EsiResult],
+            result: EsiResult,
+        ) -> None:
+            nonlocal completed, failed
+            nonlocal rate_limit_420_count, rate_limit_429_count
+            if isinstance(result.result, EsiFailure):
+                status = result.result.error.http_status
+                if status == 420:
+                    rate_limit_420_count += 1
+                elif status == 429:
+                    rate_limit_429_count += 1
+            completed += 1
+            failed += isinstance(result.result, (EsiFailure, EsiInvalid))
+            job._progress = msgspec.structs.replace(
+                job._progress,
+                accepted=accepted,
+                completed=completed,
+                failed=failed,
+                rate_limit_420_count=rate_limit_420_count,
+                rate_limit_429_count=rate_limit_429_count,
+                cumulative_rate_limit_wait_seconds=cumulative_wait,
+            )
+            await job._publish(result)
+            job._pending_results.pop(task, None)
+            job._request_outcomes.pop(task, None)
+
+        async def drain_one() -> None:
+            done, _ = await asyncio.wait(active, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                active.pop(task)
+                task.result()
+
         try:
             await self._pin_job_schema(job)
-            if isinstance(
-                input_value, (EsiRequest, Mapping, DecodedRequest, InvalidRequestRecord)
-            ):
-                source = (input_value,)
-            elif isinstance(input_value, AsyncIterable):
-                source = input_value
-            else:
-                source = iter(input_value)
-
-            if isinstance(source, AsyncIterable):
-                iterator: AsyncIterator[object] = source.__aiter__()
-                async for submitted in iterator:
-                    input_index = accepted
-                    accepted += 1
-                    job._progress = msgspec.structs.replace(
-                        job._progress, accepted=accepted
-                    )
-                    in_flight_request = submitted
-                    in_flight_index = input_index
-                    job._outcome_unknown = False
-                    result = await self._execute_one(submitted, input_index, job=job)
-                    in_flight_request = None
-                    in_flight_index = None
-                    if isinstance(result.result, EsiFailure):
-                        status = result.result.error.http_status
-                        if status == 420:
-                            rate_limit_420_count += 1
-                        elif status == 429:
-                            rate_limit_429_count += 1
-                    pending_result = result
-                    completed += 1
-                    failed += isinstance(result.result, (EsiFailure, EsiInvalid))
-                    job._progress = msgspec.structs.replace(
-                        job._progress,
-                        accepted=accepted,
-                        completed=completed,
-                        failed=failed,
-                        rate_limit_420_count=rate_limit_420_count,
-                        rate_limit_429_count=rate_limit_429_count,
-                        cumulative_rate_limit_wait_seconds=cumulative_wait,
-                    )
-                    await job._publish(result)
-                    pending_result = None
-            else:
-                for submitted in source:
-                    input_index = accepted
-                    accepted += 1
-                    job._progress = msgspec.structs.replace(
-                        job._progress, accepted=accepted
-                    )
-                    in_flight_request = submitted
-                    in_flight_index = input_index
-                    job._outcome_unknown = False
-                    result = await self._execute_one(submitted, input_index, job=job)
-                    in_flight_request = None
-                    in_flight_index = None
-                    if isinstance(result.result, EsiFailure):
-                        status = result.result.error.http_status
-                        if status == 420:
-                            rate_limit_420_count += 1
-                        elif status == 429:
-                            rate_limit_429_count += 1
-                    pending_result = result
-                    completed += 1
-                    failed += isinstance(result.result, (EsiFailure, EsiInvalid))
-                    job._progress = msgspec.structs.replace(
-                        job._progress,
-                        accepted=accepted,
-                        completed=completed,
-                        failed=failed,
-                        rate_limit_420_count=rate_limit_420_count,
-                        rate_limit_429_count=rate_limit_429_count,
-                        cumulative_rate_limit_wait_seconds=cumulative_wait,
-                    )
-                    await job._publish(result)
-                    pending_result = None
+            async for submitted in submitted_items():
+                input_index = accepted
+                accepted += 1
+                job._progress = msgspec.structs.replace(
+                    job._progress, accepted=accepted
+                )
+                task = asyncio.create_task(execute(submitted, input_index))
+                active[task] = (submitted, input_index)
+                result_limit = max(1, queue.maxsize - 2)
+                submission_limit = min(
+                    self.settings.scheduler.max_in_flight, result_limit + 1
+                )
+                if streamed:
+                    submission_limit = 1
+                if len(active) >= submission_limit:
+                    await drain_one()
+            while active:
+                await drain_one()
         except asyncio.CancelledError as error:
             if isinstance(error, BlockingOperationCancelled):
                 job.error = EsiError(code="backend_error", message=str(error))
+            for task in active:
+                if not task.done():
+                    task.cancel()
+            results = await asyncio.gather(*active, return_exceptions=True)
             cancelled = 0
-            if pending_result is not None:
-                queue.put_nowait(pending_result)
-            elif in_flight_index is not None:
-                queue.put_nowait(
-                    EsiResult(
-                        input_index=in_flight_index,
-                        request=_cancelled_request(in_flight_request),
-                        result=EsiFailure(
-                            error=EsiError(
-                                code="cancelled",
-                                message="cancelled",
-                                outcome_unknown=True
-                                if job._outcome_unknown
-                                else msgspec.UNSET,
-                            )
-                        ),
+            for task, outcome in zip(active, results, strict=True):
+                submitted, input_index = active[task]
+                if isinstance(outcome, EsiResult):
+                    continue
+                pending = job._pending_results.pop(task, None)
+                if pending is not None:
+                    if not job._closed:
+                        queue.put_nowait(pending)
+                    job._request_outcomes.pop(task, None)
+                    continue
+                if isinstance(outcome, BlockingOperationCancelled):
+                    job.error = EsiError(code="backend_error", message=str(outcome))
+                if not job._closed:
+                    queue.put_nowait(
+                        EsiResult(
+                            input_index=input_index,
+                            request=_cancelled_request(submitted),
+                            result=EsiFailure(
+                                error=EsiError(
+                                    code="cancelled",
+                                    message="cancelled",
+                                    outcome_unknown=(
+                                        True
+                                        if job._request_outcome(task=task)
+                                        else msgspec.UNSET
+                                    ),
+                                )
+                            ),
+                        )
                     )
-                )
                 completed += 1
-                cancelled = 1
+                cancelled += 1
+                job._request_outcomes.pop(task, None)
             job._progress = msgspec.structs.replace(
                 job._progress,
                 accepted=accepted,
@@ -999,6 +1038,17 @@ class EveLink:
                 message=str(error) or error.__class__.__name__,
             )
             job.error = job_error
+            job._progress = msgspec.structs.replace(job._progress, state="failed")
+            await asyncio.sleep(0)
+            for task in active:
+                if not task.done():
+                    task.cancel()
+            outcomes = await asyncio.gather(*active, return_exceptions=True)
+            for task, _outcome in zip(active, outcomes, strict=True):
+                pending = job._pending_results.pop(task, None)
+                if pending is not None and not job._closed:
+                    queue.put_nowait(pending)
+                job._request_outcomes.pop(task, None)
         finally:
             job._finish()
 
@@ -1084,12 +1134,15 @@ class EveLink:
             async with self._request_slots:
                 await self._wait_for_request_start()
                 if job is not None:
-                    job._outcome_unknown = http_request.method not in {
-                        "GET",
-                        "HEAD",
-                        "OPTIONS",
-                        "TRACE",
-                    }
+                    job._set_request_outcome(
+                        http_request.method
+                        not in {
+                            "GET",
+                            "HEAD",
+                            "OPTIONS",
+                            "TRACE",
+                        }
+                    )
                 send = sender if sender is not None else self._transport.send
                 send_started = True
                 response = await send(http_request)
@@ -1107,7 +1160,7 @@ class EveLink:
             raise
         await self._invalidate_after_response(http_request, response.status)
         if job is not None:
-            job._outcome_unknown = False
+            job._set_request_outcome(False)
         if reservation is not None and self._rate_limit is not None:
             try:
                 await self._release_attempt(
@@ -1719,7 +1772,7 @@ class EveLink:
                         else msgspec.UNSET,
                         server_error=None if code == "http_error" else msgspec.UNSET,
                         outcome_unknown=True
-                        if job is not None and job._outcome_unknown
+                        if job is not None and job._request_outcome()
                         else msgspec.UNSET,
                     )
                 ),

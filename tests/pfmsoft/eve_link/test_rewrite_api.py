@@ -1073,6 +1073,54 @@ def test_facade_bounds_in_flight_requests_across_jobs(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_single_batch_executes_independent_requests_concurrently(
+    tmp_path: Path,
+) -> None:
+    """One job uses the shared concurrency limit without forcing input order."""
+
+    async def scenario() -> None:
+        release = asyncio.Event()
+        entered = asyncio.Event()
+
+        class BlockingTransport(_FakeTransport):
+            def __init__(self) -> None:
+                super().__init__()
+                self.active = 0
+                self.maximum = 0
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.active += 1
+                self.maximum = max(self.maximum, self.active)
+                if self.maximum == 2:
+                    entered.set()
+                await release.wait()
+                self.active -= 1
+                return await super().send(request)
+
+        transport = BlockingTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(max_in_flight=2, starts_per_minute=6000),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+        )
+        job = eve_link.run(
+            [EsiRequest(operation_id=f"Operation{index}") for index in range(4)]
+        )
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        await asyncio.sleep(0.02)
+        assert transport.maximum == 2
+        release.set()
+        results = [result async for result in job.results()]
+
+        assert sorted(result.input_index for result in results) == [0, 1, 2, 3]
+        assert all(isinstance(result.result, EsiSuccess) for result in results)
+
+    asyncio.run(scenario())
+
+
 def test_cancel_during_start_pacing_releases_unsent_reservation(
     tmp_path: Path,
 ) -> None:
@@ -2411,10 +2459,9 @@ def test_authorized_requests_do_not_share_public_or_other_character_cache(
         ]
         results = [result async for result in eve_link.run(requests).results()]
 
-        assert len(transport.requests) == 3
+        assert len(transport.requests) == 4
         assert len(cache.values) == 1
         assert all(isinstance(item.result, EsiSuccess) for item in results)
-        assert results[-1].result.cache_status == "hit"
 
     asyncio.run(scenario())
 
@@ -4287,15 +4334,16 @@ def test_facade_dispatches_only_declared_paginated_operations(
             ).results()
         ]
 
-        assert isinstance(results[0].result, EsiSuccess)
+        results_by_index = {result.input_index: result for result in results}
+        assert isinstance(results_by_index[0].result, EsiSuccess)
         assert len(transport.requests) == 1
         if configured:
-            assert isinstance(results[1].result, EsiSuccess)
-            assert results[1].result.data == [{"id": 1}, {"id": 2}]
+            assert isinstance(results_by_index[1].result, EsiSuccess)
+            assert results_by_index[1].result.data == [{"id": 1}, {"id": 2}]
             assert len(paginator.requests) == 1
         else:
-            assert isinstance(results[1].result, EsiFailure)
-            assert results[1].result.error.code == "pagination_error"
+            assert isinstance(results_by_index[1].result, EsiFailure)
+            assert results_by_index[1].result.error.code == "pagination_error"
 
     asyncio.run(scenario())
 

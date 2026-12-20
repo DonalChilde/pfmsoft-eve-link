@@ -2220,6 +2220,9 @@ Verified implemented and tested:
   configuration init/reset, and rewrite result envelopes;
 - facade run and validation jobs accept decoded records, preserving safe submitted
   objects and reporting record errors without stopping subsequent requests;
+- sized and synchronous `run` batch inputs execute within the scheduler's configured
+  concurrency bound and publish completed results out of order. Async input remains
+  sequential to preserve source/backpressure safety;
 - CLI run and validate use strict JSON/JSONL decoding, preserve single versus batch
   JSON output shape, and continue after invalid JSONL records; both commands stream
   selected or extension-identified JSON and JSONL input and require an explicit
