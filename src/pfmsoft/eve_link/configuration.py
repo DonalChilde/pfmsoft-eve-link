@@ -138,13 +138,14 @@ def get_settings(application_directory: str | Path | None = None) -> EveLinkSett
     directory = resolve_application_directory(application_directory)
     config_path = directory / "config.toml"
     try:
-        content = config_path.read_bytes()
+        config = toml_config.load_config(
+            config_path,
+            lambda value: msgspec.convert(value, type=_Config, strict=True),
+        )
     except FileNotFoundError:
         if config_path.is_symlink():
             raise
         config = _Config()
-    else:
-        config = msgspec.toml.decode(content, type=_Config)
 
     return _settings_from_config(directory, config)
 

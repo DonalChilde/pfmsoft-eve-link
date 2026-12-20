@@ -2473,7 +2473,7 @@ rewrite remain to be implemented.
   msgspec, stdlib JSON, and rewrite settings resolution.
 - [x] Add python-dotenv application-directory resolution and typed msgspec TOML
   settings, with explicit validation and documented precedence.
-- [ ] Reuse and adapt the provenance-tracked TOML configuration snippet for loading,
+- [x] Reuse and adapt the provenance-tracked TOML configuration snippet for loading,
   backup, initialization, replacement, and reset; preserve the stronger atomic
   no-clobber initialization and conflict-safe reset requirements.
 - [x] Expose the approved scheduler limits and logging verbosity in TOML while
