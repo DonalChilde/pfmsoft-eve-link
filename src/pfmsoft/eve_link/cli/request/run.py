@@ -34,6 +34,7 @@ from pfmsoft.eve_link.models import (
 )
 from pfmsoft.eve_link.pagination import XPagesCollector
 from pfmsoft.eve_link.protocols import AuthBackend
+from pfmsoft.eve_link.rate_limit import PersistentRateLimitState
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -153,7 +154,11 @@ def make_requests(
         transport = HttpTransportAdapter(
             user_agent=f"eve-link/{__version__} (https://github.com/DonalChilde/pfmsoft-eve-link)"
         )
+        rate_limit: PersistentRateLimitState | None = None
         try:
+            rate_limit = PersistentRateLimitState(
+                directory=settings.application_directory / "rate_limit"
+            )
             selection = await select_cli_schemas(
                 settings=settings,
                 transport=transport,
@@ -164,6 +169,7 @@ def make_requests(
                 settings=settings,
                 transport=transport,
                 auth=auth,
+                rate_limit=rate_limit,
                 schema_selection=selection,
                 paginator=XPagesCollector(
                     transport=transport,
@@ -173,7 +179,11 @@ def make_requests(
                 job = eve_link.run(requests)
                 return [result async for result in job.results()]
         finally:
-            await transport.close()
+            try:
+                if rate_limit is not None:
+                    await rate_limit.close()
+            finally:
+                await transport.close()
 
     stderr_console = Console(stderr=True)
     try:

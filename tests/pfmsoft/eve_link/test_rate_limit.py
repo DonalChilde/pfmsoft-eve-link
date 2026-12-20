@@ -55,6 +55,20 @@ def test_cooldown_blocks_until_deadline(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_invalid_backend_arguments_fail_explicitly(tmp_path: Path) -> None:
+    """The protocol boundary rejects invalid reservation and cooldown values."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate-limit")
+        with pytest.raises(RateLimitStateError, match="reservation"):
+            await state.release("not-a-reservation")
+        with pytest.raises(RateLimitStateError, match="timezone-aware"):
+            await state.set_cooldown(bucket="esi-test", deadline="not-a-date")
+        await state.close()
+
+    asyncio.run(scenario())
+
+
 def test_cross_process_reservations_are_serialized(tmp_path: Path) -> None:
     """Separate processes can write reservations to the same compatible cache."""
     ctx = multiprocessing.get_context("spawn")

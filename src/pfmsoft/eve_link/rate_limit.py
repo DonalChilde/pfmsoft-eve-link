@@ -130,9 +130,11 @@ class PersistentRateLimitState:
 
     async def release(
         self,
-        reservation: RateLimitReservation,
+        reservation: object,
     ) -> bool:
         """Release one reservation atomically."""
+        if not isinstance(reservation, RateLimitReservation):
+            raise RateLimitStateError("Invalid rate-limit reservation")
 
         def release_sync() -> bool:
             ledger_key = f"eve-link:rate-limit:ledger:{reservation.bucket}"
@@ -167,10 +169,10 @@ class PersistentRateLimitState:
         self,
         *,
         bucket: str,
-        deadline: datetime,
+        deadline: object,
     ) -> None:
         """Persist a UTC cooldown deadline."""
-        if deadline.utcoffset() is None:
+        if not isinstance(deadline, datetime) or deadline.utcoffset() is None:
             raise RateLimitStateError("Cooldown deadline must be timezone-aware")
         key = f"eve-link:rate-limit:cooldown:{bucket}"
         deadline = deadline.astimezone(UTC)

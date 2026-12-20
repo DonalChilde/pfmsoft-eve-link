@@ -1,8 +1,8 @@
 # Making Requests Via The CLI
 
-**Rewrite in progress:** `run` sends requests to ESI, but response caching and
-shared rate-limit admission are not yet wired into the CLI. Use it with care
-until these components are complete.
+**Rewrite in progress:** `run` sends requests to ESI. It records cooldowns for
+ordinary requests, but response caching, full shared rate-limit admission, and
+per-page cooldown handling are not complete. Use it with care.
 
 `run` and `validate` use cached schemas, refreshing the schema cache on first
 use. Supply `--schema PATH` to use a local OpenAPI schema, or

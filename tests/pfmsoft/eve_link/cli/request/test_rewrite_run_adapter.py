@@ -3,6 +3,7 @@
 import importlib
 import json
 import os
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 
@@ -103,6 +104,29 @@ def test_run_reports_transport_http_failure(
     assert result.exit_code == 1
     assert json.loads(result.stdout)["result"]["error"]["http_status"] == 400
     assert request_services.closed
+
+
+def test_run_persists_rate_limit_cooldown_between_invocations(
+    request_services: _NetworkTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A later CLI invocation does not send while a recorded cooldown is active."""
+
+    async def limited(request: HttpRequest) -> HttpResponse:
+        request_services.requests.append(request)
+        return HttpResponse(
+            status=429,
+            data={"error": "limited"},
+            retry_after=datetime.now(UTC) + timedelta(seconds=30),
+        )
+
+    monkeypatch.setattr(request_services, "send", limited)
+    first = runner.invoke(app, ["--quiet"], input='{"operation_id":"GetStatus"}')
+    second = runner.invoke(app, ["--quiet"], input='{"operation_id":"GetStatus"}')
+
+    assert first.exit_code == 1
+    assert second.exit_code == 1
+    assert len(request_services.requests) == 1
+    assert json.loads(second.stdout)["result"]["error"]["code"] == "rate_limit_error"
 
 
 def test_run_uses_auth_manager_settings_without_exposing_token(
