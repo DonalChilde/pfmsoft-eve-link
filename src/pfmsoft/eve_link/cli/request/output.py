@@ -13,6 +13,7 @@ import typer
 from pfmsoft.eve_link.api import EveLinkJob
 from pfmsoft.eve_link.errors import EveLinkJobError
 from pfmsoft.eve_link.models import EsiFailure, EsiInvalid, EsiResult
+from pfmsoft.eve_link.progress import ProgressSnapshot
 
 
 def report_warnings(result: EsiResult) -> None:
@@ -116,7 +117,7 @@ async def consume_results(
     job: EveLinkJob,
     *,
     writer: ResultWriter,
-    update_progress: Callable[[int], None] | None = None,
+    update_progress: Callable[[ProgressSnapshot], None] | None = None,
 ) -> ResultSummary:
     """Write results and drain accepted work after consumer cancellation."""
     summary = ResultSummary()
@@ -130,7 +131,7 @@ async def consume_results(
             summary.failed |= failed
             summary.valid_count += not failed
             if update_progress is not None:
-                update_progress(summary.count)
+                update_progress(job.progress)
 
     try:
         await drain()

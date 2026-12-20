@@ -2224,8 +2224,9 @@ Verified implemented and tested:
 - CLI run and validate stream completed results to stdout or privately staged files,
   cancel jobs on output errors, and publish finalized files atomically; on Ctrl-C,
   they drain accepted results, finalize writable output, and exit 130;
-- streamed execution updates terminal-only progress per result; both commands report
-  result warnings and failure summaries on stderr even in quiet mode;
+- streamed execution updates terminal-only progress from public job snapshots as
+  results arrive; both commands report result warnings and failure summaries on
+  stderr even in quiet mode;
 - job snapshots count accepted work immediately and completed results before output
   delivery, tracking failed and cancelled results separately within completed;
   snapshots also distinguish running, completed, cancelled, and failed jobs, with

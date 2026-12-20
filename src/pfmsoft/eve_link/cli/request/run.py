@@ -38,6 +38,7 @@ from pfmsoft.eve_link.cli.request.services import select_cli_schemas
 from pfmsoft.eve_link.http import HttpTransportAdapter
 from pfmsoft.eve_link.models import EsiAuthorization
 from pfmsoft.eve_link.pagination import XPagesCollector
+from pfmsoft.eve_link.progress import ProgressSnapshot
 from pfmsoft.eve_link.protocols import AuthBackend
 from pfmsoft.eve_link.rate_limit import PersistentRateLimitState
 from pfmsoft.eve_link.request_decoding import DecodedRequest, InvalidRequestRecord
@@ -136,7 +137,7 @@ def make_requests(
 
     async def execute(
         stream: TextIO,
-        update_progress: Callable[[int], None] | None = None,
+        update_progress: Callable[[ProgressSnapshot], None] | None = None,
     ) -> ResultSummary:
         async with AsyncExitStack() as stack:
             if selected_input_format == "json":
@@ -243,8 +244,10 @@ def make_requests(
                     summary = asyncio.run(
                         execute(
                             stream,
-                            update_progress=lambda count: progress.update(
-                                task, completed=count
+                            update_progress=lambda snapshot: progress.update(
+                                task,
+                                completed=snapshot.completed,
+                                total=snapshot.total,
                             ),
                         )
                     )

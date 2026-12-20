@@ -16,7 +16,51 @@ from pfmsoft.eve_link.configuration import (
     SchedulerSettings,
 )
 from pfmsoft.eve_link.models import EsiRequest, EsiResult
+from pfmsoft.eve_link.progress import ProgressSnapshot
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
+
+
+def test_result_progress_uses_job_snapshot(tmp_path: Path) -> None:
+    """CLI progress reflects job completion rather than delivery count."""
+
+    async def scenario() -> None:
+        finished = asyncio.Event()
+
+        class Transport:
+            calls = 0
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.calls += 1
+                if self.calls == 2:
+                    finished.set()
+                return HttpResponse(status=200, data=None)
+
+            async def close(self) -> None:
+                pass
+
+        settings = EveLinkSettings(
+            application_directory=tmp_path,
+            scheduler=SchedulerSettings(),
+            logging=LoggingSettings(),
+        )
+        async with EveLink(settings=settings, transport=Transport()) as eve_link:
+            job = eve_link.run(
+                [EsiRequest(operation_id="a"), EsiRequest(operation_id="b")]
+            )
+            await asyncio.wait_for(finished.wait(), timeout=1)
+            assert job.progress.completed == 2
+            snapshots: list[ProgressSnapshot] = []
+            writer = output.ResultWriter(
+                stream=io.StringIO(), output_format="jsonl", is_batch=True, indent=None
+            )
+            async with job:
+                await output.consume_results(
+                    job, writer=writer, update_progress=snapshots.append
+                )
+            assert [snapshot.completed for snapshot in snapshots] == [2, 2]
+            assert [snapshot.total for snapshot in snapshots] == [2, 2]
+
+    asyncio.run(scenario())
 
 
 def test_cancelled_consumer_drains_completed_and_cancelled_results(
