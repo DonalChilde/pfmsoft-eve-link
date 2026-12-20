@@ -1,5 +1,14 @@
 # Making Requests Via The CLI
 
+**Rewrite in progress:** `run` currently uses a synthetic transport and does not
+send requests to ESI. Do not rely on its results as live responses.
+
+`validate` uses the public validation API and cached schemas, refreshing the
+schema cache on first use. Supply `--schema PATH` to validate against a local
+OpenAPI schema, or `--date YYYY-MM-DD` to restrict the batch to one cached
+compatibility date. Without either option, each request selects its own date,
+defaulting to the latest cached schema.
+
 To make a single request, you might run
 ```bash
 eve-link run --from ./status.request.json

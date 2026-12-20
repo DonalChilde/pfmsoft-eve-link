@@ -4,7 +4,6 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import cast
 
 import typer
 
@@ -91,5 +90,9 @@ def get_eve_link_settings_from_context(ctx: typer.Context) -> EveLinkSettings:
     Returns:
         The Eve ESI Link settings.
     """
-    settings = cast(EveLinkSettings, ctx.obj.get(SETTINGS_KEY))
+    if not isinstance(ctx.obj, dict):
+        raise ValueError("EveLink settings are missing from the CLI context")
+    settings = ctx.obj.get(SETTINGS_KEY)
+    if not isinstance(settings, EveLinkSettings):
+        raise ValueError("EveLink settings are missing or invalid in the CLI context")
     return settings

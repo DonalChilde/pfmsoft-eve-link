@@ -2193,6 +2193,7 @@ Verified implemented and tested:
   bounded retry budgets, and Monolith-route fallback;
 - JSON/JSONL parsing components, sample generation, direct schema commands,
   configuration init/reset, and rewrite result envelopes;
+- CLI `validate` calls the public facade using cached or explicitly supplied schemas;
 - recursive server-error redaction and runtime header/body request construction.
 
 Verified package state:
@@ -2216,8 +2217,8 @@ Remaining implementation priorities:
 - implement rate-limit admission and usage accounting against the persistent
   ledger; atomic reservation storage alone does not enforce a capacity;
 - complete multi-batch CLI output and Ctrl-C broken-pipe integration tests;
-- replace the CLI's synthetic transport and hard-coded schema with actual configured
-  backends and schema selection; `validate` must call the public validation facade;
+- replace the CLI `run` command's synthetic transport and hard-coded schema with
+  actual configured backends and schema selection;
 - integrate strict JSON framing into both CLI commands and stream input and output;
 - complete facade cache freshness handling, conditional revalidation, and
   invalidation fences; freshness metadata diagnostics remain incomplete;
@@ -2263,8 +2264,8 @@ is authoritative for later rewrite work until a phase updates the implementation
   `eve-link config init/reset`, direct `eve-link schema list/check/refresh/doc/
   export/changelog`, and `eve-link version` without settings output.
 - **Critical gap:** `run` uses a synthetic transport and a hard-coded test schema;
-  it does not send ESI requests. `validate` also uses the hard-coded schema and
-  bypasses `EveLink.validate(...)`. Neither command honors schema selection yet.
+  it does not send ESI requests or honor schema selection yet. `validate` now uses
+  the public facade and cached or explicitly supplied schema selection.
 - **Implemented partially:** both commands accept stdin/stdout, JSON arrays and
   JSONL, format overrides, and file destinations with owner-only atomic publication
   and input-alias protection. They currently buffer and parse whole inputs and

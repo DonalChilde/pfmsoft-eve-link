@@ -102,3 +102,14 @@ def test_get_eve_link_settings_from_context_returns_stored_settings(
     ctx = SimpleNamespace(obj={SETTINGS_KEY: settings})
 
     assert helpers.get_eve_link_settings_from_context(ctx) is settings
+
+
+@pytest.mark.parametrize("obj", [None, {}, {SETTINGS_KEY: "invalid"}])
+def test_get_eve_link_settings_from_context_rejects_invalid_settings(
+    obj: object,
+) -> None:
+    """Embedded commands report missing or invalid settings explicitly."""
+    ctx = SimpleNamespace(obj=obj)
+
+    with pytest.raises(ValueError, match="settings"):
+        helpers.get_eve_link_settings_from_context(ctx)

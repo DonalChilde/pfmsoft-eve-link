@@ -1,5 +1,6 @@
 """Rewrite validate command adapter."""
 
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -8,10 +9,16 @@ from typing import Annotated, Literal
 import msgspec
 import typer
 
-from pfmsoft.eve_link.cli.helpers import check_output_destination, write_output_file
-from pfmsoft.eve_link.models import EsiInvalid, EsiRequest, EsiValid
-from pfmsoft.eve_link.schema.operation_index import build_operation_index
-from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
+from pfmsoft.eve_link import __version__
+from pfmsoft.eve_link.api import EveLink
+from pfmsoft.eve_link.cli.helpers import (
+    check_output_destination,
+    get_eve_link_settings_from_context,
+    write_output_file,
+)
+from pfmsoft.eve_link.cli.request.services import select_cli_schemas
+from pfmsoft.eve_link.http import HttpTransportAdapter
+from pfmsoft.eve_link.models import EsiInvalid, EsiRequest, EsiResult
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -41,29 +48,6 @@ def _parse_requests(
         payload = json.loads(text)
         payloads = payload if isinstance(payload, list) else [payload]
     return [msgspec.convert(payload, type=EsiRequest) for payload in payloads]
-
-
-def _schema_index() -> object:
-    return build_operation_index(
-        {
-            "openapi": "3.1.0",
-            "info": {"version": "2026-11-19"},
-            "paths": {
-                "/status/": {
-                    "get": {
-                        "operationId": "GetStatus",
-                        "responses": {"200": {"description": "ok"}},
-                    }
-                },
-                "/markets/status": {
-                    "get": {
-                        "operationId": "GetMarketsRegionIdHistory",
-                        "responses": {"200": {"description": "ok"}},
-                    }
-                },
-            },
-        }
-    )
 
 
 @app.command(name="validate")
@@ -103,7 +87,6 @@ def validate_requests(
     ] = None,
 ) -> None:
     """Validate one or more rewrite requests without executing them."""
-    del ctx
     if schema_file is not None and compatibility_date is not None:
         typer.echo("--schema and --date are mutually exclusive.", err=True)
         raise typer.Exit(code=1)
@@ -131,20 +114,38 @@ def validate_requests(
         typer.echo(f"Unable to read request input: {error}", err=True)
         raise typer.Exit(code=1) from error
 
-    index = _schema_index()
-    results = []
-    for input_index, request in enumerate(requests):
-        errors = validate_request_parameters(request, index=index)
-        result = EsiInvalid(errors=errors) if errors else EsiValid()
-        results.append(
-            {
-                "input_index": input_index,
-                "request": msgspec.to_builtins(request),
-                "result": msgspec.to_builtins(result),
-            }
+    async def execute() -> list[EsiResult]:
+        settings = get_eve_link_settings_from_context(ctx)
+        transport = HttpTransportAdapter(
+            user_agent=f"eve-link/{__version__} (https://github.com/DonalChilde/pfmsoft-eve-link)"
         )
+        try:
+            selection = await select_cli_schemas(
+                settings=settings,
+                transport=transport,
+                schema_file=schema_file,
+                compatibility_date=compatibility_date,
+            )
+            async with EveLink(
+                settings=settings,
+                transport=transport,
+                schema_selection=selection,
+            ) as eve_link:
+                job = eve_link.validate(requests)
+                return [result async for result in job.results()]
+        finally:
+            await transport.close()
 
-    has_failure = any(record["result"]["status"] == "invalid" for record in results)
+    try:
+        validation_results = asyncio.run(execute())
+    except Exception as error:
+        typer.echo(f"Unable to validate requests: {error}", err=True)
+        raise typer.Exit(code=1) from error
+
+    results = [msgspec.to_builtins(result) for result in validation_results]
+    has_failure = any(
+        isinstance(item.result, EsiInvalid) for item in validation_results
+    )
     selected_output_format = output_format
     if selected_output_format is None:
         if file_out.suffix.lower() == ".jsonl":
@@ -179,7 +180,9 @@ def validate_requests(
             typer.echo(f"Unable to write result: {error}", err=True)
             raise typer.Exit(code=1) from error
     if not quiet:
-        valid_count = sum(record["result"]["status"] == "valid" for record in results)
+        valid_count = len(validation_results) - sum(
+            isinstance(item.result, EsiInvalid) for item in validation_results
+        )
         typer.echo(
             f"Validated {valid_count} request(s) successfully.",
             err=True,

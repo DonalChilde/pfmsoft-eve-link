@@ -13,6 +13,10 @@ class SchemaProviderError(EveLinkError):
     """Report schema discovery or initialization failure."""
 
 
+class SchemaCacheEmptyError(SchemaProviderError):
+    """Report that schema initialization requires a first refresh."""
+
+
 class SchemaProvider:
     """Load cached schemas and refresh them through protocol HTTP."""
 
@@ -36,7 +40,7 @@ class SchemaProvider:
         entries = self._manager.list_entries()
         available = tuple(entry.compatibility_date for entry in entries)
         if not available:
-            raise SchemaProviderError(
+            raise SchemaCacheEmptyError(
                 "No cached schema compatibility dates are available"
             )
 

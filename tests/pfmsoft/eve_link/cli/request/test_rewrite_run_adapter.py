@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 
 from pfmsoft.eve_link.cli.request.run import app
 from pfmsoft.eve_link.cli.request.validate import app as validate_app
+from pfmsoft.eve_link.configuration import SETTINGS_KEY, EveLinkSettings
 
 runner = CliRunner()
 
@@ -171,7 +172,10 @@ def test_output_refuses_to_replace_input_even_with_overwrite(
 
 @pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
 def test_output_no_clobber_is_atomic_when_destination_appears(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: typer.Typer
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command: typer.Typer,
+    cli_settings: EveLinkSettings,
 ) -> None:
     """A competing destination created at publication is never overwritten."""
     destination = tmp_path / "result.json"
@@ -188,6 +192,7 @@ def test_output_no_clobber_is_atomic_when_destination_appears(
         command,
         ["--quiet", "--from", "-", "--to", str(destination)],
         input='{"operation_id":"GetStatus"}',
+        obj={SETTINGS_KEY: cli_settings},
     )
 
     assert result.exit_code != 0
@@ -230,7 +235,7 @@ def test_existing_destination_is_rejected_before_reading_input(
 @pytest.mark.skipif(os.name != "posix", reason="POSIX output permissions")
 @pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
 def test_output_permissions_remain_owner_only_with_overwrite(
-    tmp_path: Path, command: typer.Typer
+    tmp_path: Path, command: typer.Typer, cli_settings: EveLinkSettings
 ) -> None:
     """Published output never inherits broader destination permissions."""
     destination = tmp_path / "result.json"
@@ -241,6 +246,7 @@ def test_output_permissions_remain_owner_only_with_overwrite(
         command,
         ["--quiet", "--to", str(destination), "--overwrite"],
         input='{"operation_id":"GetStatus"}',
+        obj={SETTINGS_KEY: cli_settings},
     )
 
     assert result.exit_code == 0
@@ -250,7 +256,10 @@ def test_output_permissions_remain_owner_only_with_overwrite(
 @pytest.mark.skipif(os.name != "posix", reason="POSIX staging hook")
 @pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
 def test_output_rechecks_input_alias_before_publication(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: typer.Typer
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command: typer.Typer,
+    cli_settings: EveLinkSettings,
 ) -> None:
     """A destination made into an input hard link during staging is rejected."""
     source = tmp_path / "input.json"
@@ -267,6 +276,7 @@ def test_output_rechecks_input_alias_before_publication(
     result = runner.invoke(
         command,
         ["--quiet", "--from", str(source), "--to", str(destination), "--overwrite"],
+        obj={SETTINGS_KEY: cli_settings},
     )
 
     assert result.exit_code != 0
