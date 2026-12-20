@@ -17,7 +17,11 @@ from pfmsoft.eve_link.cli.helpers import (
 from pfmsoft.eve_link.cli.request.input import parse_requests as _parse_requests
 from pfmsoft.eve_link.cli.request.input import read_input as _read_input
 from pfmsoft.eve_link.cli.request.input import stream_jsonl_requests
-from pfmsoft.eve_link.cli.request.output import ResultWriter, select_output_format
+from pfmsoft.eve_link.cli.request.output import (
+    ResultWriter,
+    report_warnings,
+    select_output_format,
+)
 from pfmsoft.eve_link.cli.request.services import select_cli_schemas
 from pfmsoft.eve_link.errors import EveLinkJobError
 from pfmsoft.eve_link.http import HttpTransportAdapter
@@ -121,6 +125,7 @@ def validate_requests(
                     try:
                         async for result in job.results():
                             writer.write(result)
+                            report_warnings(result)
                             result_count += 1
                             failed = isinstance(result.result, (EsiFailure, EsiInvalid))
                             has_failure |= failed

@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import pytest
 import typer
@@ -22,7 +23,7 @@ import pfmsoft.eve_link.cli.request.run as run_command
 from pfmsoft.eve_link.cli.request.run import app
 from pfmsoft.eve_link.cli.request.validate import app as validate_app
 from pfmsoft.eve_link.configuration import SETTINGS_KEY, EveLinkSettings
-from pfmsoft.eve_link.models import EsiResult
+from pfmsoft.eve_link.models import EsiResult, EsiWarning
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 from pfmsoft.eve_link.request_decoding import (
     DecodedRequest,
@@ -685,6 +686,27 @@ def test_run_adapter_debug_keeps_full_envelope_on_stdout(tmp_path: Path) -> None
     assert record["result"]["status"] == "success"
     assert "data" in record["result"]
     assert result.stderr == ""
+
+
+@pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
+def test_cli_reports_result_warnings_even_when_quiet(
+    command: typer.Typer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Warnings remain in result envelopes and are also reported on stderr."""
+    method = "_execute_one" if command is app else "_validate_one"
+    original = getattr(run_command.EveLink, method)
+
+    async def with_warning(*args: Any, **kwargs: Any) -> EsiResult:
+        result = await original(*args, **kwargs)
+        result.warnings = [EsiWarning(code="example", message="warning detail")]
+        return result
+
+    monkeypatch.setattr(run_command.EveLink, method, with_warning)
+    result = runner.invoke(command, ["--quiet"], input='{"operation_id":"GetStatus"}')
+
+    assert result.exit_code == 0, result.stderr
+    assert "warning detail" in result.stderr
+    assert json.loads(result.stdout)["warnings"][0]["code"] == "example"
 
 
 def test_run_adapter_progress_is_not_structured_stdout(tmp_path: Path) -> None:

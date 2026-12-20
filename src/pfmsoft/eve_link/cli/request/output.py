@@ -5,8 +5,16 @@ from pathlib import Path
 from typing import Literal, TextIO
 
 import msgspec
+import typer
 
 from pfmsoft.eve_link.models import EsiResult
+
+
+def report_warnings(result: EsiResult) -> None:
+    """Report each result warning on stderr, including in quiet mode."""
+    if isinstance(result.warnings, list):
+        for warning in result.warnings:
+            typer.echo(f"Warning [{warning.code}]: {warning.message}", err=True)
 
 
 def select_output_format(
