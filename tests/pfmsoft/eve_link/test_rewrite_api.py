@@ -82,8 +82,14 @@ class _FakeRateLimit:
         self.reserved.append((bucket, cost))
         return reservation
 
-    async def release(self, reservation: object, *, used: int | None = None) -> bool:
-        self.released.append((reservation, used))
+    async def release(
+        self,
+        reservation: object,
+        *,
+        used: int | None = None,
+        remaining: object | None = None,
+    ) -> bool:
+        self.released.append((reservation, used, remaining))
         return True
 
     async def set_cooldown(self, *, bucket: str, deadline: object) -> None:
@@ -280,7 +286,11 @@ def test_rate_limit_release_failure_does_not_retry_received_request(
     async def scenario() -> None:
         class FailingRelease(_FakeRateLimit):
             async def release(
-                self, reservation: object, *, used: int | None = None
+                self,
+                reservation: object,
+                *,
+                used: int | None = None,
+                remaining: object | None = None,
             ) -> bool:
                 if release_result == "raise":
                     raise OSError("reservation store unavailable")
@@ -394,7 +404,11 @@ def test_rate_limit_cooldown_survives_reservation_release_failure(
 
         class FailingRelease(_FakeRateLimit):
             async def release(
-                self, reservation: object, *, used: int | None = None
+                self,
+                reservation: object,
+                *,
+                used: int | None = None,
+                remaining: object | None = None,
             ) -> bool:
                 raise OSError("reservation store unavailable")
 
@@ -1017,6 +1031,45 @@ def test_schema_rate_limit_configures_group_admission(tmp_path: Path) -> None:
         ]
         assert rate_limit.reserved == [("esi:group:market:public", 5)]
         assert rate_limit.released[0][1] == 2
+
+    asyncio.run(scenario())
+
+
+def test_response_rate_limit_headers_are_reconciled(tmp_path: Path) -> None:
+    """Reported token use and remaining capacity accompany reservation release."""
+
+    async def scenario() -> None:
+        class HeaderTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=200,
+                    data={"ok": True},
+                    headers={
+                        "x-ratelimit-used": "1",
+                        "X-Ratelimit-Remaining": "42",
+                    },
+                )
+
+        rate_limit = _FakeRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=HeaderTransport(),
+            rate_limit=rate_limit,
+        )
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ]
+
+        assert isinstance(results[0].result, EsiSuccess)
+        assert rate_limit.released[0][1:] == (1, 42)
 
     asyncio.run(scenario())
 

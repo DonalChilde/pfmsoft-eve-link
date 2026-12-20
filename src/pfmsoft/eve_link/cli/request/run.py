@@ -99,8 +99,16 @@ class _LazyCliRateLimit:
     async def reserve(self, *, bucket: str, cost: int) -> object:
         return await self._get_state().reserve(bucket=bucket, cost=cost)
 
-    async def release(self, reservation: object, *, used: int | None = None) -> bool:
-        return await self._get_state().release(reservation, used=used)
+    async def release(
+        self,
+        reservation: object,
+        *,
+        used: int | None = None,
+        remaining: object | None = None,
+    ) -> bool:
+        return await self._get_state().release(
+            reservation, used=used, remaining=remaining
+        )
 
     async def set_cooldown(self, *, bucket: str, deadline: object) -> None:
         await self._get_state().set_cooldown(bucket=bucket, deadline=deadline)

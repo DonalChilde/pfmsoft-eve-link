@@ -130,6 +130,21 @@ def _validated_policy(value: object, *, bucket: str) -> tuple[int, float]:
     return value[0], float(value[1])
 
 
+def _validated_remaining(value: object, *, bucket: str) -> tuple[datetime, int]:
+    if (
+        not isinstance(value, (list, tuple))
+        or len(value) != 2
+        or not isinstance(value[0], str)
+        or type(value[1]) is not int
+        or value[1] < 0
+    ):
+        raise RateLimitStateError(f"Invalid remaining observation for '{bucket}'")
+    observed_at = _validated_datetime(
+        value[0], label=f"remaining observation for '{bucket}'"
+    )
+    return observed_at, value[1]
+
+
 def _store_expiry(
     *,
     reservations: dict[str, tuple[str, int]],
@@ -259,6 +274,7 @@ class PersistentRateLimitState:
             ledger_key = f"eve-link:rate-limit:ledger:{bucket}"
             policy_key = f"eve-link:rate-limit:policy:{bucket}"
             usage_key = f"eve-link:rate-limit:usage:{bucket}"
+            remaining_key = f"eve-link:rate-limit:remaining:{bucket}"
             deadline: datetime | None = None
             with self._cache.transact():
                 now = datetime.now(UTC)
@@ -314,7 +330,36 @@ class PersistentRateLimitState:
                     consumed = sum(item[1] for item in usage) + sum(
                         item[1] for item in reservations.values()
                     )
-                    if consumed + cost > usable:
+                    observation_value = self._cache.get(remaining_key, None)
+                    observation = (
+                        None
+                        if observation_value is None
+                        else _validated_remaining(observation_value, bucket=bucket)
+                    )
+                    observation_limit = usable
+                    observation_since = None
+                    if observation is not None:
+                        observation_since, remaining = observation
+                        if observation_since + timedelta(seconds=window_seconds) <= now:
+                            observation = None
+                            self._cache.delete(remaining_key)
+                        else:
+                            later_usage = sum(
+                                item[1]
+                                for item in usage
+                                if _validated_datetime(
+                                    item[0],
+                                    label=f"usage ledger for '{bucket}'",
+                                )
+                                >= observation_since
+                            )
+                            observation_limit = max(
+                                0,
+                                remaining
+                                - later_usage
+                                - sum(item[1] for item in reservations.values()),
+                            )
+                    if consumed + cost > usable or cost > observation_limit:
                         candidates = [
                             _validated_datetime(
                                 item[0], label=f"usage ledger for '{bucket}'"
@@ -329,6 +374,10 @@ class PersistentRateLimitState:
                             )
                             for item in reservations.values()
                         )
+                        if observation_since is not None and observation is not None:
+                            candidates.append(
+                                observation_since + timedelta(seconds=window_seconds)
+                            )
                         available_at = min(candidates) if candidates else now
                         raise RateLimitCapacityError(
                             f"Rate-limit capacity unavailable for '{bucket}'",
@@ -390,6 +439,7 @@ class PersistentRateLimitState:
         reservation: object,
         *,
         used: int | None = None,
+        remaining: object | None = None,
     ) -> bool:
         """Release one reservation and reconcile its reported token use."""
         if not isinstance(reservation, RateLimitReservation):
@@ -398,6 +448,10 @@ class PersistentRateLimitState:
             used = reservation.cost
         if type(used) is not int or used < 0:
             raise RateLimitStateError("Rate-limit usage cost must be nonnegative")
+        if remaining is not None and (type(remaining) is not int or remaining < 0):
+            raise RateLimitStateError(
+                "Rate-limit remaining capacity must be a nonnegative integer"
+            )
 
         def release_sync() -> bool:
             ledger_key = f"eve-link:rate-limit:ledger:{reservation.bucket}"
@@ -432,6 +486,17 @@ class PersistentRateLimitState:
                             1
                         ]
                     )
+                    if remaining is not None:
+                        if window_seconds is None:
+                            raise RateLimitStateError(
+                                f"No bucket limit for remaining observation "
+                                f"'{reservation.bucket}'"
+                            )
+                        self._cache.set(
+                            f"eve-link:rate-limit:remaining:{reservation.bucket}",
+                            (now.isoformat(), remaining),
+                            expire=window_seconds,
+                        )
                     if window_seconds is not None:
                         usage = [
                             item

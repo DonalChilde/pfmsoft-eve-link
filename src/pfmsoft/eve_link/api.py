@@ -102,6 +102,16 @@ def _response_token_cost(status: int) -> int:
     return 2
 
 
+def _header_integer(headers: dict[str, str], *, name: str) -> int | None:
+    value = next(
+        (value for header, value in headers.items() if header.casefold() == name),
+        None,
+    )
+    if value is None or not value.isascii() or not value.isdecimal():
+        return None
+    return int(value)
+
+
 def _cancelled_request(submitted: object) -> dict[str, object] | None:
     if isinstance(submitted, (DecodedRequest, InvalidRequestRecord)):
         if submitted.submitted is None:
@@ -1013,7 +1023,7 @@ class EveLink:
             job._outcome_unknown = False
         if reservation is not None and self._rate_limit is not None:
             try:
-                await self._release_attempt(reservation, status=response.status)
+                await self._release_attempt(reservation, response=response)
             except RateLimitOperationError as release_error:
                 if response.status in (420, 429):
                     try:
@@ -1053,25 +1063,31 @@ class EveLink:
             raise RateLimitOperationError("Rate-limit backend returned no reservation")
         return reservation
 
-    async def _release_attempt(self, reservation: object, *, status: int) -> None:
+    async def _release_attempt(
+        self, reservation: object, *, response: HttpResponse
+    ) -> None:
         rate_limit = self._rate_limit
         if rate_limit is None:
             raise RateLimitOperationError(
-                "No rate-limit backend is configured", http_status=status
+                "No rate-limit backend is configured", http_status=response.status
             )
+        used = _header_integer(response.headers, name="x-ratelimit-used")
+        remaining = _header_integer(response.headers, name="x-ratelimit-remaining")
         try:
             released = await rate_limit.release(
-                reservation, used=_response_token_cost(status)
+                reservation,
+                used=(_response_token_cost(response.status) if used is None else used),
+                remaining=remaining,
             )
         except Exception as error:
             raise RateLimitOperationError(
                 f"Unable to release rate-limit reservation: {error}",
-                http_status=status,
+                http_status=response.status,
             ) from error
         if not released:
             raise RateLimitOperationError(
                 "Rate-limit reservation was missing during release",
-                http_status=status,
+                http_status=response.status,
             )
 
     async def _persist_response_cooldown(
@@ -1449,9 +1465,7 @@ class EveLink:
                             reservation = await self._reserve_attempt(bucket, job=job)
                         response = await self._paginator.collect(http_request)
                         if reservation is not None and self._rate_limit is not None:
-                            await self._release_attempt(
-                                reservation, status=response.status
-                            )
+                            await self._release_attempt(reservation, response=response)
                 else:
                     response = await self._send_with_retries(
                         http_request=conditional_request,

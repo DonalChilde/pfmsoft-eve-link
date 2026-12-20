@@ -129,7 +129,13 @@ class RateLimitBackend(Protocol):
     async def reserve(self, *, bucket: str, cost: int) -> object:
         """Atomically check applicable cooldowns and reserve bucket capacity."""
 
-    async def release(self, reservation: object, *, used: int | None = None) -> bool:
+    async def release(
+        self,
+        reservation: object,
+        *,
+        used: int | None = None,
+        remaining: object | None = None,
+    ) -> bool:
         """Release an existing reservation."""
 
     async def set_cooldown(self, *, bucket: str, deadline: object) -> None:

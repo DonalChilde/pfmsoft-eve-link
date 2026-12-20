@@ -82,6 +82,42 @@ def test_bucket_capacity_is_shared_between_handles(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_server_remaining_constrains_subsequent_reservations(tmp_path: Path) -> None:
+    """A valid remaining-token observation caps later local admission."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        await state.configure_bucket(
+            bucket="esi-test",
+            max_tokens=10,
+            window=timedelta(minutes=15),
+        )
+        reservation = await state.reserve(bucket="esi-test", cost=5)
+        assert await state.release(reservation, used=2, remaining=3)
+        assert await state.release(await state.reserve(bucket="esi-test", cost=3))
+        with pytest.raises(RateLimitCapacityError, match="capacity"):
+            await state.reserve(bucket="esi-test", cost=1)
+        await state.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("remaining", [-1, True, 1.5, "3"])
+def test_invalid_server_remaining_fails_closed(
+    tmp_path: Path, remaining: object
+) -> None:
+    """Malformed response observations cannot be stored as valid capacity."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        reservation = await state.reserve(bucket="esi-test", cost=1)
+        with pytest.raises(RateLimitStateError, match="remaining"):
+            await state.release(reservation, remaining=remaining)
+        await state.close()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize(
     ("max_tokens", "window"),
     [
