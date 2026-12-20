@@ -42,13 +42,12 @@ No unresolved decisions are currently identified.
   `toml_config.py` snippet and whether eve-auth should adopt its naming convention;
   [eve-auth#22](https://github.com/DonalChilde/pfmsoft-eve-auth-manager/issues/22)
   tracks the separate eve-auth naming question. Neither follow-up blocks eve-link.
-- **Pagination beyond X-Pages:** X-Pages is the only required initial strategy.
-  For each future cursor, streaming, or endpoint-specific strategy, decide whether
-  results are complete or partial, how continuation state affects keys, which
-  validators and expiry apply, and how changed pages or interrupted traversal work.
-  The proposed cursor and `from_id` contract is recorded under
-  [Future pagination strategies](#future-pagination-strategies); it is not approved
-  or implemented.
+- **Pagination beyond X-Pages:** X-Pages is the only implemented strategy. Accept
+  cursor and `from_id` requests after adding their execution contracts, but bypass
+  caching for those schemes until opaque continuation, invalidation, and snapshot
+  behavior are better understood. The approved execution contract is recorded under
+  [Future pagination strategies](#future-pagination-strategies); implementation
+  remains deferred.
 - **Disk-backed request spooling:** Keep bounded in-memory lookahead for the initial
   rewrite. Reconsider a bounded disk-backed spool only if future measurements show
   that delayed requests behind blocked buckets warrant its added complexity.
@@ -1452,12 +1451,12 @@ a download.
 
 #### Future pagination strategies
 
-##### Proposed cursor and `from_id` behavior
+##### Approved cursor and `from_id` execution behavior
 
-This section is a **proposal only**. X-Pages remains the implemented strategy.
-Positive cursor metadata is currently rejected, and runtime request validation does
-not infer `from_id` pagination from a parameter name. The following behavior is
-intended to provide a concrete design for later implementation:
+X-Pages remains the only implemented and cached strategy. Positive cursor metadata
+is currently rejected, and runtime request validation does not infer `from_id`
+pagination from a parameter name. The following execution behavior is approved for
+later implementation:
 
 - Add an explicit request pagination policy with `single` and `all` modes. A
   strategy's natural default should preserve ESI's response unit: X-Pages continues
@@ -1473,22 +1472,20 @@ intended to provide a concrete design for later implementation:
   a partial aggregate when a page fails, a continuation loops, or traversal exceeds
   a safety limit. Preserve the server's traversal order rather than silently sorting
   or deduplicating records.
-- Keep cache keys for `single` requests tied to the exact user-supplied
-  continuation value. Internally generated cursor or `from_id` values do not replace
-  the logical request's outer cache key; they belong to the individual page requests.
-  A complete aggregate requested without an initial boundary uses the unbounded
-  logical key, while an aggregate beginning at a caller-supplied boundary retains
-  that boundary in the key.
-- Cache only complete `all` results. Determine aggregate cacheability from every
-  visited response, and use the most restrictive result: any `no-store` page or
-  unsupported representation variant makes the aggregate uncacheable. Use the
-  earliest effective expiry among the visited pages, rather than page 1's expiry
-  alone. Do not combine or revalidate pages from unrelated cached traversals.
-- A cache hit must report the same complete-versus-partial contract as the original
-  request. Store enough traversal metadata to distinguish one page from an
-  aggregate, and never let a `single` request satisfy an `all` request or the reverse.
+- Bypass the HTTP response cache completely for cursor and `from_id` operations.
+  Do not read, conditionally revalidate, write, refresh, or invalidate cache entries
+  for either a `single` page or an `all` traversal. Every run goes to ESI and reports
+  `cache_status: "not-cacheable"`.
+- An `all` traversal fetches every page live. It must not reuse individual cached
+  pages from earlier traversals or combine cached continuation state with live
+  responses. The complete result exists only for that execution and is not retained
+  as an aggregate cache entry.
+- Do not add special cursor or `from_id` cache keys while caching is disabled. If
+  future work enables caching, design key separation, token validity, expiry,
+  snapshot boundaries, and invalidation as a new explicit decision rather than
+  relying on the general request key.
 
-###### Cursor-specific proposal
+###### Cursor-specific behavior
 
 Cursor operations are positively identified by `x-pagination: cursor`. The schema
 also identifies the `cursor` response object and the operation's collection field.
@@ -1512,11 +1509,11 @@ and cancel outstanding work without publishing partial data. Cursor traversal is
 sequential because each request depends on the previous response token.
 
 Cursor tokens may represent server-side positions or snapshots whose behavior is
-not fully observable by eve-link. A successfully cached aggregate is therefore a
+not fully observable by eve-link. A successfully returned aggregate is therefore a
 complete traversal observed by that run, not a proof that every page came from one
-immutable server snapshot.
+immutable server snapshot. This uncertainty is why cursor caching remains disabled.
 
-###### `from_id`-specific proposal
+###### `from_id`-specific behavior
 
 The `from_id` name alone is not sufficient positive runtime metadata for arbitrary
 OpenAPI operations. The initial `from_id` implementation should use an explicit
@@ -1541,22 +1538,28 @@ traversal is complete. Reject non-progressing, repeated, malformed, or
 direction-violating boundaries. A short nonempty page is not, by itself, proof of
 completion unless the endpoint contract declares a page-size boundary.
 
-Publish the combined array only after the terminal condition. Preserve page and item
+Return the combined array only after the terminal condition. Preserve page and item
 order, including the caller's initial `from_id` window, and do not silently merge
 different endpoint histories. Because this strategy is endpoint-specific, any
 collector logic and safety checks should be represented by explicit contract data
-rather than hard-coded branches scattered through the request facade.
+rather than hard-coded branches scattered through the request facade. Do not retain
+the combined history in the HTTP cache.
 
-###### Approval requirements
+###### Implementation and future caching requirements
 
-Before implementing either proposal, add schema/report fixtures for the relevant
+Before implementing either strategy, add schema/report fixtures for the relevant
 endpoint contracts, confirm the actual ESI continuation and termination behavior,
-and define public result-shape details for `single` and `all`. Add tests for cache
-key separation, repeated continuations, interrupted traversal, uncacheable pages,
-mixed expiry, authentication partitioning, cancellation, and rate-limit behavior.
-X-Pages is the only required initial implementation; the cursor and `from_id`
-strategies remain deferred until their contracts are verified and this proposal is
-approved.
+and define public result-shape details for `single` and `all`. Add tests for
+repeated continuations, interrupted traversal, cancellation, and rate-limit
+behavior. Verify that cursor and `from_id` requests never read or write the HTTP
+cache, always report `not-cacheable`, and remain uncached with authenticated
+responses as well as public responses.
+
+Revisit caching only after ESI's continuation-token lifetime, request invalidation,
+expiry, and snapshot behavior are sufficiently clear to support a safe design.
+Such a change requires a separate approved cache contract and must define whether
+it applies to individual pages, complete aggregates, or both. X-Pages remains the
+only cached pagination strategy in the meantime.
 
 ### 7. Rate limiting
 
@@ -2396,7 +2399,7 @@ Remaining follow-up verification:
   documentation reports the two observed wallet operations as `from_id` because
   they expose that query parameter, but runtime validation does not infer a
   pagination contract from the name. Both strategies remain deferred under the
-  proposed design above.
+  approved no-cache execution design above.
 - Request-body validation intentionally rejects unsupported OpenAPI constraints
   instead of claiming complete dialect support.
 - Synthetic one-page, many-page, and cache-miss benchmark fixtures exist; their
