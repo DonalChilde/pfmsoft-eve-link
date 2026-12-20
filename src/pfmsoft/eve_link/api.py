@@ -19,6 +19,7 @@ from pfmsoft.eve_link.http import (
     CacheInvalidationError,
     HttpBackendError,
     evaluate_http_cache_policy,
+    merge_revalidation_headers,
 )
 from pfmsoft.eve_link.models import (
     EsiAuthorization,
@@ -966,6 +967,9 @@ class EveLink:
             selected_index is not None
             and selected_index.operations[operation_id].pagination == "x-pages"
         )
+        uses_paginator = self._paginator is not None and (
+            declared_paginated or selected_index is None
+        )
         unsafe_method = http_request.method not in {"GET", "HEAD", "OPTIONS", "TRACE"}
         if (
             unsafe_method
@@ -1068,6 +1072,8 @@ class EveLink:
         try:
             cached: object | None = None
             response: HttpResponse | None = None
+            conditional_request = http_request
+            has_validators = False
             if cache is not None:
                 if fenced_cache is not None:
                     generation = await fenced_cache.target_generation(
@@ -1102,6 +1108,22 @@ class EveLink:
                             cache_status="hit",
                             page_count=cached.page_count,
                         )
+                    elif fenced_cache is not None and not uses_paginator:
+                        headers = {
+                            name.casefold(): value
+                            for name, value in cached.headers.items()
+                        }
+                        validators: dict[str, str] = {}
+                        if headers.get("etag"):
+                            validators["If-None-Match"] = headers["etag"]
+                        if headers.get("last-modified"):
+                            validators["If-Modified-Since"] = headers["last-modified"]
+                        if validators:
+                            conditional_request = msgspec.structs.replace(
+                                http_request,
+                                headers={**http_request.headers, **validators},
+                            )
+                            has_validators = True
             if response is None:
                 bucket = f"esi:public:{operation_id}"
                 if self._rate_limit is not None:
@@ -1139,9 +1161,7 @@ class EveLink:
                     raise PaginationError(
                         "X-Pages operation requires a configured pagination backend"
                     )
-                if self._paginator is not None and (
-                    declared_paginated or selected_index is None
-                ):
+                if uses_paginator and self._paginator is not None:
                     reservation = None
                     if self._rate_limit is not None:
                         reservation = await self._rate_limit.reserve(
@@ -1153,11 +1173,30 @@ class EveLink:
                         await self._rate_limit.release(reservation)
                 else:
                     response = await self._send_with_retries(
-                        http_request=http_request,
+                        http_request=conditional_request,
                         operation_id=operation_id,
                         bucket=bucket,
                         job=job,
                     )
+                    if response.status == 304 and fenced_cache is not None:
+                        if has_validators and isinstance(cached, CachedHttpResponse):
+                            response = HttpResponse(
+                                status=cached.status,
+                                data=cached.data,
+                                headers=merge_revalidation_headers(
+                                    cached.headers, response.headers
+                                ),
+                                received_at=response.received_at,
+                                cache_status="revalidated",
+                                page_count=cached.page_count,
+                            )
+                        else:
+                            response = await self._send_with_retries(
+                                http_request=http_request,
+                                operation_id=operation_id,
+                                bucket=bucket,
+                                job=job,
+                            )
         except PaginationRateLimit as error:
             response = error.response
         except Exception as error:
@@ -1352,7 +1391,8 @@ class EveLink:
                             raise CacheBackendError("Cache publication conflict")
                     else:
                         await cache.set(cache_key, cache_entry)
-                    cache_status = "refreshed"
+                    if cache_status != "revalidated":
+                        cache_status = "refreshed"
                 elif cached is not None:
                     if fenced_cache is not None and isinstance(
                         cached, CachedHttpResponse

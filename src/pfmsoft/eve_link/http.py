@@ -413,6 +413,40 @@ def _headers(headers: dict[str, str]) -> dict[str, str]:
     return {key.lower(): value for key, value in headers.items()}
 
 
+def merge_revalidation_headers(
+    cached: dict[str, str], update: dict[str, str]
+) -> dict[str, str]:
+    """Merge 304 metadata case-insensitively without hop-by-hop fields."""
+    excluded = {
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+        "content-length",
+    }
+    for headers in (cached, update):
+        for name, value in headers.items():
+            if name.casefold() == "connection":
+                excluded.update(part.strip().casefold() for part in value.split(","))
+    merged: dict[str, str] = {}
+    names: dict[str, str] = {}
+    for headers in (cached, update):
+        for name, value in headers.items():
+            normalized = name.casefold()
+            if normalized in excluded:
+                continue
+            previous = names.get(normalized)
+            if previous is not None:
+                del merged[previous]
+            merged[name] = value
+            names[normalized] = name
+    return merged
+
+
 def _response_cache_key(request: HttpRequest) -> str:
     headers = sorted(
         (name.casefold(), value)

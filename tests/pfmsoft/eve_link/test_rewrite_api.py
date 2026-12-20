@@ -15,7 +15,7 @@ from pfmsoft.eve_link.configuration import (
     SchedulerSettings,
 )
 from pfmsoft.eve_link.errors import EveLinkJobError
-from pfmsoft.eve_link.http import DiskCacheBackend, HttpBackendError
+from pfmsoft.eve_link.http import CachedHttpResponse, DiskCacheBackend, HttpBackendError
 from pfmsoft.eve_link.models import (
     EsiAuthorization,
     EsiFailure,
@@ -1848,7 +1848,7 @@ def test_concurrent_mutation_prevents_old_fetch_publication(tmp_path: Path) -> N
             EsiRequest(operation_id="GetStatus"), index=index
         ).cache_key
         entry = await cache.get(key)
-        assert entry is not None
+        assert isinstance(entry, CachedHttpResponse)
         assert entry.data == {"read": 2}
         await cache.close()
 
@@ -2099,6 +2099,267 @@ def test_facade_does_not_reuse_stale_cached_response(
             if isinstance(result.result, EsiSuccess)
         ] == [1, 2]
         assert len(transport.requests) == 2
+
+    asyncio.run(scenario())
+
+
+def test_facade_revalidates_stale_response_without_losing_body(tmp_path: Path) -> None:
+    """A matching 304 updates metadata and returns the cached response body."""
+
+    async def scenario() -> None:
+        class ConditionalTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                if len(self.requests) == 1:
+                    return HttpResponse(
+                        status=200,
+                        data={"value": 42},
+                        headers={
+                            "ETag": '"old"',
+                            "Cache-Control": "no-cache",
+                            "X-Retained": "yes",
+                        },
+                    )
+                return HttpResponse(
+                    status=304,
+                    data=None,
+                    headers={
+                        "etag": '"new"',
+                        "cache-control": "max-age=60",
+                        "Connection": "X-Hop",
+                        "X-Hop": "discard",
+                    },
+                )
+
+        cache = DiskCacheBackend(directory=tmp_path / "conditional")
+        transport = ConditionalTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            cache=cache,
+        )
+        request = EsiRequest(operation_id="GetStatus")
+        first = [result async for result in eve_link.run(request).results()]
+        second = [result async for result in eve_link.run(request).results()]
+        third = [result async for result in eve_link.run(request).results()]
+
+        assert isinstance(first[0].result, EsiSuccess)
+        assert isinstance(second[0].result, EsiSuccess)
+        assert second[0].result.data == {"value": 42}
+        assert second[0].result.cache_status == "revalidated"
+        assert isinstance(third[0].result, EsiSuccess)
+        assert third[0].result.cache_status == "hit"
+        assert len(transport.requests) == 2
+        assert transport.requests[1].headers["If-None-Match"] == '"old"'
+        entry = await cache.get(
+            "eve-link:http:GET:https://esi.evetech.net/latest/GetStatus"
+        )
+        assert isinstance(entry, CachedHttpResponse)
+        assert entry.headers["etag"] == '"new"'
+        assert entry.headers["X-Retained"] == "yes"
+        assert "ETag" not in entry.headers
+        assert "X-Hop" not in entry.headers
+        assert "Connection" not in entry.headers
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
+def test_unexpected_304_is_retried_without_validators(tmp_path: Path) -> None:
+    """An unsolicited 304 cannot produce an empty success or suppress a fetch."""
+
+    async def scenario() -> None:
+        class Unexpected304(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                if len(self.requests) == 1:
+                    return HttpResponse(status=304, data=None, headers={})
+                return HttpResponse(
+                    status=200,
+                    data={"fresh": True},
+                    headers={"cache-control": "max-age=60"},
+                )
+
+        cache = DiskCacheBackend(directory=tmp_path / "unexpected-304")
+        transport = Unexpected304()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            cache=cache,
+        )
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetStatus")
+            ).results()
+        ]
+        assert isinstance(results[0].result, EsiSuccess)
+        assert results[0].result.data == {"fresh": True}
+        assert len(transport.requests) == 2
+        assert "If-None-Match" not in transport.requests[1].headers
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
+def test_conditional_response_cannot_replace_newer_cache_version(
+    tmp_path: Path,
+) -> None:
+    """A delayed 304 must use a replacement, not revive the older body."""
+
+    async def scenario() -> None:
+        conditional_started = asyncio.Event()
+        release_conditional = asyncio.Event()
+
+        class ConditionalRace(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                attempt = len(self.requests)
+                if attempt == 1:
+                    return HttpResponse(
+                        status=200,
+                        data={"version": "old"},
+                        headers={"etag": '"old"', "cache-control": "no-cache"},
+                    )
+                if attempt == 2:
+                    conditional_started.set()
+                    await release_conditional.wait()
+                    return HttpResponse(
+                        status=304, data=None, headers={"cache-control": "max-age=60"}
+                    )
+                return HttpResponse(
+                    status=200,
+                    data={"version": "new"},
+                    headers={"etag": '"new"', "cache-control": "max-age=60"},
+                )
+
+        cache = DiskCacheBackend(directory=tmp_path / "conditional-race")
+        transport = ConditionalRace()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            cache=cache,
+        )
+        request = EsiRequest(operation_id="GetStatus")
+        initial = [result async for result in eve_link.run(request).results()]
+        delayed = eve_link.run(request)
+        await conditional_started.wait()
+        newer = [result async for result in eve_link.run(request).results()]
+        release_conditional.set()
+        delayed_results = [result async for result in delayed.results()]
+
+        assert isinstance(initial[0].result, EsiSuccess)
+        assert isinstance(newer[0].result, EsiSuccess)
+        assert newer[0].result.data == {"version": "new"}
+        assert isinstance(delayed_results[0].result, EsiSuccess)
+        assert delayed_results[0].result.data == {"version": "new"}
+        assert len(transport.requests) == 3
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
+def test_revalidation_no_store_discards_old_entry(tmp_path: Path) -> None:
+    """A 304 that prohibits storage cannot leave the old response reusable."""
+
+    async def scenario() -> None:
+        class NoStore304(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                if len(self.requests) == 1:
+                    return HttpResponse(
+                        status=200,
+                        data="old",
+                        headers={"etag": '"old"', "cache-control": "no-cache"},
+                    )
+                if len(self.requests) == 2:
+                    return HttpResponse(
+                        status=304,
+                        data=None,
+                        headers={"cache-control": "no-store"},
+                    )
+                return HttpResponse(
+                    status=200, data="new", headers={"cache-control": "max-age=60"}
+                )
+
+        cache = DiskCacheBackend(directory=tmp_path / "no-store-304")
+        transport = NoStore304()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            cache=cache,
+        )
+        request = EsiRequest(operation_id="GetStatus")
+        first = [result async for result in eve_link.run(request).results()]
+        second = [result async for result in eve_link.run(request).results()]
+        third = [result async for result in eve_link.run(request).results()]
+
+        assert isinstance(first[0].result, EsiSuccess)
+        assert isinstance(second[0].result, EsiSuccess)
+        assert second[0].result.data == "old"
+        assert isinstance(third[0].result, EsiSuccess)
+        assert third[0].result.data == "new"
+        assert len(transport.requests) == 3
+        assert "If-None-Match" not in transport.requests[2].headers
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
+def test_paginated_cache_refresh_does_not_use_page_one_validator(
+    tmp_path: Path,
+) -> None:
+    """A page-one ETag cannot validate the combined paginated collection."""
+
+    async def scenario() -> None:
+        class ChangingPaginator(_FakePaginator):
+            async def collect(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=200,
+                    data=[len(self.requests)],
+                    headers={"etag": '"page-one"', "cache-control": "no-cache"},
+                    page_count=2,
+                )
+
+        paginator = ChangingPaginator()
+        cache = DiskCacheBackend(directory=tmp_path / "paged")
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            paginator=paginator,
+            cache=cache,
+        )
+        request = EsiRequest(operation_id="GetStatus")
+        first = [result async for result in eve_link.run(request).results()]
+        second = [result async for result in eve_link.run(request).results()]
+
+        assert isinstance(first[0].result, EsiSuccess)
+        assert isinstance(second[0].result, EsiSuccess)
+        assert second[0].result.data == [2]
+        assert len(paginator.requests) == 2
+        assert "If-None-Match" not in paginator.requests[1].headers
+        await cache.close()
 
     asyncio.run(scenario())
 

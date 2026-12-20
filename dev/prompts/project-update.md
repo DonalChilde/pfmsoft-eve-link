@@ -2193,9 +2193,10 @@ Verified implemented and tested:
   publication; the HTTP adapter supports durable target-generation fences and
   atomic indexed invalidation; the facade uses these with compatible caches and
   retries GETs after publication conflicts, while CLI cache wiring remains pending;
-- facade cache hits now require verifiable freshness; no-store responses are not
-  retained, stale responses are fetched again without conditional revalidation,
-  and unrepresentable freshness values are logged and bypass caching;
+- facade cache hits require verifiable freshness; no-store responses are not
+  retained, and fenced backends revalidate stale single responses with validators
+  while paginated responses refresh in full; unrepresentable freshness values
+  are logged and bypass caching;
 - schema-declared X-Pages requests use the pagination backend; ordinary requests
   bypass it, and missing pagination backends produce explicit failures;
 - persistent 420/429 cooldowns, response-header parsing, per-job diagnostics,
@@ -2241,8 +2242,8 @@ Remaining implementation priorities:
 - wire the CLI `run` command to the response cache and complete rate-limit
   admission and per-page reservations;
 - integrate strict JSON framing into both CLI commands and stream input and output;
-- complete facade cache freshness handling, conditional revalidation, and
-  invalidation fences; freshness metadata diagnostics remain incomplete;
+- complete facade cache freshness handling and conditional revalidation edge cases;
+  freshness metadata diagnostics remain incomplete;
 - complete unsupported-pagination detection, bounded concurrency, per-page rate
   limiting, and restart backoff;
 - full request-body schema validation and complete response redaction;
