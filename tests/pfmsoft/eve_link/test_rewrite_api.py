@@ -5073,26 +5073,60 @@ def test_facade_dispatches_only_declared_paginated_operations(
     asyncio.run(scenario())
 
 
-def test_facade_rejects_explicit_cursor_pagination(tmp_path: Path) -> None:
-    """A positive cursor contract fails instead of returning a partial response."""
+@pytest.mark.parametrize(
+    ("operation", "parameters"),
+    [
+        (
+            {
+                "operationId": "GetItems",
+                "x-pagination": "cursor",
+                "parameters": [
+                    {
+                        "name": "after",
+                        "in": "query",
+                        "schema": {"type": "string"},
+                    },
+                    {
+                        "name": "before",
+                        "in": "query",
+                        "schema": {"type": "string"},
+                    },
+                ],
+                "responses": {"200": {"description": "ok"}},
+            },
+            {"after": "opaque-cursor"},
+        ),
+        (
+            {
+                "operationId": "GetTransactions",
+                "parameters": [
+                    {
+                        "name": "from_id",
+                        "in": "query",
+                        "schema": {"type": "integer"},
+                    }
+                ],
+                "responses": {"200": {"description": "ok"}},
+            },
+            {"from_id": 12345},
+        ),
+    ],
+)
+def test_facade_runs_single_cursor_and_from_id_requests_without_cache(
+    tmp_path: Path, operation: dict[str, object], parameters: dict[str, object]
+) -> None:
+    """Caller-managed continuation requests execute once and bypass the cache."""
     index = build_operation_index(
         {
             "openapi": "3.1.0",
             "info": {"version": "2026-11-19"},
-            "paths": {
-                "/items/": {
-                    "get": {
-                        "operationId": "GetItems",
-                        "x-pagination": "cursor",
-                        "responses": {"200": {"description": "ok"}},
-                    }
-                }
-            },
+            "paths": {"/items/": {"get": operation}},
         }
     )
 
     async def scenario() -> None:
         transport = _FakeTransport()
+        cache = _MemoryCache()
         eve_link = EveLink(
             settings=EveLinkSettings(
                 application_directory=tmp_path,
@@ -5100,16 +5134,23 @@ def test_facade_rejects_explicit_cursor_pagination(tmp_path: Path) -> None:
                 logging=LoggingSettings(),
             ),
             transport=transport,
+            cache=cache,
             schema_index=index,
         )
-        result = await anext(
-            eve_link.run(EsiRequest(operation_id="GetItems")).results()
+        request = EsiRequest(
+            operation_id=operation["operationId"], query_parameters=parameters
         )
+        results = [
+            result async for result in eve_link.run([request, request]).results()
+        ]
 
-        assert isinstance(result.result, EsiFailure)
-        assert result.result.error.code == "pagination_error"
-        assert "cursor" in result.result.error.message
-        assert transport.requests == []
+        assert all(isinstance(item.result, EsiSuccess) for item in results)
+        assert all(item.result.cache_status == "not-cacheable" for item in results)
+        assert len(transport.requests) == 2
+        assert cache.values == {}
+        assert transport.requests[0].query == {
+            name: str(value) for name, value in parameters.items()
+        }
 
     asyncio.run(scenario())
 

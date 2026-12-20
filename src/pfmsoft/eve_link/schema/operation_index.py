@@ -432,14 +432,20 @@ def build_operation_index(schema: object) -> OperationIndex:
             parameters = inherited_parameters | _parameters(
                 snapshot, operation.parameters
             )
+            pagination = _pagination(
+                snapshot, operation.responses, operation.pagination
+            )
+            if pagination == "undetermined" and any(
+                parameter.location == "query" and parameter.name == "from_id"
+                for parameter in parameters.values()
+            ):
+                pagination = "from-id"
             operations[operation_id] = OperationIdentity(
                 operation_id=operation_id,
                 method=method,
                 path=path,
                 parameters=tuple(parameters.values()),
-                pagination=_pagination(
-                    snapshot, operation.responses, operation.pagination
-                ),
+                pagination=pagination,
                 rate_limit=_rate_limit(operation.rate_limit),
                 request_body_required=(
                     False

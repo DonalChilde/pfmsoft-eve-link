@@ -221,6 +221,34 @@ def test_index_identifies_explicit_cursor_pagination() -> None:
     assert build_operation_index(schema).operations["GetItems"].pagination == "cursor"
 
 
+def test_index_identifies_from_id_parameter_pagination() -> None:
+    """A documented from_id query parameter identifies a single-page contract."""
+    schema = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-11-19"},
+        "paths": {
+            "/transactions/": {
+                "get": {
+                    "operationId": "GetTransactions",
+                    "parameters": [
+                        {
+                            "name": "from_id",
+                            "in": "query",
+                            "schema": {"type": "integer"},
+                        }
+                    ],
+                    "responses": {"200": {"description": "ok"}},
+                }
+            }
+        },
+    }
+
+    assert (
+        build_operation_index(schema).operations["GetTransactions"].pagination
+        == "from-id"
+    )
+
+
 def test_index_rejects_unknown_explicit_pagination() -> None:
     """Unknown positive pagination metadata cannot be treated as unpaged."""
     schema = {

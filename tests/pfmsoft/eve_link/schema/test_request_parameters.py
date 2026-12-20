@@ -364,6 +364,50 @@ def test_x_pages_supports_openapi_31() -> None:
     )
 
 
+def test_cursor_rejects_after_and_before_together() -> None:
+    """Cursor requests retain caller-owned paging and reject conflicting directions."""
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/items": {
+                    "get": {
+                        "operationId": "GetItems",
+                        "x-pagination": "cursor",
+                        "parameters": [
+                            {
+                                "name": name,
+                                "in": "query",
+                                "schema": {"type": "string"},
+                            }
+                            for name in ("after", "before")
+                        ],
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+
+    valid = validate_request_parameters(
+        EsiRequest(operation_id="GetItems", query_parameters={"after": "next"}),
+        index=index,
+    )
+    invalid = validate_request_parameters(
+        EsiRequest(
+            operation_id="GetItems",
+            query_parameters={"after": "next", "before": "previous"},
+        ),
+        index=index,
+    )
+
+    assert valid == []
+    assert [error.message for error in invalid] == [
+        "Cursor parameters after and before are mutually exclusive"
+    ]
+
+
 def _body_index(
     *,
     required: bool,

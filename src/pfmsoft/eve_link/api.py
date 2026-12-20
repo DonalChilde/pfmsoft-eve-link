@@ -1565,30 +1565,12 @@ class EveLink:
             )
             cache_key = f"eve-link:http:GET:{http_request.url}"
 
-        declared_paginated = (
-            selected_index is not None
-            and selected_index.operations[operation_id].pagination == "x-pages"
-        )
-        unsupported_pagination = (
+        pagination_strategy = (
             selected_index.operations[operation_id].pagination
             if selected_index is not None
-            and selected_index.operations[operation_id].pagination
-            not in {"x-pages", "undetermined"}
-            else None
+            else "undetermined"
         )
-        if unsupported_pagination is not None:
-            return EsiResult(
-                input_index=input_index,
-                request=safe_request,
-                result=EsiFailure(
-                    error=EsiError(
-                        code="pagination_error",
-                        message=(
-                            f"Unsupported {unsupported_pagination} pagination strategy"
-                        ),
-                    )
-                ),
-            )
+        declared_paginated = pagination_strategy == "x-pages"
         uses_paginator = self._paginator is not None and (
             declared_paginated or selected_index is None
         )
@@ -1691,7 +1673,12 @@ class EveLink:
                     body=http_request.body,
                 )
         # Protected responses need a resolved credential ID in their cache key.
-        cache = self._cache if http_request.method == "GET" else None
+        cache = (
+            self._cache
+            if http_request.method == "GET"
+            and pagination_strategy not in {"cursor", "from-id"}
+            else None
+        )
         if authorized and credential_id is None:
             cache = None
         if authorized and credential_id is not None:

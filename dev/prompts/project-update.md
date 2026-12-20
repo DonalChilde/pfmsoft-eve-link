@@ -1451,115 +1451,32 @@ a download.
 
 #### Future pagination strategies
 
-##### Approved cursor and `from_id` execution behavior
+##### Cursor and `from_id` execution behavior
 
-X-Pages remains the only implemented and cached strategy. Positive cursor metadata
-is currently rejected, and runtime request validation does not infer `from_id`
-pagination from a parameter name. The following execution behavior is approved for
-later implementation:
+X-Pages is the only pagination strategy that eve-link automatically expands. Cursor
+and `from_id` pagination remain caller-managed:
 
-- Add an explicit request pagination policy with `single` and `all` modes. A
-  strategy's natural default should preserve ESI's response unit: X-Pages continues
-  to collect all known pages, while cursor and `from_id` operations default to
-  `single`. Callers must explicitly request `all` before eve-link traverses an
-  unknown-length collection.
-- `single` returns one server response without treating the continuation value as a
-  library-owned implementation detail. Cursor operations return the cursor envelope
-  unchanged so callers can choose `before` or `after`; `from_id` operations return
-  the one array response and the caller remains responsible for selecting its next
-  boundary.
-- `all` returns success only after complete traversal. It never returns or publishes
-  a partial aggregate when a page fails, a continuation loops, or traversal exceeds
-  a safety limit. Preserve the server's traversal order rather than silently sorting
-  or deduplicating records.
-- Bypass the HTTP response cache completely for cursor and `from_id` operations.
-  Do not read, conditionally revalidate, write, refresh, or invalidate cache entries
-  for either a `single` page or an `all` traversal. Every run goes to ESI and reports
-  `cache_status: "not-cacheable"`.
-- An `all` traversal fetches every page live. It must not reuse individual cached
-  pages from earlier traversals or combine cached continuation state with live
-  responses. The complete result exists only for that execution and is not retained
-  as an aggregate cache entry.
-- Do not add special cursor or `from_id` cache keys while caching is disabled. If
-  future work enables caching, design key separation, token validity, expiry,
-  snapshot boundaries, and invalidation as a new explicit decision rather than
-  relying on the general request key.
+- Send exactly one ESI request for each submitted cursor or `from_id` request.
+- Validate all normal operation parameters, including cursor or `from_id` values.
+- Reject a cursor request that supplies both `after` and `before`.
+- Return the server response exactly as one logical response. For cursor operations,
+  preserve the response envelope and continuation values. For `from_id` operations,
+  preserve the returned array.
+- Do not calculate or follow continuation values, combine pages, deduplicate items,
+  or attempt to determine completion.
+- Bypass the HTTP response cache completely. Do not read, conditionally revalidate,
+  write, refresh, or invalidate cache entries for either strategy. Every successful
+  request reports `cache_status: "not-cacheable"`.
 
-###### Cursor-specific behavior
-
-Cursor operations are positively identified by `x-pagination: cursor`. The schema
-also identifies the `cursor` response object and the operation's collection field.
-Require exactly one supported collection field and reject malformed or ambiguous
-schemas during indexing instead of guessing.
-
-For `single` mode, preserve the server's response object. For `all` mode, begin in
-the direction selected by the caller:
-
-- no `after` or `before`: begin at the operation's documented beginning and follow
-  `cursor.after` forward;
-- `after`: continue forward with each returned `cursor.after`;
-- `before`: continue backward with each returned `cursor.before`;
-- both `after` and `before`: reject the request as invalid.
-
-Stop successfully only when the response no longer provides a continuation cursor
-in the selected direction. Return an object with the same collection field
-containing the combined items and omit the completed `cursor` continuation. Detect
-repeated cursors as a traversal failure. Bound retries and total continuation count,
-and cancel outstanding work without publishing partial data. Cursor traversal is
-sequential because each request depends on the previous response token.
-
-Cursor tokens may represent server-side positions or snapshots whose behavior is
-not fully observable by eve-link. A successfully returned aggregate is therefore a
-complete traversal observed by that run, not a proof that every page came from one
-immutable server snapshot. This uncertainty is why cursor caching remains disabled.
-
-###### `from_id`-specific behavior
-
-The `from_id` name alone is not sufficient positive runtime metadata for arbitrary
-OpenAPI operations. The initial `from_id` implementation should use an explicit
-operation-contract registry (or future schema extension) identifying at least:
-
-- the query parameter that supplies the boundary;
-- the response record field that becomes the next boundary;
-- the ordering direction;
-- the termination rule; and
-- whether duplicate or repeated boundary values are an error.
-
-The initial registry may cover only the character and corporation wallet transaction
-operations and map their `transaction_id` fields to the next `from_id`. Do not infer a
-continuation field for every operation merely because it has a `from_id` query
-parameter.
-
-For `single` mode, return the server array unchanged. For `all` mode, request the
-first page, select the endpoint-defined oldest/newest boundary according to the
-direction contract, and send that boundary as `from_id` for the next page. Continue
-until the endpoint produces an empty page or an explicit continuation condition says
-traversal is complete. Reject non-progressing, repeated, malformed, or
-direction-violating boundaries. A short nonempty page is not, by itself, proof of
-completion unless the endpoint contract declares a page-size boundary.
-
-Return the combined array only after the terminal condition. Preserve page and item
-order, including the caller's initial `from_id` window, and do not silently merge
-different endpoint histories. Because this strategy is endpoint-specific, any
-collector logic and safety checks should be represented by explicit contract data
-rather than hard-coded branches scattered through the request facade. Do not retain
-the combined history in the HTTP cache.
-
-###### Implementation and future caching requirements
-
-Before implementing either strategy, add schema/report fixtures for the relevant
-endpoint contracts, confirm the actual ESI continuation and termination behavior,
-and define public result-shape details for `single` and `all`. Add tests for
-repeated continuations, interrupted traversal, cancellation, and rate-limit
-behavior. Verify that cursor and `from_id` requests never read or write the HTTP
-cache, always report `not-cacheable`, and remain uncached with authenticated
-responses as well as public responses.
+Cursor operations are positively identified by `x-pagination: cursor`. A
+`from_id` operation is identified by its documented query parameter. The caller is
+responsible for selecting the next cursor or `from_id` value and submitting another
+logical request when needed.
 
 Revisit caching only after ESI's continuation-token lifetime, request invalidation,
 expiry, and snapshot behavior are sufficiently clear to support a safe design.
-Such a change requires a separate approved cache contract and must define whether
-it applies to individual pages, complete aggregates, or both. X-Pages remains the
-only cached pagination strategy in the meantime.
+Such a change requires a separate approved cache contract. X-Pages remains the only
+cached pagination strategy in the meantime.
 
 ### 7. Rate limiting
 
@@ -2395,11 +2312,10 @@ Remaining follow-up verification:
 
 - Windows event-loop pipe cancellation has not been exercised in this Linux
   environment; POSIX cancellation and broken-pipe behavior are covered.
-- `x-pagination: cursor` and `x-pagination: from-id` are rejected explicitly. Schema
-  documentation reports the two observed wallet operations as `from_id` because
-  they expose that query parameter, but runtime validation does not infer a
-  pagination contract from the name. Both strategies remain deferred under the
-  approved no-cache execution design above.
+- Cursor and `from_id` requests are accepted as caller-managed single-page requests.
+  They validate normally, execute exactly one network request, return the server
+  response unchanged, and bypass the HTTP cache. Eve-link does not follow their
+  continuation values or assemble a complete dataset.
 - Request-body validation intentionally rejects unsupported OpenAPI constraints
   instead of claiming complete dialect support.
 - Synthetic one-page, many-page, and cache-miss benchmark fixtures exist; their
@@ -2628,9 +2544,8 @@ than incomplete rewrite infrastructure.
 ### Phase 3: Execution workflows
 
 - [x] Implement the public `run` interface for single and batch execution.
-- [x] Implement X-Pages pagination. Future unsupported strategies are rejected only
-  after a positive metadata contract is defined; query parameter names alone remain
-  insufficient evidence.
+- [x] Implement X-Pages pagination as automatic complete collection. Cursor and
+  `from_id` requests remain caller-managed single-page requests and bypass caching.
 - [x] Cache complete X-Pages results as one logical entry with page 1 metadata, and
   test fresh hits, full stale refresh, page-count changes, failures, and cancellation.
 - [x] Add initial X-Pages collector and preserve combined page-count metadata in

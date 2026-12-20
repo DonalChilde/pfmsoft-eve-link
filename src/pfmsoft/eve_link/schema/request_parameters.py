@@ -108,7 +108,7 @@ def _validate_location(
     return errors
 
 
-def _validate_pagination_contract(
+def _validate_x_pages_contract(
     operation: OperationIdentity, *, index: OperationIndex
 ) -> bool:
     if operation.pagination != "x-pages":
@@ -128,6 +128,26 @@ def _validate_pagination_contract(
     return True
 
 
+def _validate_cursor_contract(
+    request: EsiRequest, *, operation: OperationIdentity
+) -> list[EsiError]:
+    values = _parameter_map(request.query_parameters)
+    if values is None:
+        return []
+    declared = {
+        parameter.name
+        for parameter in operation.parameters
+        if parameter.location == "query"
+    }
+    if not {"after", "before"} <= declared:
+        raise ParameterSchemaError(
+            "Cursor operation requires after and before parameters"
+        )
+    if "after" in values and "before" in values:
+        return [_error("Cursor parameters after and before are mutually exclusive")]
+    return []
+
+
 def validate_request_parameters(
     request: EsiRequest, *, index: OperationIndex
 ) -> list[EsiError]:
@@ -143,8 +163,10 @@ def validate_request_parameters(
     if operation is None:
         return [_error("Unknown operation identifier")]
 
-    managed_page = _validate_pagination_contract(operation, index=index)
+    managed_page = _validate_x_pages_contract(operation, index=index)
     errors: list[EsiError] = []
+    if operation.pagination == "cursor":
+        errors.extend(_validate_cursor_contract(request, operation=operation))
     maps: tuple[tuple[ParameterLocation, object], ...] = (
         ("path", request.path_parameters),
         ("query", request.query_parameters),
