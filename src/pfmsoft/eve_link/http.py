@@ -538,7 +538,13 @@ def unsupported_vary(headers: dict[str, str]) -> tuple[str, ...]:
         name = item.strip().casefold()
         if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9a-z-]+", name):
             unsupported.add("<invalid>")
-        elif name not in {"accept", "accept-encoding"}:
+        elif name not in {
+            "accept",
+            "accept-encoding",
+            "accept-language",
+            "x-compatibility-date",
+            "x-tenant",
+        }:
             unsupported.add(name)
     return tuple(sorted(unsupported))
 

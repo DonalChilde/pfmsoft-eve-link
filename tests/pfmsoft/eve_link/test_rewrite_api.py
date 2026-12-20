@@ -4103,6 +4103,51 @@ def test_paginated_cache_refresh_does_not_use_page_one_validator(
     asyncio.run(scenario())
 
 
+def test_paginated_esi_vary_headers_are_cacheable(tmp_path: Path) -> None:
+    """Aggregates partition key-owned ESI header variants and store them."""
+
+    async def scenario() -> None:
+        class MarketTypesPaginator(_FakePaginator):
+            async def collect(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=200,
+                    data=[1, 2],
+                    headers={
+                        "cache-control": "public",
+                        "expires": "Sun, 20 Dec 2026 23:59:00 GMT",
+                        "vary": "X-Tenant, Accept-Language, X-Compatibility-Date",
+                    },
+                    page_count=20,
+                )
+
+        paginator = MarketTypesPaginator()
+        cache = DiskCacheBackend(directory=tmp_path / "market-types")
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=_FakeTransport(),
+            paginator=paginator,
+            cache=cache,
+        )
+        request = EsiRequest(operation_id="GetMarketsRegionIdTypes")
+        first = await anext(eve_link.run(request).results())
+        second = await anext(eve_link.run(request).results())
+
+        assert isinstance(first.result, EsiSuccess)
+        assert isinstance(second.result, EsiSuccess)
+        assert first.result.cache_status == "refreshed"
+        assert second.result.cache_status == "hit"
+        assert len(paginator.requests) == 1
+        assert first.warnings is msgspec.UNSET
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("replacement_status", [200, 204])
 def test_facade_discards_stale_entry_after_uncacheable_replacement(
     tmp_path: Path, replacement_status: int

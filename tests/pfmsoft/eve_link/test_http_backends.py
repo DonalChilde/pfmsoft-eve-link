@@ -218,11 +218,18 @@ def test_unsupported_vary_is_never_cacheable(vary: str, control: str) -> None:
     assert not cacheable
 
 
-def test_supported_vary_header_list_remains_cacheable() -> None:
+@pytest.mark.parametrize(
+    "vary",
+    [
+        "Accept, Accept-Encoding",
+        "X-Tenant, X-Compatibility-Date, Accept-Language",
+    ],
+)
+def test_supported_vary_header_list_remains_cacheable(vary: str) -> None:
     """Multiple supported Vary names do not unnecessarily disable caching."""
     now = datetime.now(UTC)
     cacheable, _, revalidate = evaluate_http_cache_policy(
-        {"vary": "Accept, Accept-Encoding", "cache-control": "max-age=60"},
+        {"vary": vary, "cache-control": "max-age=60"},
         received_at=now,
         now=now,
     )
