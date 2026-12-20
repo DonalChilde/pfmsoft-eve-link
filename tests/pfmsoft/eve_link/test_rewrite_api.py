@@ -122,6 +122,24 @@ class _SchemaTransport(_FakeTransport):
                 data={"compatibility_dates": ["2026-11-19"]},
                 headers={},
             )
+        if request.url.endswith("openapi.json"):
+            return HttpResponse(
+                status=200,
+                data={
+                    "openapi": "3.1.0",
+                    "info": {"version": request.headers["X-Compatibility-Date"]},
+                    "servers": [{"url": "https://esi.evetech.net"}],
+                    "paths": {
+                        "/status/": {
+                            "get": {
+                                "operationId": "GetStatus",
+                                "responses": {"200": {"description": "ok"}},
+                            }
+                        }
+                    },
+                },
+                headers={},
+            )
         return HttpResponse(status=200, data={}, headers={})
 
 
@@ -1675,6 +1693,7 @@ def test_evelink_schema_doc_and_changelog(tmp_path: Path) -> None:
                 },
             }
         )
+        provider._manager.save_changelog({})
         eve_link = EveLink(
             settings=EveLinkSettings(
                 application_directory=tmp_path,

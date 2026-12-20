@@ -39,6 +39,8 @@ class _Transport:
                 data=_schema(compatibility_date),
                 headers={},
             )
+        if request.url == "https://esi.evetech.net/meta/changelog":
+            return HttpResponse(status=200, data={"changes": []}, headers={})
         return self.responses[request.url]
 
     async def close(self) -> None:
@@ -80,7 +82,7 @@ def test_provider_refreshes_dates_and_missing_schemas(tmp_path: Path) -> None:
     dates = asyncio.run(scenario())
 
     assert dates == ("2026-11-19", "2026-12-10")
-    assert len(transport.requests) == 3
+    assert len(transport.requests) == 4
 
 
 def test_provider_reports_empty_advertised_set(tmp_path: Path) -> None:
@@ -126,6 +128,35 @@ def test_failed_refresh_preserves_complete_live_schema_set(tmp_path: Path) -> No
     assert selection.available_dates == ("2026-10-21",)
 
 
+def test_failed_changelog_preserves_previous_complete_set(tmp_path: Path) -> None:
+    """A schema set is incomplete until its changelog also stages."""
+    provider = SchemaProvider(cache_directory=tmp_path / "schemas")
+    provider.save_raw_schema(_schema("2026-10-21"))
+
+    class ChangelogFailure(_Transport):
+        async def send(self, request: HttpRequest) -> HttpResponse:
+            self.requests.append(request)
+            if request.url.endswith("compatibility-dates"):
+                return HttpResponse(
+                    status=200,
+                    data={"compatibility_dates": ["2026-11-19"]},
+                    headers={},
+                )
+            if request.url.endswith("openapi.json"):
+                return HttpResponse(
+                    status=200,
+                    data=_schema("2026-11-19"),
+                    headers={},
+                )
+            return HttpResponse(status=503, data=None)
+
+    with pytest.raises(SchemaProviderError, match="changelog"):
+        asyncio.run(provider.refresh(ChangelogFailure({})))
+
+    selection = asyncio.run(provider.initialize())
+    assert selection.available_dates == ("2026-10-21",)
+
+
 def test_refresh_refetches_complete_advertised_set(tmp_path: Path) -> None:
     """Cached dates are refreshed so backported constraints are not retained."""
     provider = SchemaProvider(cache_directory=tmp_path / "schemas")
@@ -148,6 +179,7 @@ def test_refresh_refetches_complete_advertised_set(tmp_path: Path) -> None:
         if request.url.endswith("openapi.json")
     ]
     assert len(schema_requests) == 1
+    assert provider._manager.load_changelog() == {"changes": []}
 
 
 def test_older_concurrent_refresh_cannot_replace_newer_publication(

@@ -24,6 +24,7 @@ class SchemaProvider:
 
     COMPATIBILITY_DATES_URL = "https://esi.evetech.net/meta/compatibility-dates"
     SCHEMA_URL = "https://esi.evetech.net/meta/openapi.json"
+    CHANGELOG_URL = "https://esi.evetech.net/meta/changelog"
 
     def __init__(self, *, cache_directory: str | Path) -> None:
         """Create a provider rooted in an application schema directory."""
@@ -126,6 +127,20 @@ class SchemaProvider:
                     raise SchemaProviderError(
                         f"Unable to stage schema {compatibility_date}: {error}"
                     ) from error
+            changelog_response = await transport.send(
+                HttpRequest(method="GET", url=self.CHANGELOG_URL)
+            )
+            if changelog_response.status != 200:
+                raise SchemaProviderError(
+                    "Schema changelog refresh returned HTTP "
+                    f"{changelog_response.status}"
+                )
+            try:
+                staged_manager.save_changelog(changelog_response.data)
+            except Exception as error:
+                raise SchemaProviderError(
+                    f"Unable to stage schema changelog: {error}"
+                ) from error
             try:
                 self._manager.publish_directory(
                     staged_directory, claim=publication_claim

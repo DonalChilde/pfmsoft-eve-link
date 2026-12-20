@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+import msgspec
 from httpx2 import Client
 from whenever import Instant
 
@@ -230,6 +231,25 @@ class SchemaCacheManager:
                 compatibility_date=schema.compatibility_date,
                 timestamp=schema.timestamp,
             )
+
+    def save_changelog(self, changelog: object) -> None:
+        """Persist one staged or live schema changelog."""
+        with self._lock(exclusive=True):
+            self._cache_directory.mkdir(parents=True, exist_ok=True)
+            (self._cache_directory / "changelog.json").write_bytes(
+                msgspec.json.encode(changelog)
+            )
+
+    def load_changelog(self) -> object:
+        """Load the changelog published with the current schema set."""
+        with self._lock(exclusive=False):
+            try:
+                content = (self._cache_directory / "changelog.json").read_bytes()
+            except FileNotFoundError as error:
+                raise FileNotFoundError(
+                    "No cached schema changelog is available"
+                ) from error
+            return msgspec.json.decode(content)
 
     def load(self, *, compatibility_date: str) -> EsiSchema:
         """Load a cached schema by compatibility date.

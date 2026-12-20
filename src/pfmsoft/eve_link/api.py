@@ -345,20 +345,17 @@ class EveLinkSchema:
         return generate_esi_schema_markdown_report(schema=schema)
 
     async def changelog(self) -> object:
-        """Fetch the live ESI schema changelog."""
+        """Return the changelog published with the cached schema set."""
         eve_link = self._eve_link
         eve_link._bind_loop()
-        response = await eve_link._transport.send(
-            HttpRequest(
-                method="GET",
-                url="https://esi.evetech.net/meta/changelog",
-            )
-        )
-        if response.status != 200:
+        if eve_link._schema_provider is None:
+            raise RuntimeError("No schema provider is configured")
+        try:
+            return eve_link._schema_provider._manager.load_changelog()
+        except Exception as error:
             raise EveLinkError(
-                f"Schema changelog fetch returned HTTP {response.status}"
-            )
-        return response.data
+                f"Unable to load cached schema changelog: {error}"
+            ) from error
 
 
 class EveLinkJob:
