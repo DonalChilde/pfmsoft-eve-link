@@ -2222,6 +2222,10 @@ Verified implemented and tested:
   explicit or `.jsonl` input, while other input remains buffered;
 - CLI run and validate stream completed results to stdout or privately staged files,
   cancel jobs on output errors, and publish finalized files atomically;
+- streamed execution updates progress per result; both commands report result
+  warnings and failure summaries on stderr even in quiet mode;
+- output format is inferred from `.json` or `.jsonl` destinations, defaults to JSON
+  for stdout, and requires an explicit option for unrecognized filenames;
 - streamed jobs publish completed results after a later input failure;
   POSIX pipe reads can be cancelled without closing caller-owned stdin; other
   platforms' event-loop pipe support and cancellation remain unverified;
