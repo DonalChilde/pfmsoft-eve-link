@@ -631,6 +631,34 @@ def test_cli_reports_malformed_json_document_before_execution(
     assert not request_services.requests
 
 
+@pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
+def test_cli_source_failure_before_results_leaves_stdout_empty(
+    tmp_path: Path, command: typer.Typer
+) -> None:
+    """A missing streaming input must not emit a partial JSON array."""
+    result = runner.invoke(
+        command, ["--quiet", "--from", str(tmp_path / "missing.jsonl")]
+    )
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "missing.jsonl" in result.stderr
+
+
+@pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
+@pytest.mark.parametrize(("input_format", "content"), [("json", "[]"), ("jsonl", "")])
+def test_empty_batch_produces_empty_json_array(
+    command: typer.Typer, input_format: str, content: str
+) -> None:
+    """Deferring the opening bracket still produces valid empty batch output."""
+    result = runner.invoke(
+        command, ["--quiet", "--input-format", input_format], input=content
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout) == []
+
+
 def test_run_adapter_requires_format_for_unrecognized_stdin(tmp_path: Path) -> None:
     """Unrecognized stdin content fails unless input-format is explicit."""
     result = runner.invoke(

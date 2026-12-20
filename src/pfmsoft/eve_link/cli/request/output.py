@@ -39,8 +39,6 @@ class ResultWriter:
         self._is_batch = is_batch
         self._indent = indent
         self._count = 0
-        if output_format == "json" and is_batch:
-            stream.write("[")
 
     def write(self, result: EsiResult) -> None:
         """Serialize and flush one complete result."""
@@ -60,7 +58,9 @@ class ResultWriter:
                 indent=self._indent,
             )
             if self._is_batch:
-                if self._count:
+                if not self._count:
+                    self._stream.write("[")
+                else:
                     self._stream.write(",")
                 if self._indent is None:
                     if self._count:
@@ -77,6 +77,8 @@ class ResultWriter:
         """Close the document and flush the output."""
         if self._output_format == "json":
             if self._is_batch:
+                if not self._count:
+                    self._stream.write("[")
                 if self._count and self._indent is not None:
                     self._stream.write("\n")
                 self._stream.write("]")
