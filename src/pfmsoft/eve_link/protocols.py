@@ -27,6 +27,8 @@ class HttpResponse(msgspec.Struct, kw_only=True, frozen=True):
     page_count: int | None = None
     retry_after: object | None = None
     error_limit_reset: object | None = None
+    monolith_retry_after: object | None = None
+    monolith_label: str | None = None
 
 
 @runtime_checkable

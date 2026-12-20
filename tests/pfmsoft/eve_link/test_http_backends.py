@@ -130,6 +130,44 @@ def test_error_limit_reset_rejects_negative_values() -> None:
     assert parse_error_limit_reset("invalid") is None
 
 
+@pytest.mark.parametrize("label", ["ConStopSpamming", "MailStopSpamming"])
+def test_documented_monolith_throttle_is_parsed(label: str) -> None:
+    """Known 520 labels convert 100-nanosecond ticks without evaluation."""
+    from pfmsoft.eve_link.http import parse_monolith_throttle
+
+    before = datetime.now(UTC)
+    parsed = parse_monolith_throttle(
+        {
+            "error": (
+                f"{{'error_label': '{label}', "
+                "'error_dict': {'remainingTime': 50000000L}}"
+            )
+        }
+    )
+    assert parsed is not None
+    parsed_label, deadline = parsed
+    assert parsed_label == label
+    assert (deadline - before).total_seconds() >= 4.9
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        None,
+        {"error": "not python"},
+        {"error": "{'error_label': 'Unknown', 'error_dict': {'remainingTime': 1L}}"},
+        {
+            "error": "{'error_label': 'MailStopSpamming', 'error_dict': {'remainingTime': -1L}}"
+        },
+    ],
+)
+def test_unrecognized_monolith_payload_is_not_a_cooldown(data: object) -> None:
+    """Unknown 520 bodies remain ordinary server errors."""
+    from pfmsoft.eve_link.http import parse_monolith_throttle
+
+    assert parse_monolith_throttle(data) is None
+
+
 def test_oversized_rate_limit_delays_remain_conservative() -> None:
     """Unrepresentable delays must not crash or permit an early retry."""
     from pfmsoft.eve_link.http import parse_error_limit_reset, parse_retry_after

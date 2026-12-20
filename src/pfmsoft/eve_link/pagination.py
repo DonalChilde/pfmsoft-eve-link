@@ -102,7 +102,9 @@ class XPagesCollector:
                 ),
                 self._transport.send,
             )
-            if response.status in (420, 429):
+            if response.status in (420, 429) or (
+                response.status == 520 and response.monolith_retry_after is not None
+            ):
                 raise PaginationRateLimit(response)
             if response.status != 200:
                 raise PaginationError(

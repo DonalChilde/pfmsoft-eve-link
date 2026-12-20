@@ -357,6 +357,33 @@ def parse_error_limit_reset(value: str | None) -> datetime | None:
     return _delay_deadline(value.strip())
 
 
+_MONOLITH_ERROR = re.compile(
+    r"""['"]error_label['"]\s*:\s*['"](ConStopSpamming|MailStopSpamming)['"]"""
+    r""".*['"]remainingTime['"]\s*:\s*(\d+)L?""",
+    re.DOTALL,
+)
+
+
+def parse_monolith_throttle(data: object) -> tuple[str, datetime] | None:
+    """Parse documented ESI 520 labels and tick delays without evaluation."""
+    if not isinstance(data, dict):
+        return None
+    error = data.get("error")
+    if not isinstance(error, str):
+        return None
+    match = _MONOLITH_ERROR.search(error)
+    if match is None:
+        return None
+    digits = match.group(2).lstrip("0") or "0"
+    if len(digits) > 17:
+        return match.group(1), datetime.max.replace(tzinfo=UTC)
+    try:
+        delay = timedelta(seconds=int(digits) / 10_000_000)
+    except OverflowError:
+        return match.group(1), datetime.max.replace(tzinfo=UTC)
+    return match.group(1), datetime.now(UTC) + delay
+
+
 class HttpTransportAdapter:
     """httpx2 transport implementing the rewrite HTTP protocol."""
 
@@ -420,6 +447,9 @@ class HttpTransportAdapter:
                         response.headers.get("X-ErrorLimit-Reset")
                     ),
                 ) from error
+        monolith = (
+            parse_monolith_throttle(data) if response.status_code == 520 else None
+        )
         return HttpResponse(
             status=response.status_code,
             data=data,
@@ -428,6 +458,8 @@ class HttpTransportAdapter:
             error_limit_reset=parse_error_limit_reset(
                 response.headers.get("X-ErrorLimit-Reset")
             ),
+            monolith_retry_after=monolith[1] if monolith is not None else None,
+            monolith_label=monolith[0] if monolith is not None else None,
         )
 
     async def close(self) -> None:

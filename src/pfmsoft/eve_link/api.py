@@ -1020,7 +1020,11 @@ class EveLink:
                     raise
             else:
                 last_response = response
-                if response.status in (420, 429):
+                if (
+                    response.status in (420, 429)
+                    or response.status == 520
+                    and response.monolith_retry_after is not None
+                ):
                     return response
                 if not self._is_retryable_response(response) or attempt >= 2:
                     return response
@@ -1149,6 +1153,9 @@ class EveLink:
         if response.status == 420:
             deadline = response.error_limit_reset
             buckets = (GLOBAL_ERROR_LIMIT_BUCKET,)
+        elif response.status == 520:
+            deadline = response.monolith_retry_after
+            buckets = (bucket,)
         else:
             deadline = response.retry_after
             if deadline is None and response.status == 429:
@@ -1624,12 +1631,17 @@ class EveLink:
                 ),
             )
 
-        if response.status in (429, 420):
-            bucket = f"esi:public:{operation_id}"
+        if response.status in (429, 420) or (
+            response.status == 520 and response.monolith_retry_after is not None
+        ):
             deadline = (
                 response.error_limit_reset
                 if response.status == 420
-                else response.retry_after
+                else (
+                    response.monolith_retry_after
+                    if response.status == 520
+                    else response.retry_after
+                )
             )
             try:
                 await self._persist_response_cooldown(response, bucket=bucket)
@@ -1651,6 +1663,11 @@ class EveLink:
                 )
             if response.status == 420 and deadline is None:
                 message = "420 response has no valid error-limit reset"
+            elif response.status == 520:
+                message = (
+                    f"520 Monolith rate limit response"
+                    f"{f': {response.monolith_label}' if response.monolith_label else ''}"
+                )
             elif response.status == 429:
                 message = "429 rate limit response"
             else:

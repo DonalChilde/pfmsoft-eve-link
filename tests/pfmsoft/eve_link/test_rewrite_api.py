@@ -524,6 +524,50 @@ def test_420_and_429_never_retry(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_monolith_520_never_retries_and_persists_cooldown(tmp_path: Path) -> None:
+    """Recognized Monolith throttling is not handled as an ordinary 5xx."""
+
+    async def scenario() -> None:
+        deadline = datetime.now(UTC) + timedelta(seconds=30)
+
+        class LimitedTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=520,
+                    data={"error": "throttled"},
+                    headers={},
+                    monolith_retry_after=deadline,
+                    monolith_label="MailStopSpamming",
+                )
+
+        rate_limit = _FakeRateLimit()
+        transport = LimitedTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=rate_limit,
+        )
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="PostMail")
+            ).results()
+        ]
+
+        assert len(transport.requests) == 1
+        assert isinstance(results[0].result, EsiFailure)
+        assert results[0].result.error.code == "rate_limit_error"
+        assert "MailStopSpamming" in results[0].result.error.message
+        assert rate_limit.cooldowns == [("esi:public:PostMail", deadline)]
+
+    asyncio.run(scenario())
+
+
 def test_429_without_retry_after_uses_one_minute_fallback(tmp_path: Path) -> None:
     """Unidentified 429 responses apply a one-minute route cooldown."""
 

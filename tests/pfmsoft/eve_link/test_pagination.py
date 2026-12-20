@@ -1,10 +1,15 @@
 """Tests for rewrite pagination workflows."""
 
 import asyncio
+from datetime import UTC, datetime
 
 import pytest
 
-from pfmsoft.eve_link.pagination import PaginationError, XPagesCollector
+from pfmsoft.eve_link.pagination import (
+    PaginationError,
+    PaginationRateLimit,
+    XPagesCollector,
+)
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 
 
@@ -120,6 +125,31 @@ class _PageTransport:
 
     async def close(self) -> None:
         return None
+
+
+def test_monolith_page_response_is_preserved_for_coordinator() -> None:
+    """A recognized 520 page is not reduced to a generic pagination failure."""
+
+    async def scenario() -> None:
+        response = HttpResponse(
+            status=520,
+            data={"error": "throttled"},
+            headers={},
+            monolith_retry_after=datetime.now(UTC),
+            monolith_label="ConStopSpamming",
+        )
+
+        class LimitedTransport:
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                return response
+
+        with pytest.raises(PaginationRateLimit) as caught:
+            await XPagesCollector(transport=LimitedTransport()).collect(
+                HttpRequest(method="GET", url="https://example.test/")
+            )
+        assert caught.value.response is response
+
+    asyncio.run(scenario())
 
 
 def test_collects_all_x_pages_with_page_parameter() -> None:

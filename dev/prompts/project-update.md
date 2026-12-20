@@ -2207,6 +2207,9 @@ Verified implemented and tested:
   bounded retry budgets, and Monolith-route fallback;
 - reservation storage failures are reported without resending received requests;
   malformed 420/429 bodies retain cooldown headers and do not bypass cooldowns;
+- recognized `ConStopSpamming` and `MailStopSpamming` 520 responses are parsed
+  without evaluation, fail without generic 5xx retries, and persist the reported
+  Monolith cooldown; paginated 520 responses remain available to the coordinator;
 - HTTP transport enforces a total network deadline per attempt; incorporating the
   final reservation write into that same deadline remains unfinished;
 - cache, rate-limit, and authentication worker calls finish before cancellation
