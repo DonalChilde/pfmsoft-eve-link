@@ -1,5 +1,6 @@
 """Pagination protocols and X-Pages collection."""
 
+import asyncio
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from typing import Protocol, cast
@@ -11,6 +12,7 @@ from pfmsoft.eve_link.protocols import (
     ManagedPageSender,
     PageSender,
 )
+from pfmsoft.eve_link.retry import retry_delay
 
 
 class PaginationError(EveLinkError):
@@ -154,4 +156,5 @@ class XPagesCollector:
                 raise PaginationError(
                     f"X-Pages collection reached restart limit: {mismatch}"
                 )
+            await asyncio.sleep(retry_delay(attempt))
         raise PaginationError("X-Pages collection ended without a complete result")

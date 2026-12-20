@@ -1,7 +1,6 @@
 """Public facade and job boundary for the eve-link rewrite."""
 
 import asyncio
-import random
 import uuid
 from collections.abc import AsyncIterable, AsyncIterator, Iterable, Mapping, Sized
 from copy import deepcopy
@@ -61,6 +60,7 @@ from pfmsoft.eve_link.request_decoding import (
     sanitize_submitted,
 )
 from pfmsoft.eve_link.request_runtime import build_runtime_http_request, target_uri
+from pfmsoft.eve_link.retry import retry_delay
 from pfmsoft.eve_link.schema.operation_index import OperationIndex
 from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
 from pfmsoft.eve_link.schema_provider import SchemaCacheEmptyError, SchemaProvider
@@ -961,10 +961,7 @@ class EveLink:
                     return response
                 if not self._is_retryable_response(response) or attempt >= 2:
                     return response
-            delay = (
-                random.uniform(0.5, 1.0) if attempt == 0 else random.uniform(1.0, 2.0)
-            )
-            await asyncio.sleep(delay)
+            await asyncio.sleep(retry_delay(attempt))
         if last_response is not None:
             return last_response
         if last_error is not None:

@@ -456,7 +456,7 @@ def test_paginated_requests_reserve_each_page_attempt(
 
     monkeypatch.setattr(run_command.PersistentRateLimitState, "reserve", reserve)
     monkeypatch.setattr(request_services, "send", send)
-    monkeypatch.setattr("pfmsoft.eve_link.api.random.uniform", lambda *_: 0.0)
+    monkeypatch.setattr("pfmsoft.eve_link.retry.random.uniform", lambda *_: 0.0)
     result = runner.invoke(
         app,
         ["--quiet", "--input-format", "json", "--schema", str(paged_schema)],

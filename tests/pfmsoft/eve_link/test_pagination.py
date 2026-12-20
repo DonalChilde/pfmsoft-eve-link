@@ -8,6 +8,95 @@ from pfmsoft.eve_link.pagination import PaginationError, XPagesCollector
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 
 
+def test_collection_restarts_back_off_before_refetching(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Consistency retries use increasing delays and stop after the final attempt."""
+
+    async def scenario() -> None:
+        delays: list[float] = []
+
+        async def record_sleep(delay: float) -> None:
+            delays.append(delay)
+
+        def minimum_delay(lower: float, upper: float) -> float:
+            return lower
+
+        monkeypatch.setattr(asyncio, "sleep", record_sleep)
+        monkeypatch.setattr("random.uniform", minimum_delay)
+
+        class ChangingTransport:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.calls += 1
+                revision = "28" if self.calls % 2 else "29"
+                return HttpResponse(
+                    status=200,
+                    data=[revision],
+                    headers={
+                        "x-pages": "1",
+                        "last-modified": f"Wed, 21 Oct 2015 07:{revision}:00 GMT",
+                    },
+                )
+
+        transport = ChangingTransport()
+        with pytest.raises(PaginationError, match="restart limit"):
+            await XPagesCollector(transport=transport, max_restarts=2).collect(
+                HttpRequest(method="GET", url="https://example.test/")
+            )
+        assert transport.calls == 6
+        assert delays == [0.5, 1.0]
+
+    asyncio.run(scenario())
+
+
+def test_cancellation_during_restart_backoff_stops_collection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancellation during backoff cannot start another page request."""
+
+    async def scenario() -> None:
+        waiting = asyncio.Event()
+
+        async def pause(delay: float) -> None:
+            waiting.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(asyncio, "sleep", pause)
+
+        class ChangingTransport:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.calls += 1
+                revision = "28" if self.calls == 1 else "29"
+                return HttpResponse(
+                    status=200,
+                    data=[revision],
+                    headers={
+                        "x-pages": "1",
+                        "last-modified": f"Wed, 21 Oct 2015 07:{revision}:00 GMT",
+                    },
+                )
+
+        transport = ChangingTransport()
+        task = asyncio.create_task(
+            XPagesCollector(transport=transport).collect(
+                HttpRequest(method="GET", url="https://example.test/")
+            )
+        )
+        await asyncio.wait_for(waiting.wait(), timeout=1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert transport.calls == 2
+
+    asyncio.run(scenario())
+
+
 class _PageTransport:
     def __init__(self) -> None:
         self.requests: list[HttpRequest] = []
