@@ -139,6 +139,26 @@ def test_oversized_rate_limit_delays_remain_conservative() -> None:
         assert parser("99999999999999999999") == datetime.max.replace(tzinfo=UTC)
 
 
+def test_zero_padded_delay_remains_zero() -> None:
+    """A long zero delay is valid and must not saturate to an infinite wait."""
+    from pfmsoft.eve_link.http import parse_error_limit_reset, parse_retry_after
+
+    before = datetime.now(UTC)
+    for parser in (parse_retry_after, parse_error_limit_reset):
+        deadline = parser("0" * 5000)
+        assert deadline is not None
+        assert before <= deadline <= datetime.now(UTC)
+
+
+@pytest.mark.parametrize("value", ["-0", "+5", "1_0", "\u0661", "1.5"])
+def test_rate_limit_delays_reject_non_http_integers(value: str) -> None:
+    """Malformed delay fields cannot create an early cooldown deadline."""
+    from pfmsoft.eve_link.http import parse_error_limit_reset, parse_retry_after
+
+    assert parse_error_limit_reset(value) is None
+    assert parse_retry_after(value) is None
+
+
 @pytest.mark.parametrize(
     ("vary", "control"),
     [

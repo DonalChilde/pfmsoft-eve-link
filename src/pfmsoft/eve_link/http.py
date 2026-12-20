@@ -320,19 +320,13 @@ class DiskCacheBackend:
 
 def _delay_deadline(value: str) -> datetime | None:
     """Convert delay seconds to a deadline, saturating on overflow."""
-    digits = value.removeprefix("+")
-    if digits.isascii() and digits.isdecimal():
-        value = digits.lstrip("0") or "0"
-        if len(value) > 12:
-            return datetime.max.replace(tzinfo=UTC)
-    try:
-        seconds = int(value)
-    except ValueError:
+    if not value.isascii() or not value.isdecimal():
         return None
-    if seconds < 0:
-        return None
+    digits = value.lstrip("0") or "0"
+    if len(digits) > 12:
+        return datetime.max.replace(tzinfo=UTC)
     try:
-        return datetime.now(UTC) + timedelta(seconds=seconds)
+        return datetime.now(UTC) + timedelta(seconds=int(digits))
     except OverflowError:
         return datetime.max.replace(tzinfo=UTC)
 
