@@ -62,7 +62,11 @@ from pfmsoft.eve_link.request_decoding import (
 )
 from pfmsoft.eve_link.request_runtime import build_runtime_http_request, target_uri
 from pfmsoft.eve_link.retry import retry_delay
-from pfmsoft.eve_link.schema.operation_index import OperationIndex
+from pfmsoft.eve_link.schema.operation_index import (
+    OperationIndex,
+    RateLimitMetadata,
+    SchemaIndexError,
+)
 from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
 from pfmsoft.eve_link.schema_provider import SchemaCacheEmptyError, SchemaProvider
 from pfmsoft.eve_link.schema_selection import SchemaSelection, SchemaSelectionError
@@ -110,6 +114,41 @@ def _header_integer(headers: dict[str, str], *, name: str) -> int | None:
     if value is None or not value.isascii() or not value.isdecimal():
         return None
     return int(value)
+
+
+def _response_rate_limit(
+    response: HttpResponse,
+) -> tuple[str, int, timedelta] | None:
+    headers = {name.casefold(): value for name, value in response.headers.items()}
+    group = headers.get("x-ratelimit-group")
+    limit = headers.get("x-ratelimit-limit")
+    if group is None or not group.strip() or limit is None:
+        return None
+    max_text, separator, window_size = limit.partition("/")
+    max_tokens = _header_integer({"value": max_text}, name="value")
+    if not separator or max_tokens is None or max_tokens <= 0:
+        return None
+    try:
+        window = RateLimitMetadata(
+            group=group,
+            max_tokens=max_tokens,
+            window_size=window_size,
+        ).window_duration
+    except SchemaIndexError:
+        return None
+    return group, max_tokens, window
+
+
+def _bucket_identity(bucket: str) -> str:
+    if bucket.startswith("esi:group:"):
+        suffix = bucket.removeprefix("esi:group:").rsplit(":", 1)[-1]
+        if suffix == "public":
+            return "public"
+        prefix, separator, character_id = bucket.rpartition(":character:")
+        return f"character:{character_id}" if separator and prefix else "public"
+    if bucket.startswith("esi:character:"):
+        return ":".join(bucket.split(":")[:3]).removeprefix("esi:")
+    return "public"
 
 
 def _cancelled_request(submitted: object) -> dict[str, object] | None:
@@ -1023,7 +1062,9 @@ class EveLink:
             job._outcome_unknown = False
         if reservation is not None and self._rate_limit is not None:
             try:
-                await self._release_attempt(reservation, response=response)
+                await self._release_attempt(
+                    reservation, response=response, bucket=bucket
+                )
             except RateLimitOperationError as release_error:
                 if response.status in (420, 429):
                     try:
@@ -1064,7 +1105,7 @@ class EveLink:
         return reservation
 
     async def _release_attempt(
-        self, reservation: object, *, response: HttpResponse
+        self, reservation: object, *, response: HttpResponse, bucket: str
     ) -> None:
         rate_limit = self._rate_limit
         if rate_limit is None:
@@ -1073,11 +1114,20 @@ class EveLink:
             )
         used = _header_integer(response.headers, name="x-ratelimit-used")
         remaining = _header_integer(response.headers, name="x-ratelimit-remaining")
+        learned = _response_rate_limit(response)
+        target_bucket = (
+            f"esi:group:{learned[0]}:{_bucket_identity(bucket)}"
+            if learned is not None
+            else None
+        )
         try:
             released = await rate_limit.release(
                 reservation,
                 used=(_response_token_cost(response.status) if used is None else used),
                 remaining=remaining,
+                target_bucket=target_bucket,
+                max_tokens=learned[1] if learned is not None else None,
+                window=learned[2] if learned is not None else None,
             )
         except Exception as error:
             raise RateLimitOperationError(
@@ -1097,14 +1147,21 @@ class EveLink:
         if rate_limit is None:
             return
         if response.status == 420:
-            bucket = GLOBAL_ERROR_LIMIT_BUCKET
             deadline = response.error_limit_reset
+            buckets = (GLOBAL_ERROR_LIMIT_BUCKET,)
         else:
             deadline = response.retry_after
             if deadline is None and response.status == 429:
                 deadline = datetime.now(UTC) + timedelta(seconds=60)
+            buckets = (bucket,)
+            learned = _response_rate_limit(response)
+            if learned is not None:
+                group_bucket = f"esi:group:{learned[0]}:{_bucket_identity(bucket)}"
+                if group_bucket != bucket:
+                    buckets = (bucket, group_bucket)
         if deadline is not None:
-            await rate_limit.set_cooldown(bucket=bucket, deadline=deadline)
+            for target in buckets:
+                await rate_limit.set_cooldown(bucket=target, deadline=deadline)
 
     async def _invalidate_after_response(
         self, request: HttpRequest, status: int
@@ -1380,7 +1437,12 @@ class EveLink:
                             )
                             has_validators = True
             if response is None:
-                bucket = f"esi:public:{operation_id}"
+                identity = (
+                    f"character:{authorization.character_id}"
+                    if isinstance(authorization, EsiAuthorization)
+                    else "public"
+                )
+                bucket = f"esi:{identity}:{operation_id}"
                 if self._rate_limit is not None:
                     try:
                         rate_limit_metadata = (
@@ -1389,17 +1451,23 @@ class EveLink:
                             else None
                         )
                         if rate_limit_metadata is not None:
-                            identity = (
-                                f"character:{authorization.character_id}"
-                                if isinstance(authorization, EsiAuthorization)
-                                else "public"
-                            )
                             bucket = f"esi:group:{rate_limit_metadata.group}:{identity}"
                             await self._rate_limit.configure_bucket(
                                 bucket=bucket,
                                 max_tokens=rate_limit_metadata.max_tokens,
                                 window=rate_limit_metadata.window_duration,
                             )
+                        else:
+                            learned_policy = await self._rate_limit.resolve_bucket(
+                                bucket
+                            )
+                            if learned_policy is not None:
+                                bucket, max_tokens, window_seconds = learned_policy
+                                await self._rate_limit.configure_bucket(
+                                    bucket=bucket,
+                                    max_tokens=max_tokens,
+                                    window=timedelta(seconds=window_seconds),
+                                )
                         active_bucket: str | None = None
                         for scope in (GLOBAL_ERROR_LIMIT_BUCKET, bucket):
                             if (
@@ -1465,7 +1533,9 @@ class EveLink:
                             reservation = await self._reserve_attempt(bucket, job=job)
                         response = await self._paginator.collect(http_request)
                         if reservation is not None and self._rate_limit is not None:
-                            await self._release_attempt(reservation, response=response)
+                            await self._release_attempt(
+                                reservation, response=response, bucket=bucket
+                            )
                 else:
                     response = await self._send_with_retries(
                         http_request=conditional_request,

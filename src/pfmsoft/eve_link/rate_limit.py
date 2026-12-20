@@ -447,6 +447,9 @@ class PersistentRateLimitState:
         *,
         used: int | None = None,
         remaining: object | None = None,
+        target_bucket: str | None = None,
+        max_tokens: object | None = None,
+        window: object | None = None,
     ) -> bool:
         """Release one reservation and reconcile its reported token use."""
         if not isinstance(reservation, RateLimitReservation):
@@ -459,6 +462,24 @@ class PersistentRateLimitState:
             raise RateLimitStateError(
                 "Rate-limit remaining capacity must be a nonnegative integer"
             )
+        policy_args = (target_bucket, max_tokens, window)
+        if any(value is not None for value in policy_args) and not all(
+            value is not None for value in policy_args
+        ):
+            raise RateLimitStateError("Incomplete learned rate-limit policy")
+        if target_bucket is not None and (
+            not isinstance(target_bucket, str)
+            or not target_bucket.strip()
+            or type(max_tokens) is not int
+            or max_tokens <= 0
+            or not isinstance(window, timedelta)
+            or window <= timedelta(0)
+        ):
+            raise RateLimitStateError("Invalid learned rate-limit policy")
+        learned_window = (
+            window.total_seconds() if isinstance(window, timedelta) else None
+        )
+        target = target_bucket if target_bucket is not None else reservation.bucket
 
         def release_sync() -> bool:
             ledger_key = f"eve-link:rate-limit:ledger:{reservation.bucket}"
@@ -480,27 +501,43 @@ class PersistentRateLimitState:
                         )
                         > now
                     }
-                    usage_key = f"eve-link:rate-limit:usage:{reservation.bucket}"
+                    usage_key = f"eve-link:rate-limit:usage:{target}"
                     usage = _validated_usage(
-                        self._cache.get(usage_key, []), bucket=reservation.bucket
+                        self._cache.get(usage_key, []), bucket=target
                     )
-                    policy_key = f"eve-link:rate-limit:policy:{reservation.bucket}"
+                    policy_key = f"eve-link:rate-limit:policy:{target}"
+                    if target_bucket is not None and max_tokens is not None:
+                        assert learned_window is not None
+                        existing_policy = self._cache.get(policy_key, None)
+                        if existing_policy is not None:
+                            existing_max, existing_window = _validated_policy(
+                                existing_policy, bucket=target
+                            )
+                            if (
+                                existing_max < max_tokens
+                                or existing_window > learned_window
+                            ):
+                                raise RateLimitStateError(
+                                    f"Conflicting bucket limit for '{target}'"
+                                )
+                        self._cache.set(policy_key, (max_tokens, learned_window))
+                        self._cache.set(
+                            f"eve-link:rate-limit:route:{reservation.bucket}",
+                            (target, max_tokens, learned_window),
+                        )
                     policy_value = self._cache.get(policy_key, None)
                     window_seconds = (
                         None
                         if policy_value is None
-                        else _validated_policy(policy_value, bucket=reservation.bucket)[
-                            1
-                        ]
+                        else _validated_policy(policy_value, bucket=target)[1]
                     )
                     if remaining is not None:
                         if window_seconds is None:
                             raise RateLimitStateError(
-                                f"No bucket limit for remaining observation "
-                                f"'{reservation.bucket}'"
+                                f"No bucket limit for remaining observation '{target}'"
                             )
                         self._cache.set(
-                            f"eve-link:rate-limit:remaining:{reservation.bucket}",
+                            f"eve-link:rate-limit:remaining:{target}",
                             (now.isoformat(), remaining),
                             expire=window_seconds,
                         )
@@ -511,7 +548,7 @@ class PersistentRateLimitState:
                             if (
                                 _validated_datetime(
                                     item[0],
-                                    label=f"usage ledger for '{reservation.bucket}'",
+                                    label=f"usage ledger for '{target}'",
                                 )
                                 + timedelta(seconds=window_seconds)
                                 > now
@@ -555,6 +592,34 @@ class PersistentRateLimitState:
             raise RateLimitStateError(
                 f"Unable to release reservation '{reservation.reservation_id}': {error}"
             ) from error
+
+    async def resolve_bucket(self, route_bucket: str) -> tuple[str, int, float] | None:
+        """Return a response-learned group policy for a route bucket."""
+        key = f"eve-link:rate-limit:route:{route_bucket}"
+        try:
+            value = await run_blocking(
+                "reading a learned rate-limit route", self._cache.get, key, None
+            )
+        except Exception as error:
+            raise RateLimitStateError(
+                f"Unable to resolve rate-limit route '{route_bucket}': {error}"
+            ) from error
+        if value is None:
+            return None
+        if (
+            not isinstance(value, (list, tuple))
+            or len(value) != 3
+            or not isinstance(value[0], str)
+            or type(value[1]) is not int
+            or value[1] <= 0
+            or type(value[2]) not in (int, float)
+            or not math.isfinite(value[2])
+            or value[2] <= 0
+        ):
+            raise RateLimitStateError(
+                f"Invalid learned rate-limit route '{route_bucket}'"
+            )
+        return value[0], value[1], float(value[2])
 
     async def set_cooldown(
         self,

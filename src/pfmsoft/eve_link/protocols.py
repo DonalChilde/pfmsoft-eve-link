@@ -126,6 +126,9 @@ class RateLimitBackend(Protocol):
     ) -> None:
         """Publish a bucket's token capacity and floating-window duration."""
 
+    async def resolve_bucket(self, route_bucket: str) -> tuple[str, int, float] | None:
+        """Return a response-learned bucket and policy for a route."""
+
     async def reserve(self, *, bucket: str, cost: int) -> object:
         """Atomically check applicable cooldowns and reserve bucket capacity."""
 
@@ -135,6 +138,9 @@ class RateLimitBackend(Protocol):
         *,
         used: int | None = None,
         remaining: object | None = None,
+        target_bucket: str | None = None,
+        max_tokens: object | None = None,
+        window: object | None = None,
     ) -> bool:
         """Release an existing reservation."""
 

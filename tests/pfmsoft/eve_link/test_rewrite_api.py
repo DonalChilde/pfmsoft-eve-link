@@ -82,12 +82,18 @@ class _FakeRateLimit:
         self.reserved.append((bucket, cost))
         return reservation
 
+    async def resolve_bucket(self, route_bucket: str) -> tuple[str, int, float] | None:
+        return None
+
     async def release(
         self,
         reservation: object,
         *,
         used: int | None = None,
         remaining: object | None = None,
+        target_bucket: str | None = None,
+        max_tokens: object | None = None,
+        window: object | None = None,
     ) -> bool:
         self.released.append((reservation, used, remaining))
         return True
@@ -291,6 +297,9 @@ def test_rate_limit_release_failure_does_not_retry_received_request(
                 *,
                 used: int | None = None,
                 remaining: object | None = None,
+                target_bucket: str | None = None,
+                max_tokens: object | None = None,
+                window: object | None = None,
             ) -> bool:
                 if release_result == "raise":
                     raise OSError("reservation store unavailable")
@@ -409,6 +418,9 @@ def test_rate_limit_cooldown_survives_reservation_release_failure(
                 *,
                 used: int | None = None,
                 remaining: object | None = None,
+                target_bucket: str | None = None,
+                max_tokens: object | None = None,
+                window: object | None = None,
             ) -> bool:
                 raise OSError("reservation store unavailable")
 
@@ -667,6 +679,50 @@ def test_run_429_sets_retry_cooldown(tmp_path: Path) -> None:
         assert isinstance(results[0].result, EsiFailure)
         assert results[0].result.error.http_status == 429
         assert len(rate_limit.cooldowns) == 1
+
+    asyncio.run(scenario())
+
+
+def test_429_applies_cooldown_to_learned_group_and_route(tmp_path: Path) -> None:
+    """A valid group observation cannot leave either known scope unpaused."""
+
+    async def scenario() -> None:
+        deadline = datetime.now(UTC) + timedelta(seconds=30)
+
+        class LimitedTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                return HttpResponse(
+                    status=429,
+                    data=None,
+                    headers={
+                        "X-Ratelimit-Group": "market",
+                        "X-Ratelimit-Limit": "600/15m",
+                    },
+                    retry_after=deadline,
+                )
+
+        rate_limit = _FakeRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=LimitedTransport(),
+            rate_limit=rate_limit,
+        )
+        results = [
+            result
+            async for result in eve_link.run(
+                EsiRequest(operation_id="GetUnknown")
+            ).results()
+        ]
+
+        assert isinstance(results[0].result, EsiFailure)
+        assert rate_limit.cooldowns == [
+            ("esi:public:GetUnknown", deadline),
+            ("esi:group:market:public", deadline),
+        ]
 
     asyncio.run(scenario())
 
@@ -1070,6 +1126,51 @@ def test_response_rate_limit_headers_are_reconciled(tmp_path: Path) -> None:
 
         assert isinstance(results[0].result, EsiSuccess)
         assert rate_limit.released[0][1:] == (1, 42)
+
+    asyncio.run(scenario())
+
+
+def test_response_headers_enable_group_for_later_requests(tmp_path: Path) -> None:
+    """An unannotated route adopts the group from its prior response."""
+
+    async def scenario() -> None:
+        class LearnedTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=200,
+                    data={"ok": True},
+                    headers={
+                        "X-Ratelimit-Group": "market",
+                        "X-Ratelimit-Limit": "10/15m",
+                        "X-Ratelimit-Remaining": "8",
+                        "X-Ratelimit-Used": "2",
+                    },
+                )
+
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        transport = LearnedTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            rate_limit=state,
+        )
+        request = EsiRequest(operation_id="GetUnknown")
+        for _ in range(2):
+            results = [result async for result in eve_link.run(request).results()]
+            assert isinstance(results[0].result, EsiSuccess)
+
+        policy = await state.resolve_bucket("esi:public:GetUnknown")
+        assert policy == (
+            "esi:group:market:public",
+            10,
+            timedelta(minutes=15).total_seconds(),
+        )
+        await state.close()
 
     asyncio.run(scenario())
 

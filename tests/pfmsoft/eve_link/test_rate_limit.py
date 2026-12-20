@@ -140,6 +140,32 @@ def test_unreleased_reservation_retains_full_bucket_window(tmp_path: Path) -> No
     asyncio.run(scenario())
 
 
+def test_response_learns_group_for_future_route_admission(tmp_path: Path) -> None:
+    """A route without schema metadata reuses its valid response group."""
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        reservation = await state.reserve(bucket="esi:public:GetUnknown", cost=5)
+        assert await state.release(
+            reservation,
+            used=2,
+            remaining=8,
+            target_bucket="esi:group:market:public",
+            max_tokens=10,
+            window=timedelta(minutes=15),
+        )
+        assert await state.resolve_bucket("esi:public:GetUnknown") == (
+            "esi:group:market:public",
+            10,
+            timedelta(minutes=15).total_seconds(),
+        )
+        with pytest.raises(RateLimitCapacityError, match="capacity"):
+            await state.reserve(bucket="esi:group:market:public", cost=9)
+        await state.close()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize(
     ("max_tokens", "window"),
     [

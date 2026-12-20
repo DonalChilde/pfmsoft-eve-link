@@ -2256,7 +2256,10 @@ Verified implemented and tested:
   documented minute/hour windows can be interpreted on demand and schema-selected
   public groups now enforce persistent floating-window capacity with five-percent
   headroom. The facade reserves the worst-case five-token cost and reconciles the
-  documented status-class cost after each received response;
+  documented status-class cost or valid reported token use after each received
+  response. Server-reported remaining capacity and response-learned groups are
+  retained across requests; known 429 cooldowns apply to both route and learned
+  group scopes;
 - CLI transports identify eve-link by name, version, and project URL; embedded
   transports can use `build_eve_link_user_agent` to prepend a validated host chain;
 - recursive server-error redaction and runtime header/body request construction.
