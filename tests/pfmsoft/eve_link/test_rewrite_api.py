@@ -9,7 +9,7 @@ from pathlib import Path
 import msgspec
 import pytest
 
-import pfmsoft.eve_link.api as api
+from pfmsoft.eve_link import api
 from pfmsoft.eve_link.api import EveLink
 from pfmsoft.eve_link.configuration import (
     EveLinkSettings,

@@ -54,7 +54,7 @@ class BenchmarkTransport:
 
     async def close(self) -> None:
         """Release no resources."""
-        return None
+        return
 
 
 def operation_index() -> object:

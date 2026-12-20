@@ -1967,9 +1967,7 @@ class EveLink:
                     )
             if isinstance(error, CacheBackendError):
                 code = "cache_error"
-            elif isinstance(error, RateLimitOperationError):
-                code = "rate_limit_error"
-            elif isinstance(error, HttpBackendError) and error.http_status in (
+            elif isinstance(error, RateLimitOperationError) or isinstance(error, HttpBackendError) and error.http_status in (
                 420,
                 429,
             ):

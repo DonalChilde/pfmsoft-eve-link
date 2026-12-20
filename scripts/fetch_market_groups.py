@@ -243,7 +243,7 @@ def _process_market_group_details(
             path_int[market_group_id] = parent_path_int + (market_group_id,)
         return path_int[market_group_id]
 
-    for mg_id in market_group_details.keys():
+    for mg_id in market_group_details:
         build_path_str(mg_id)
         build_path_int(mg_id)
 

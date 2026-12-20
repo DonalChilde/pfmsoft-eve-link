@@ -135,12 +135,11 @@ def test_staged_output_file_preserves_destination_on_failure(tmp_path: Path) -> 
     destination = tmp_path / "output.json"
     destination.write_text("original", encoding="utf-8")
 
-    with pytest.raises(OSError, match="write failed"):
-        with helpers.staged_output_file(
-            source=Path("-"), destination=destination, overwrite=True
-        ) as stream:
-            stream.write("partial")
-            raise OSError("write failed")
+    with pytest.raises(OSError, match="write failed"), helpers.staged_output_file(
+        source=Path("-"), destination=destination, overwrite=True
+    ) as stream:
+        stream.write("partial")
+        raise OSError("write failed")
 
     assert destination.read_text(encoding="utf-8") == "original"
     assert list(tmp_path.iterdir()) == [destination]
