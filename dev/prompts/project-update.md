@@ -2187,7 +2187,8 @@ Verified implemented and tested:
 - diskcache-oxide HTTP/rate-limit adapters and transactional versioned cache
   publication; invalidation generation fences are not yet integrated with writes;
 - facade cache hits now require verifiable freshness; no-store responses are not
-  retained, and stale responses are fetched again without conditional revalidation;
+  retained, stale responses are fetched again without conditional revalidation,
+  and unrepresentable freshness values are logged and bypass caching;
 - persistent 420/429 cooldowns, response-header parsing, per-job diagnostics,
   bounded retry budgets, and Monolith-route fallback;
 - JSON/JSONL parsing components, sample generation, direct schema commands,

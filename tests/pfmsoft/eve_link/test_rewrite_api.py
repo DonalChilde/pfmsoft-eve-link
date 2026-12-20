@@ -1504,12 +1504,14 @@ def test_facade_does_not_cache_noncacheable_responses(
     [
         {"cache-control": "max-age=0"},
         {"cache-control": "max-age=60", "age": "60"},
+        {"cache-control": "max-age=99999999999999999999"},
+        {"cache-control": "max-age=999999999999999999999"},
     ],
 )
 def test_facade_does_not_reuse_stale_cached_response(
     tmp_path: Path, headers: dict[str, str]
 ) -> None:
-    """An immediately stale response cannot be served as a fresh cache hit."""
+    """Stale or unrepresentable freshness cannot produce a cache hit."""
 
     async def scenario() -> None:
         class StaleTransport(_FakeTransport):
@@ -1543,6 +1545,54 @@ def test_facade_does_not_reuse_stale_cached_response(
             if isinstance(result.result, EsiSuccess)
         ] == [1, 2]
         assert len(transport.requests) == 2
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("replacement_status", [200, 204])
+def test_facade_discards_stale_entry_after_uncacheable_replacement(
+    tmp_path: Path, replacement_status: int
+) -> None:
+    """Uncacheable replacements remove a retained stale response."""
+
+    async def scenario() -> None:
+        class ReplacementTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                if len(self.requests) == 1:
+                    return HttpResponse(
+                        status=200,
+                        data="old",
+                        headers={"cache-control": "no-cache", "etag": '"old"'},
+                    )
+                return HttpResponse(
+                    status=replacement_status,
+                    data=None,
+                    headers={"cache-control": "no-store"},
+                )
+
+        transport = ReplacementTransport()
+        cache = _MemoryCache()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            cache=cache,
+        )
+        request = EsiRequest(operation_id="GetStatus")
+        first = [result async for result in eve_link.run(request).results()]
+        assert isinstance(first[0].result, EsiSuccess)
+        assert first[0].result.data == "old"
+        assert len(cache.values) == 1
+
+        second = [result async for result in eve_link.run(request).results()]
+        assert isinstance(second[0].result, EsiSuccess)
+        assert second[0].result.http_status == replacement_status
+        assert len(transport.requests) == 2
+        assert not cache.values
 
     asyncio.run(scenario())
 

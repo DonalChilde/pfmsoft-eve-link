@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import logging
 import re
 import uuid
 from collections.abc import Callable
@@ -397,12 +398,22 @@ def evaluate_http_cache_policy(
     if max_age_match:
         age_header = normalized.get("age", "0").strip()
         if not age_header.isascii() or not age_header.isdecimal():
+            logging.getLogger(__name__).warning("Invalid HTTP Age header")
             return False, None, True
-        age = int(age_header)
+        age_digits = age_header.lstrip("0") or "0"
+        max_age_digits = max_age_match.group(1).lstrip("0") or "0"
+        if len(age_digits) > 20 or len(max_age_digits) > 20:
+            logging.getLogger(__name__).warning("HTTP freshness value is too large")
+            return False, None, True
+        age = int(age_digits)
         date = _parse_http_date(normalized.get("date"))
         apparent_age = max(0.0, (received_at - date).total_seconds()) if date else 0
-        seconds = max(0, int(max_age_match.group(1)) - max(age, apparent_age))
-        expires_at = received_at + timedelta(seconds=seconds)
+        seconds = max(0, int(max_age_digits) - max(age, apparent_age))
+        try:
+            expires_at = received_at + timedelta(seconds=seconds)
+        except OverflowError:
+            logging.getLogger(__name__).warning("HTTP freshness expiry is out of range")
+            return False, None, True
         return True, expires_at, expires_at <= now
 
     validator_available = bool(
