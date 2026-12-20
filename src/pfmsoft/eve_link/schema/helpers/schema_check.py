@@ -43,8 +43,8 @@ def is_esi_schema_td(schema: dict[str, Any]) -> bool:
     Looks for the presence of the keys "dereferenced_schema" and "timestamp" in the schema,
     which indicates that it is an EsiSchemaTD dictionary.
     """
-    esi_schema_td_keys = {"dereferenced_schema", "timestamp"}
-    return esi_schema_td_keys == set(schema.keys())
+    required = {"dereferenced_schema", "timestamp"}
+    return required.issubset(schema) and set(schema).issubset(required | {"raw_schema"})
 
 
 def is_timestamped_schema(schema: dict[str, Any]) -> bool:

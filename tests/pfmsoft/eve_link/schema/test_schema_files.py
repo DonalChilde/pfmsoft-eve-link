@@ -69,6 +69,16 @@ def test_schema_shape_helpers_identify_supported_payloads() -> None:
     assert is_open_api_schema(raw) is True
     assert is_raw_schema(raw) is True
     assert is_esi_schema_td({"dereferenced_schema": {}, "timestamp": None}) is True
+    assert (
+        is_esi_schema_td(
+            {
+                "raw_schema": {},
+                "dereferenced_schema": {},
+                "timestamp": None,
+            }
+        )
+        is True
+    )
     assert is_timestamped_schema({"schema": {}, "timestamp": 1}) is True
 
 
@@ -104,6 +114,8 @@ def test_esi_schema_serialization_preserves_raw_document() -> None:
 
     assert restored.raw_schema == _raw_openapi_schema()
     assert restored.raw_schema is not restored.dereferenced_schema
+    reloaded = load_esi_schema(json.loads(schema.serialize()))
+    assert reloaded.raw_schema == _raw_openapi_schema()
 
 
 def test_load_esi_schema_accepts_dereferenced_openapi_without_timestamp() -> None:

@@ -61,6 +61,7 @@ def load_esi_schema(
     if is_esi_schema_td(schema_dict):
         # EsiSchemaTD is expected to be dereferenced, so we can just pass it through.
         return EsiSchema(
+            raw_schema=schema_dict.get("raw_schema"),
             dereferenced_schema=schema_dict["dereferenced_schema"],
             timestamp=schema_dict["timestamp"],
         )
