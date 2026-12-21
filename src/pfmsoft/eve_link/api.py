@@ -131,10 +131,10 @@ def _known_input_total(input_value: object) -> int | None:
         input_value, (EsiRequest, Mapping, DecodedRequest, InvalidRequestRecord)
     ):
         return 1
-    if isinstance(input_value, AsyncIterable):
-        return None
     if isinstance(input_value, Sized):
         return len(input_value)
+    if isinstance(input_value, AsyncIterable):
+        return None
     return None
 
 

@@ -42,6 +42,24 @@ def test_jsonl_stdin_read_can_be_cancelled_without_closing_stdin(
     asyncio.run(scenario())
 
 
+def test_jsonl_file_stream_retains_known_record_count(tmp_path: Path) -> None:
+    """Regular JSONL files expose a count without buffering request records."""
+    source_path = tmp_path / "requests.jsonl"
+    source_path.write_text(
+        '{"operation_id":"GetStatus"}\n{"operation_id":"GetStatus"}\n',
+        encoding="utf-8",
+    )
+
+    source = request_input.stream_jsonl_requests(source_path)
+    assert isinstance(source, request_input.SizedAsyncStream)
+    assert len(source) == 2
+
+    async def consume() -> list[object]:
+        return [record async for record in source]
+
+    assert len(asyncio.run(consume())) == 2
+
+
 @pytest.mark.skipif(os.name != "posix", reason="POSIX pipe readiness")
 def test_json_document_streams_before_eof_and_reports_late_error(
     monkeypatch: pytest.MonkeyPatch,

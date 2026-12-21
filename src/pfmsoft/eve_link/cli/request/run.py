@@ -1,7 +1,7 @@
 """Rewrite run command adapted from legacy CLI options."""
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterable, Callable
+from collections.abc import AsyncGenerator, AsyncIterable, Callable, Sized
 from contextlib import AsyncExitStack, aclosing
 from pathlib import Path
 from typing import Annotated, Literal, TextIO, cast
@@ -23,6 +23,7 @@ from pfmsoft.eve_link.cli.helpers import (
     output_stream,
 )
 from pfmsoft.eve_link.cli.request.input import (
+    SizedAsyncStream,
     open_json_requests,
     select_input_format,
     stream_json_document,
@@ -279,7 +280,12 @@ def make_requests(
                     prepare_auth(record)
                     yield record
 
-            job_source = streamed_requests(source)
+            prepared_source = streamed_requests(source)
+            job_source = (
+                SizedAsyncStream(prepared_source, total=len(source))
+                if isinstance(source, Sized)
+                else prepared_source
+            )
             await stack.enter_async_context(aclosing(job_source))
 
             transport = HttpTransportAdapter(user_agent=build_eve_link_user_agent())

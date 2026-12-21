@@ -4,7 +4,7 @@ import asyncio
 import os
 import stat
 import sys
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing, asynccontextmanager, nullcontext
 from io import UnsupportedOperation
 from pathlib import Path
@@ -25,6 +25,31 @@ from pfmsoft.eve_link.request_decoding import (
 
 type InputFormat = Literal["json", "jsonl"]
 type RequestRecord = DecodedRequest | InvalidRequestRecord
+
+
+class SizedAsyncStream[T]:
+    """Expose a known count while preserving async streaming."""
+
+    def __init__(self, source: AsyncGenerator[T], *, total: int) -> None:
+        """Wrap an async generator with its independently known item count."""
+        self._source = source
+        self._total = total
+
+    def __len__(self) -> int:
+        """Return the number of records expected from the source."""
+        return self._total
+
+    def __aiter__(self) -> AsyncIterator[T]:
+        """Iterate without buffering source records."""
+        return self
+
+    async def __anext__(self) -> T:
+        """Return the next source record."""
+        return await anext(self._source)
+
+    async def aclose(self) -> None:
+        """Close the wrapped async generator."""
+        await self._source.aclose()
 
 
 async def _read_chunks(stream: BinaryIO) -> AsyncGenerator[bytes]:
@@ -66,7 +91,7 @@ async def _input_chunks(file_in: Path) -> AsyncGenerator[bytes]:
                 yield chunk
 
 
-async def stream_jsonl_requests(file_in: Path) -> AsyncGenerator[RequestRecord]:
+async def _stream_jsonl_requests(file_in: Path) -> AsyncGenerator[RequestRecord]:
     """Decode JSONL input on demand, closing files opened by this function."""
     async with (
         aclosing(_input_chunks(file_in)) as chunks,
@@ -74,6 +99,28 @@ async def stream_jsonl_requests(file_in: Path) -> AsyncGenerator[RequestRecord]:
     ):
         async for record in records:
             yield record
+
+
+def _regular_jsonl_line_count(file_in: Path) -> int | None:
+    """Count regular-file records without consuming or decoding the stream."""
+    if file_in == Path("-"):
+        return None
+    try:
+        if not stat.S_ISREG(file_in.stat().st_mode):
+            return None
+        with file_in.open("rb") as source:
+            return sum(1 for _ in source)
+    except OSError:
+        return None
+
+
+def stream_jsonl_requests(
+    file_in: Path,
+) -> AsyncGenerator[RequestRecord] | SizedAsyncStream[RequestRecord]:
+    """Decode JSONL on demand and retain a regular file's known count."""
+    source = _stream_jsonl_requests(file_in)
+    total = _regular_jsonl_line_count(file_in)
+    return source if total is None else SizedAsyncStream(source, total=total)
 
 
 async def stream_json_document(file_in: Path) -> AsyncGenerator[JsonDocumentEvent]:
