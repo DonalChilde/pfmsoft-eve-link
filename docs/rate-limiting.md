@@ -25,10 +25,10 @@ A 420 with a valid `X-ErrorLimit-Reset` records a global cooldown. A 429 records
 used. Recognized Monolith 520 throttling labels are also persisted and never enter
 the generic 5xx retry path.
 
-Rate-limit state and response caching require local disk. Different
-diskcache-oxide storage formats can maintain separate ledgers even under the same
-requested directory; coordination does not extend to other machines or incompatible
-formats.
+The built-in persistent rate-limit and response-cache backends use local disk.
+The Python API can use other protocol-compatible backends. Processes coordinate
+only when they share compatible persistent rate-limit state; coordination does
+not extend to other machines or incompatible diskcache-oxide storage formats.
 
 Scheduler concurrency and pacing are configured by `scheduler.max_in_flight` and
 `scheduler.starts_per_minute` in `config.toml`. These are local per-facade limits,

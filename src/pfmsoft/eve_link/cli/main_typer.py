@@ -25,6 +25,19 @@ from pfmsoft.eve_link.snippets.log_config import (
 logger = logging.getLogger(__name__)
 
 
+def _show_version(value: bool) -> None:
+    """Print the installed version and exit before application initialization."""
+    if value:
+        typer.echo(f"{__app_name__} {__version__}")
+        try:
+            eve_auth_version = package_version("pfmsoft-eve-auth-manager")
+            eve_auth_version_string = f"pfmsoft-eve-auth-manager v{eve_auth_version}"
+        except PackageNotFoundError:
+            eve_auth_version_string = "pfmsoft-eve-auth-manager not-installed"
+        typer.echo(f"\t{eve_auth_version_string}")
+        raise typer.Exit()
+
+
 def default_options(
     ctx: typer.Context,
     application_directory: Annotated[
@@ -41,6 +54,7 @@ def default_options(
             "--version",
             help="Show the application version and exit",
             is_eager=True,
+            callback=_show_version,
         ),
     ] = False,
 ) -> None:
@@ -81,18 +95,6 @@ app = typer.Typer(
     callback=default_options,
     no_args_is_help=True,
 )
-
-
-@app.command()
-def version(ctx: typer.Context) -> None:
-    """Display the application version and exit."""
-    del ctx
-    typer.echo(f"{__app_name__} v{__version__}")
-    try:
-        eve_auth_version = package_version("pfmsoft-eve-auth-manager")
-    except PackageNotFoundError:
-        eve_auth_version = "not-installed"
-    typer.echo(f"eve-auth v{eve_auth_version}")
 
 
 app.add_typer(main_app)

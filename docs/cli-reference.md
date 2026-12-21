@@ -15,16 +15,25 @@ For request-file formats and end-to-end examples, see
 eve-link [OPTIONS] COMMAND
 ```
 
-| Option | Description |
-| --- | --- |
+| Option                         | Description                                                  |
+| ------------------------------ | ------------------------------------------------------------ |
 | `--application-directory PATH` | Use a specific application data and configuration directory. |
-| `--version` | Print eve-link and eve-auth versions. |
-| `--help` | Show help. |
+| `--version`                    | Print eve-link and eve-auth versions and exit.               |
+| `--help`                       | Show help.                                                   |
 
 The application directory can also be selected with
 `PFMSOFT_EVE_LINK_APPLICATION_DIRECTORY`. Normal commands initialize the
-application configuration on startup. `config` and `version` do not require that
-startup initialization.
+application configuration on startup. The root `--version` option and
+`version` subcommand do not require that initialization.
+
+### `version`
+
+```bash
+eve-link version
+```
+
+Print the installed eve-link and eve-auth versions. The root `--version` flag
+prints the same versions and exits without initializing application settings.
 
 ## Request commands
 
@@ -37,18 +46,18 @@ eve-link run [OPTIONS]
 Validate and execute one or more requests. Input and output default to stdin and
 stdout (`-`).
 
-| Option | Description |
-| --- | --- |
-| `--from PATH` | Input file, or `-` for stdin. |
-| `--to PATH` | Result file, or `-` for stdout. |
-| `--input-format json\|jsonl` | Explicit input format. Required for stdin and filenames without a recognized extension. |
+| Option                        | Description                                                                                         |
+| ----------------------------- | --------------------------------------------------------------------------------------------------- |
+| `--from PATH`                 | Input file, or `-` for stdin.                                                                       |
+| `--to PATH`                   | Result file, or `-` for stdout.                                                                     |
+| `--input-format json\|jsonl`  | Explicit input format. Required for stdin and filenames without a recognized extension.             |
 | `--output-format json\|jsonl` | Explicit result format. Otherwise inferred from the destination extension; stdout defaults to JSON. |
-| `--schema FILE` | Use this local OpenAPI schema. Mutually exclusive with `--date`. |
-| `--date YYYY-MM-DD` | Restrict schema selection to this cached compatibility date. |
-| `--details` | Include timing and safe response-header metadata in successful results. |
-| `--indent N` | Indent JSON output. |
-| `--overwrite` | Allow replacing an existing output file. |
-| `--quiet` | Suppress progress and informational messages. Errors and warnings remain visible. |
+| `--schema FILE`               | Use this local OpenAPI schema. Mutually exclusive with `--date`.                                    |
+| `--date YYYY-MM-DD`           | Restrict schema selection to this cached compatibility date.                                        |
+| `--details`                   | Include timing and safe response-header metadata in successful results.                             |
+| `--indent N`                  | Indent JSON output.                                                                                 |
+| `--overwrite`                 | Allow replacing an existing output file.                                                            |
+| `--quiet`                     | Suppress progress and informational messages. Errors and warnings remain visible.                   |
 
 Eligible GET responses are cached. Requests also use shared rate-limit admission
 and collect paginated responses. With no `--schema` or `--date`, the CLI uses its
@@ -141,29 +150,29 @@ For cache status meanings and examples, see [Caching](./caching.md).
 
 Schema commands work with the local compatibility-date cache.
 
-| Command | Description |
-| --- | --- |
-| `schema list` | List compatibility dates currently in the local schema cache. |
-| `schema check` | Check whether a usable schema cache exists and whether its compatibility-date check is current. |
-| `schema refresh [--quiet]` | Fetch the current compatible schemas and changelog into the cache. |
-| `schema doc --date DATE [--to FILE] [--overwrite] [--quiet]` | Generate Markdown documentation for one cached date. Output defaults to stdout; `--to` names a file, not a directory. |
-| `schema changelog [--to FILE] [--indent N] [--overwrite] [--quiet]` | Emit the changelog associated with the cached schema publication as JSON. |
-| `schema export (--date DATE \| --all) [OPTIONS]` | Export cached schema documents. |
+| Command                                                             | Description                                                                                                           |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `schema list`                                                       | List compatibility dates currently in the local schema cache.                                                         |
+| `schema check`                                                      | Check whether a usable schema cache exists and whether its compatibility-date check is current.                       |
+| `schema refresh [--quiet]`                                          | Fetch the current compatible schemas and changelog into the cache.                                                    |
+| `schema doc --date DATE [--to FILE] [--overwrite] [--quiet]`        | Generate Markdown documentation for one cached date. Output defaults to stdout; `--to` names a file, not a directory. |
+| `schema changelog [--to FILE] [--indent N] [--overwrite] [--quiet]` | Emit the changelog associated with the cached schema publication as JSON.                                             |
+| `schema export (--date DATE \| --all) [OPTIONS]`                    | Export cached schema documents.                                                                                       |
 
 `schema export` options:
 
-| Option | Description |
-| --- | --- |
-| `--date YYYY-MM-DD` | Export one cached compatibility date. |
-| `--all` | Export every cached compatibility date; requires `--to DIRECTORY`. |
-| `--format raw\|dereferenced\|both` | Select the original schema, processed schema, or both. The default is `raw`. |
-| `--to PATH` | Write one export to a file, or all-date exports into a directory. Without this option, output goes to stdout. |
-| `--indent N` | Indent JSON output. |
-| `--overwrite` | Allow replacing output files. |
-| `--quiet` | Suppress saved-file status messages. |
+| Option                             | Description                                                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `--date YYYY-MM-DD`                | Export one cached compatibility date.                                                                         |
+| `--all`                            | Export every cached compatibility date; requires `--to DIRECTORY`.                                            |
+| `--format raw\|dereferenced\|both` | Select the original schema, processed schema, or both. The default is `raw`.                                  |
+| `--to PATH`                        | Write one export to a file, or all-date exports into a directory. Without this option, output goes to stdout. |
+| `--indent N`                       | Indent JSON output.                                                                                           |
+| `--overwrite`                      | Allow replacing output files.                                                                                 |
+| `--quiet`                          | Suppress saved-file status messages.                                                                          |
 
 Exactly one of `--date` and `--all` is required. All-date exports use filenames
-such as `schema_2026-11-19_raw.json` inside the destination directory. `schema
+such as `schema_YYYY-MM-DD_raw.json` inside the destination directory. `schema
 doc` and `schema changelog` also refuse to replace an existing output unless
 `--overwrite` is specified. `--quiet` suppresses saved-file status messages.
 
@@ -186,8 +195,7 @@ Request commands stream JSON or JSONL results. File destinations are staged and
 published atomically; existing files require `--overwrite`, and outputs cannot
 replace their input file. A request-level failure is included in the output and
 causes the command to return a nonzero exit status. Ctrl-C during `run` or
-`validate` cancels accepted work, writes available results, and exits with status
-130.
+`validate` cancels accepted work, writes available results, and exits with status 130.
 
 The `--plain` option is currently accepted by `run` and several `schema` commands,
 but has no effect on their output.

@@ -1,5 +1,8 @@
 """Tests for the refactored CLI command structure."""
 
+from pathlib import Path
+
+import pytest
 from typer.testing import CliRunner
 
 from pfmsoft.eve_link.cli.main_typer import app
@@ -34,6 +37,29 @@ def test_version_reports_apps_without_settings() -> None:
     assert "eve-link v" in result.stdout
     assert "eve-auth v" in result.stdout
     assert "Settings:" not in result.stdout
+
+
+def test_root_version_option_reports_versions_without_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The eager root option prints versions without initializing settings."""
+    from pfmsoft.eve_link.cli import main_typer
+
+    def unexpected_settings(
+        _application_directory: str | Path | None = None,
+    ) -> object:
+        raise AssertionError("settings initialization ran for --version")
+
+    monkeypatch.setattr(
+        main_typer,
+        "initialize_nested_configuration",
+        unexpected_settings,
+    )
+    result = runner.invoke(app, ["--version"])
+
+    assert result.exit_code == 0
+    assert "eve-link v" in result.stdout
+    assert "eve-auth v" in result.stdout
 
 
 def test_schema_help_uses_plan_named_commands() -> None:

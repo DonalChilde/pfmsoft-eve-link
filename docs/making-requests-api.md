@@ -23,61 +23,83 @@ identity fields raise `ValueError`. Close the transport when finished.
 
 The rewrite `EveLink.run()` and `EveLink.validate()` methods return a job. Read
 `job.progress` for an immutable snapshot with `state`, `total`, `accepted`,
-`completed`, `failed`, `cancelled`, and `elapsed_seconds`. Failed and cancelled
-counts are included in completed; an individual failed request does not make the
-job itself fail.
+`completed`, `cache_hits`, `failed`, `cancelled`, and `elapsed_seconds`, as well
+as rate-limit counts and wait time. Cache hits, failed results, and cancelled
+results are subsets of completed; a request-level failure does not by itself make
+the job fail.
 
 Single requests have a total of one. Sized inputs report their size at submission;
 avoid modifying them while the job runs. Unsized and async inputs have an unknown
 total (`None`) until successfully exhausted. Cancellation or an input failure may
 leave the total unknown. The final snapshot remains available after the job ends.
 
-## Standalone rewrite example
+## Standalone API example
 
-The maintained [rewrite_status.py](../examples/rewrite_status.py) example creates
-the protocol backends, initializes schema storage, and runs a request through the
-public facade:
+This minimal example uses the built-in HTTP transport and cached schema provider.
+`get_settings()` reads the application configuration or defaults without creating
+files; use `initialize_configuration()` when an application should explicitly
+create the default eve-link configuration.
 
 ```python
-settings = initialize_configuration()
-transport = HttpTransportAdapter(user_agent=build_eve_link_user_agent())
-cache = DiskCacheBackend(directory=settings.application_directory / "http_cache")
-provider = SchemaProvider(
-    cache_directory=settings.application_directory / "schema_cache"
+import asyncio
+
+from pfmsoft.eve_link import (
+    EveLink,
+    EsiRequest,
+    HttpTransportAdapter,
+    SchemaProvider,
+    build_eve_link_user_agent,
+    get_settings,
 )
-rate_limit = PersistentRateLimitState(
-    directory=settings.application_directory / "rate_limit"
-)
-async with EveLink(
-    settings=settings,
-    transport=transport,
-    cache=cache,
-    paginator=XPagesCollector(transport=transport),
-    rate_limit=rate_limit,
-    schema_provider=provider,
-    transport_owned=True,
-    cache_owned=True,
-) as eve_link:
-    job = eve_link.run(EsiRequest(operation_id="GetStatus"))
-    results = [result async for result in job.results()]
+
+
+async def main() -> None:
+    settings = get_settings()
+    transport = HttpTransportAdapter(user_agent=build_eve_link_user_agent())
+    schema_provider = SchemaProvider(
+        cache_directory=settings.application_directory / "schema_cache"
+    )
+
+    async with EveLink(
+        settings=settings,
+        transport=transport,
+        schema_provider=schema_provider,
+        transport_owned=True,
+    ) as eve_link:
+        job = eve_link.run(EsiRequest(operation_id="GetStatus"))
+        async with job:
+            async for result in job.results():
+                print(result)
+
+
+asyncio.run(main())
 ```
 
-For embedding, construct the facade once, pass your validated host identity chain
-to `build_eve_link_user_agent`, and reuse the same facade on one event-loop thread.
-Supply protocol-compatible transports, caches, rate state, and authentication
-adapters; eve-link owns only resources marked by `transport_owned` and
-`cache_owned`.
+An empty schema cache is populated on first use. The facade in this example does
+not configure response caching, persistent rate-limit state, pagination, or
+authentication. Supply protocol-compatible backends for those capabilities; use
+a fenced cache backend when state-changing requests need cache invalidation.
+
+Construct a facade once and reuse it on a single event loop. It permits one active
+result-stream consumer per job. Use `async with job` to ensure the job is closed;
+call `await job.cancel()` to cancel it explicitly. Set `details=True` in
+`EveLink.run(..., details=True)` to include optional response timing and safe
+metadata in successful results.
+
+For embedded transports, pass a validated host identity chain to
+`build_eve_link_user_agent`. The host identity is followed by eve-link's product,
+version, and project URL. Only transports and caches marked as owned by the
+facade are closed by `EveLink.close()`.
 
 ## Historical legacy example
 
-The following code describes the pre-rewrite API and is retained only for migration
-reference.
-
-An example of using the API to make a request. This script can be found in the /examples directory, market_orders_env.py
+The old example below is retained as a migration reference only. Its imports and
+request model are not provided by the current package, and the example is not
+included as a runnable project file.
 
 ```python
 # /// script
-# requires-python = ">=3.14"
+# requires-python = ">=3.15"
 # dependencies = [
 #     "pfmsoft-eve-link>=0.4.1",
 #     "typer>=0.26.8",

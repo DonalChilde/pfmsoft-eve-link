@@ -10,12 +10,13 @@
 
 <!-- changelog-begin -->
 
-## [Unreleased](https://github.com/DonalChilde/_PROJECT_NAME_/compare/0.0.0...dev) _RELEASE_DATE_ISO_
+## [Unreleased](https://github.com/DonalChilde/pfmsoft-eve-link/compare/v0.4.10...dev)
 
-### Whats Changed in UNRELEASED
+### What's Changed
 
-The rewrite now provides a protocol-based Python API and command-line workflow for
-validated, cached, paginated, authenticated, and rate-limited ESI requests.
+The unreleased rewrite provides a protocol-based Python API and command-line
+workflow for validated, cached, paginated, authenticated, and rate-limited ESI
+requests.
 
 ### Added
 
@@ -54,6 +55,7 @@ validated, cached, paginated, authenticated, and rate-limited ESI requests.
   request deadline, and out-of-order batch result handling.
 - Fixed HTTP freshness precedence, OpenAPI array query serialization, authenticated
   cooldown identity, and request-body validation for bodyless operations.
+- Implemented the advertised root `eve-link --version` option.
 
 ### Security
 

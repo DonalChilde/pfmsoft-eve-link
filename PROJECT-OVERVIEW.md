@@ -25,13 +25,12 @@ https://github.com/DonalChilde/pfmsoft-eve-link
 - `src/pfmsoft/eve_link/`
   - `__init__.py` exports the main library types and settings helpers.
   - `configuration.py` provides side-effect-free, typed settings resolution,
-    explicit atomic initialization, and coordinated, backed-up reset for the
-    in-progress rewrite. Reset retains `.config.toml.lock` for process
-    coordination and cannot exclude an external editor between its final check and
-    replacement.
-  - `api.py`, `protocols.py`, `progress.py`, and `errors.py` provide the initial
-    rewrite facade boundary, replaceable HTTP/cache/auth protocols, progress
-    snapshots, and typed job errors.
+    explicit atomic initialization, and coordinated, backed-up reset. Reset
+    retains `.config.toml.lock` for process coordination and cannot exclude an
+    external editor between its final check and replacement.
+  - `api.py`, `protocols.py`, `progress.py`, and `errors.py` provide the public
+    facade and job lifecycle, replaceable HTTP/cache/auth/rate-limit/pagination
+    protocols, progress snapshots, and typed job errors.
   - `http.py` provides diskcache-oxide and httpx2 backend adapters with explicit
     storage errors, typed cached responses, redirect-disabled HTTP, and 60-second
     transport deadlines.
@@ -48,12 +47,10 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   - `blocking.py` keeps cache, rate-limit, and authentication worker calls alive
     through cancellation until their cleanup completes; worker failures during
     cancellation are surfaced without exposing backend error text.
-  - `api.py` provides EveLinkJob cancellation, progress snapshots, one-active-stream
-    enforcement, explicit close behavior for queued results, and read-only request
-    cache inspection through `EveLink.cache.check(...)`.
   - `snippets/` contains externally maintained code snippets. Do not edit files in
     this package without explicit permission.
-  - `models.py` contains in-progress rewrite request and result models.
+  - `models.py` contains strict request, validation, cache-status, success, and
+    failure result models.
   - `request_decoding.py` decodes individual rewrite request records and incrementally
     reads JSONL streams, rejecting duplicate keys and redacting caller-supplied
     authorization headers in invalid records. Facade jobs accept decoded records
@@ -69,8 +66,9 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     3.1 base-dialect parameter schemas and explicitly rejects unsupported constraints
     and dialects.
   - `schema/request_parameters.py` checks submitted parameter maps against the pinned
-    operation index, including runtime ownership of X-Pages page parameters. Full
-    request validation and integration with the existing CLI and API remain future work.
+    operation index, including runtime ownership of X-Pages page parameters.
+    Request parameter and JSON body validation are integrated into the rewrite
+    request workflow.
   - `schema/references.py` resolves local reference-object chains for the rewrite
     without recursively expanding schemas.
   - Request parameter and JSON body validation cover the supported OpenAPI subset.
@@ -82,28 +80,25 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     in the local application data directory.
   - `settings.py` was removed; all settings resolution and initialization now live
     in `configuration.py` and eve-auth 0.5.0 APIs.
-  - `cli/main_typer.py` initializes settings and logging, then registers the request,
-    schema, and authentication CLI groups.
-  - `cli/config.py` contains a reusable rewrite configuration-reset command; it is
-    registered in the standalone CLI. It includes `init` for eve-link plus nested
-    eve-auth configuration and `reset` for eve-link configuration only. The root
-    callback bypasses legacy initialization for these commands.
-- `src/pfmsoft/eve_link/cli/request/` contains single/group execution, validation,
-  and sample generation. `run` and `validate` use rewrite result envelopes; the
-  legacy `run-group` and `uuid` commands are not registered. Both commands use
-  strict JSON/JSONL decoding and preserve batch output shape. Both commands stream
-  explicitly selected or extension-identified JSON and JSONL input. Stdin and
-  unrecognized input filenames require `--input-format`. Completed
-  results stream to stdout or privately staged files. Output filenames without a
-  `.json` or `.jsonl` extension require `--output-format`. `run` caches eligible
-  public and authenticated GET responses on disk and opens rate-limit state only
-  for network work. Authenticated cache and rate-limit keys are partitioned by
-  stable credential and character identity; protected hits verify local authorization.
-- `src/pfmsoft/eve_link/cli/schema/` contains schema cache management, fetching,
-  documentation generation, and request-builder utilities.
-  Cache list/clear/update/doc commands use rewrite-owned stdlib/provider adapters.
-  Schema fetch/doc/request-builder utilities no longer import eve-snippets.
-- `examples/` contains runnable API and script examples.
+  - `cli/main_typer.py` initializes nested configuration and logging for standalone
+    commands and registers the request, schema, cache, config, and auth-manager
+    command surfaces. `eve-link --version` and `eve-link version` bypass normal
+    settings initialization.
+  - `cli/config.py` registers `config init` for eve-link and nested eve-auth
+    configuration, plus `config reset` for eve-link configuration only.
+- `src/pfmsoft/eve_link/cli/request/` contains request execution, validation, and
+  sample generation. `run` and `validate` accept one request, a JSON array, or
+  JSONL records and return correlated result envelopes. Stdin and unrecognized
+  filenames require `--input-format`. Results stream to stdout or privately staged
+  files; output filenames without a `.json` or `.jsonl` extension require
+  `--output-format`. Regular JSON files used with `run` are pre-counted for progress
+  by parsing the complete document before the streaming execution pass.
+- `src/pfmsoft/eve_link/cli/cache.py` provides runtime cache `status`, `clear`,
+  `expire`, and `check` commands. `cache check --from` checks logical request-cache
+  status without making ESI requests; without `--from`, it checks cache integrity.
+- `src/pfmsoft/eve_link/cli/schema/__init__.py` registers schema `list`, `check`,
+  `refresh`, `doc`, `changelog`, and `export`. Other schema cache and utility modules
+  are not registered as standalone commands.
 - `scripts/` contains focused market data example utilities.
 - `docs/` contains maintained user and API documentation.
 - `tests/pfmsoft/eve_link/` mirrors the source package and contains unit and CLI tests.
@@ -129,9 +124,11 @@ https://github.com/DonalChilde/pfmsoft-eve-link
 - `pytest`, `pytest-cov`, `ruff`, `mkdocstrings-python`, and `zensical` provide the
   development, test, lint, and documentation toolchain.
 
-Runtime state is primarily stored below the application directory: logs, schema cache,
-authentication SQLite data, and HTTP response cache SQLite data are initialized by
-`get_settings()`.
+Runtime data is rooted in the application directory: logs, schema cache, HTTP
+response cache, and rate-limit state. The nested eve-auth configuration selects its
+authorization database. `get_settings()` only resolves settings; standalone CLI
+startup initializes missing configuration and command backends create their own
+runtime stores as needed.
 
 ## Project-Specific Commands
 
@@ -165,8 +162,11 @@ eve-link cache check --from request.json
 eve-link cache expire
 eve-link schema refresh
 eve-link schema list
-eve-link schema export --date 2026-11-19 --to ./schema.json
-eve-link schema doc --date 2026-11-19 --to ./schema-docs/esi-api.md
+eve-link schema export --date YYYY-MM-DD --to ./schema.json
+eve-link schema doc --date YYYY-MM-DD --to ./schema-docs/esi-api.md
 eve-link samples --to ./sample-requests/
 eve-link auth-manager --help
 ```
+
+Choose a `YYYY-MM-DD` value reported by `eve-link schema list` for the
+date-specific schema commands.

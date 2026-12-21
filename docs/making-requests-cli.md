@@ -78,9 +78,11 @@ refresh and inspect the local cache.
 ```bash
 eve-link schema refresh
 eve-link run --from ./request.json
-eve-link run --date 2026-11-19 --from ./request.json
+eve-link run --date YYYY-MM-DD --from ./request.json
 eve-link run --schema ./esi_schema.json --from ./request.json
 ```
+
+Choose a date reported by `eve-link schema list`.
 
 By default, successful results contain the ESI response data and cache metadata.
 Add `--details` to include request timing and safe response headers where

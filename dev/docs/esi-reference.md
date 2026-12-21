@@ -1,10 +1,9 @@
 # ESI Behavior Reference
 
-This is a development reference for EVE Online's ESI, collected during the
-eve-link rewrite review. It is not a specification for eve-link's current or
-future behavior. The [active rewrite plan](../prompts/project-update.md) records
-the decisions for that work; maintained application documentation and code
-describe the implemented behavior.
+This is an archived research snapshot of EVE Online's ESI, collected during the
+eve-link rewrite review. It describes external ESI observations, not current
+eve-link architecture or supported behavior. Maintained application documentation,
+code, and tests describe the implemented behavior.
 
 The official documentation and live ESI responses take precedence over this
 reference. ESI routes, compatibility dates, limits, and headers can change.
@@ -24,15 +23,16 @@ in the rewrite plan, but did not preserve all raw responses or exact probes.
 - [EVE SSO](https://developers.eveonline.com/docs/services/sso/)
 - [HTTP caching, RFC 9111](https://www.rfc-editor.org/rfc/rfc9111.html)
 
-The current application uses these ESI metadata endpoints, as recorded in
-[settings.py](../../src/pfmsoft/eve_link/settings.py):
+The current application uses these ESI metadata endpoints through
+[`SchemaProvider`](../../src/pfmsoft/eve_link/schema_provider.py):
 
 - [Advertised compatibility dates](https://esi.evetech.net/meta/compatibility-dates)
 - [OpenAPI schema](https://esi.evetech.net/meta/openapi.json)
 - [Schema changelog](https://esi.evetech.net/meta/changelog)
 
-The existing [schema fetcher](../../src/pfmsoft/eve_link/schema/helpers/fetch.py)
-selects a schema using the `compatibility_date` query parameter.
+Schema refresh requests select the schema with the `X-Compatibility-Date`
+request header. The query-parameter mechanism described in the external ESI
+documentation below is not how the current schema provider makes this request.
 
 ## Compatibility dates and schemas
 
