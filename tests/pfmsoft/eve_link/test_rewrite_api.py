@@ -5206,6 +5206,7 @@ def test_run_uses_supplied_paginator_and_cache(tmp_path: Path) -> None:
         second_result = second_results[0].result
         assert isinstance(second_result, EsiSuccess)
         assert second_result.cache_status == "hit"
+        assert second.progress.cache_hits == 1
 
     asyncio.run(scenario())
 

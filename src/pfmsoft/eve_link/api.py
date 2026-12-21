@@ -1240,6 +1240,7 @@ class EveLink:
     ) -> None:
         accepted = 0
         completed = 0
+        cache_hits = 0
         failed = 0
         rate_limit_420_count = 0
         rate_limit_429_count = 0
@@ -1283,6 +1284,7 @@ class EveLink:
         ) -> None:
             nonlocal completed, failed
             nonlocal rate_limit_420_count, rate_limit_429_count
+            nonlocal cache_hits
             if isinstance(result.result, EsiFailure):
                 status = result.result.error.http_status
                 if status == 420:
@@ -1290,11 +1292,17 @@ class EveLink:
                 elif status == 429:
                     rate_limit_429_count += 1
             completed += 1
+            if (
+                isinstance(result.result, EsiSuccess)
+                and result.result.cache_status == "hit"
+            ):
+                cache_hits += 1
             failed += isinstance(result.result, (EsiFailure, EsiInvalid))
             job.progress_state = msgspec.structs.replace(
                 job.progress_state,
                 accepted=accepted,
                 completed=completed,
+                cache_hits=cache_hits,
                 failed=failed,
                 rate_limit_420_count=rate_limit_420_count,
                 rate_limit_429_count=rate_limit_429_count,

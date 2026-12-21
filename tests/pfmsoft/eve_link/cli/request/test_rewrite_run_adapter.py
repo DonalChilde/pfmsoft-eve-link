@@ -36,6 +36,7 @@ from pfmsoft.eve_link.configuration import SETTINGS_KEY, EveLinkSettings
 from pfmsoft.eve_link.http import CacheBackendError
 from pfmsoft.eve_link.json_input import JsonDocumentEvent, JsonDocumentStart
 from pfmsoft.eve_link.models import EsiResult, EsiWarning
+from pfmsoft.eve_link.progress import ProgressSnapshot
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 from pfmsoft.eve_link.rate_limit import GLOBAL_ERROR_LIMIT_BUCKET, RateLimitStateError
 from pfmsoft.eve_link.request_decoding import (
@@ -1120,6 +1121,25 @@ def test_run_adapter_progress_is_not_structured_stdout(
     assert result.exit_code == 0
     assert json.loads(result.stdout)["result"]["status"] == "success"
     assert "1/1" in result.stderr
+    assert "network req/s" in result.stderr
+    assert "cache hits" in result.stderr
+    assert "ETA" in result.stderr
+
+
+def test_progress_metrics_exclude_cache_hits_from_network_rate() -> None:
+    """Cache hits remain visible without inflating network throughput."""
+    rate, cache_hits, eta = run_command._progress_metrics(
+        ProgressSnapshot(
+            total=10,
+            completed=5,
+            cache_hits=2,
+            elapsed_seconds=3,
+        )
+    )
+
+    assert rate == 1
+    assert cache_hits == 2
+    assert eta == "5s"
 
 
 def test_run_progress_updates_before_the_batch_finishes(
@@ -1138,6 +1158,7 @@ def test_run_progress_updates_before_the_batch_finishes(
         *,
         completed: float | None = None,
         total: float | None = None,
+        **_fields: float | str,
     ) -> None:
         if isinstance(completed, int):
             updates.append(completed)
@@ -1183,6 +1204,7 @@ def test_run_file_jsonl_progress_uses_known_total(
         *,
         completed: float | None = None,
         total: float | None = None,
+        **_fields: float | str,
     ) -> None:
         updates.append((completed, total))
         original_update(progress, task_id, completed=completed, total=total)
@@ -1215,6 +1237,7 @@ def test_run_file_json_progress_uses_known_total(
         *,
         completed: float | None = None,
         total: float | None = None,
+        **_fields: float | str,
     ) -> None:
         updates.append((completed, total))
         original_update(progress, task_id, completed=completed, total=total)

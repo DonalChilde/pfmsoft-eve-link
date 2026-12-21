@@ -51,6 +51,34 @@ from pfmsoft.eve_link.request_decoding import DecodedRequest, InvalidRequestReco
 app = typer.Typer(no_args_is_help=True)
 
 
+def _format_eta(seconds: float) -> str:
+    """Format a positive remaining duration for terminal progress."""
+    if seconds < 60:
+        return f"{max(1, round(seconds))}s"
+    minutes, remainder = divmod(round(seconds), 60)
+    if minutes < 60:
+        return f"{minutes}m {remainder}s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h {minutes}m"
+
+
+def _progress_metrics(
+    snapshot: ProgressSnapshot,
+) -> tuple[float, int, str]:
+    """Return network throughput, cache hits, and ETA for a job snapshot."""
+    network_completed = max(0, snapshot.completed - snapshot.cache_hits)
+    rate = (
+        network_completed / snapshot.elapsed_seconds
+        if snapshot.elapsed_seconds > 0
+        else 0.0
+    )
+    eta = "--"
+    if snapshot.total is not None and rate > 0:
+        remaining = max(0, snapshot.total - snapshot.completed)
+        eta = "0s" if remaining == 0 else _format_eta(remaining / rate)
+    return rate, snapshot.cache_hits, eta
+
+
 class _LazyCliAuth:
     """Initialize the authentication adapter only when a request requires it."""
 
@@ -357,6 +385,9 @@ def make_requests(
                     TextColumn("{task.description}"),
                     BarColumn(),
                     TextColumn("{task.completed}/{task.total}"),
+                    TextColumn("{task.fields[rate]:.1f} network req/s"),
+                    TextColumn("{task.fields[cache_hits]} cache hits"),
+                    TextColumn("ETA {task.fields[eta]}"),
                     console=stderr_console,
                     redirect_stdout=False,
                     redirect_stderr=False,
@@ -364,15 +395,26 @@ def make_requests(
                     task = progress.add_task(
                         "Executing",
                         total=None,
+                        rate=0.0,
+                        cache_hits=0,
+                        eta="--",
                     )
+
+                    def update_progress(snapshot: ProgressSnapshot) -> None:
+                        rate, cache_hits, eta = _progress_metrics(snapshot)
+                        progress.update(
+                            task,
+                            completed=snapshot.completed,
+                            total=snapshot.total,
+                            rate=rate,
+                            cache_hits=cache_hits,
+                            eta=eta,
+                        )
+
                     summary = asyncio.run(
                         execute(
                             stream,
-                            update_progress=lambda snapshot: progress.update(
-                                task,
-                                completed=snapshot.completed,
-                                total=snapshot.total,
-                            ),
+                            update_progress=update_progress,
                         )
                     )
                     if not summary.cancelled and summary.error is None:
