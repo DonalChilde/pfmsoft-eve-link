@@ -3,6 +3,7 @@
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Self
 
 from pfmsoft.eve_link.auth import EveAuthManagerAdapter
 from pfmsoft.eve_link.protocols import AuthBackend, IdentifiedAuthBackend
@@ -11,6 +12,15 @@ from pfmsoft.eve_link.protocols import AuthBackend, IdentifiedAuthBackend
 class _FakeManager:
     def __init__(self) -> None:
         self.calls: list[dict[str, object]] = []
+        self.entered = 0
+        self.exited = 0
+
+    def __enter__(self) -> Self:
+        self.entered += 1
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.exited += 1
 
     def get_authorization_payload(self, **kwargs: object) -> dict[str, object]:
         self.calls.append(kwargs)
@@ -25,12 +35,16 @@ class _FakeManager:
         self.calls.append(kwargs)
         return SimpleNamespace(credential_id="12345678-1234-5678-1234-567812345678")
 
+    def get_character(self, **kwargs: object) -> object:
+        self.calls.append(kwargs)
+        return SimpleNamespace(character_id=kwargs["character_id"])
+
 
 def test_auth_adapter_looks_up_token_without_exposing_payload(tmp_path: Path) -> None:
     """The protocol adapter exposes only token lookup results."""
     manager = _FakeManager()
     adapter = EveAuthManagerAdapter(database_path=tmp_path / "auth.sqlite")
-    vars(adapter)["_manager"] = manager
+    vars(adapter)["_open_manager"] = lambda: manager
 
     async def scenario() -> None:
         token = await adapter.lookup_token(
@@ -48,13 +62,15 @@ def test_auth_adapter_looks_up_token_without_exposing_payload(tmp_path: Path) ->
         }
     ]
     assert isinstance(adapter, AuthBackend)
+    assert manager.entered == 1
+    assert manager.exited == 1
 
 
 def test_auth_adapter_exposes_stable_identity(tmp_path: Path) -> None:
     """The cache partition uses identity from the same authorization payload."""
     manager = _FakeManager()
     adapter = EveAuthManagerAdapter(database_path=tmp_path / "auth.sqlite")
-    vars(adapter)["_manager"] = manager
+    vars(adapter)["_open_manager"] = lambda: manager
 
     async def scenario() -> None:
         resolved = await adapter.lookup_authorization(
@@ -67,13 +83,15 @@ def test_auth_adapter_exposes_stable_identity(tmp_path: Path) -> None:
 
     asyncio.run(scenario())
     assert isinstance(adapter, IdentifiedAuthBackend)
+    assert manager.entered == 1
+    assert manager.exited == 1
 
 
 def test_auth_adapter_resolves_identity_without_payload(tmp_path: Path) -> None:
     """Credential partition lookup does not refresh an access token."""
     manager = _FakeManager()
     adapter = EveAuthManagerAdapter(database_path=tmp_path / "auth.sqlite")
-    vars(adapter)["_manager"] = manager
+    vars(adapter)["_open_manager"] = lambda: manager
 
     credential_id = asyncio.run(
         adapter.lookup_credential_id(credential_name="eve-link")
@@ -81,3 +99,23 @@ def test_auth_adapter_resolves_identity_without_payload(tmp_path: Path) -> None:
 
     assert credential_id == "12345678-1234-5678-1234-567812345678"
     assert manager.calls == [{"credential_name": "eve-link"}]
+    assert manager.entered == 1
+    assert manager.exited == 1
+
+
+def test_auth_adapter_checks_character_in_manager_context(tmp_path: Path) -> None:
+    """Authorization checks initialize eve-auth before reading the database."""
+    manager = _FakeManager()
+    adapter = EveAuthManagerAdapter(database_path=tmp_path / "auth.sqlite")
+    vars(adapter)["_open_manager"] = lambda: manager
+
+    valid = asyncio.run(
+        adapter.authorization_valid(
+            credential_id="12345678-1234-5678-1234-567812345678",
+            character_id=42,
+        )
+    )
+
+    assert valid is True
+    assert manager.entered == 1
+    assert manager.exited == 1

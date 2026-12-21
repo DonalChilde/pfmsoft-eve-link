@@ -1,9 +1,14 @@
 """eve-auth 0.5.0 adapter behind eve-link authentication protocols."""
 
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
+from pfmsoft.eve_auth_manager.models import (
+    AuthCredential,
+    AuthorizedCharacter,
+    AuthorizedDict,
+)
 from pfmsoft.eve_auth_manager.service import EveAuthManager
 
 from pfmsoft.eve_link.blocking import run_blocking
@@ -24,9 +29,14 @@ class EveAuthManagerAdapter:
         host_identity: Any = None,
     ) -> None:
         """Create eve-auth 0.5.0 service from an application-owned database."""
-        self._manager = EveAuthManager(
-            database_path,
-            host_identity=host_identity,
+        self._database_path = Path(database_path)
+        self._host_identity = host_identity
+
+    def _open_manager(self) -> EveAuthManager:
+        """Create one independently owned eve-auth manager context."""
+        return EveAuthManager(
+            self._database_path,
+            host_identity=self._host_identity,
         )
 
     async def lookup_token(
@@ -37,12 +47,18 @@ class EveAuthManagerAdapter:
     ) -> str | None:
         """Return a locally usable token without exposing the payload."""
         try:
+
+            def get_payload() -> AuthorizedDict:
+                with self._open_manager() as manager:
+                    return manager.get_authorization_payload(
+                        character_id=character_id,
+                        credential_name=credential_name,
+                        min_seconds=600,
+                    )
+
             payload = await run_blocking(
                 "obtaining authorization",
-                self._manager.get_authorization_payload,
-                character_id=character_id,
-                credential_name=credential_name,
-                min_seconds=600,
+                get_payload,
             )
         except Exception as error:
             raise AuthBackendError(
@@ -50,8 +66,7 @@ class EveAuthManagerAdapter:
                 f"{credential_name!r} and character {character_id}: {error}"
             ) from error
 
-        payload_mapping = cast(dict[object, object], payload)
-        token = payload_mapping.get("access_token")
+        token = payload.get("access_token")
         if not isinstance(token, str) or not token:
             raise AuthBackendError(
                 f"eve-auth returned no usable access token for credential "
@@ -67,21 +82,26 @@ class EveAuthManagerAdapter:
     ) -> tuple[str, str] | None:
         """Resolve one payload's stable credential ID and access token."""
         try:
+
+            def get_payload() -> AuthorizedDict:
+                with self._open_manager() as manager:
+                    return manager.get_authorization_payload(
+                        character_id=character_id,
+                        credential_name=credential_name,
+                        min_seconds=600,
+                    )
+
             payload = await run_blocking(
                 "obtaining authorization",
-                self._manager.get_authorization_payload,
-                character_id=character_id,
-                credential_name=credential_name,
-                min_seconds=600,
+                get_payload,
             )
         except Exception as error:
             raise AuthBackendError(
                 f"Unable to obtain authorization for credential "
                 f"{credential_name!r} and character {character_id}: {error}"
             ) from error
-        payload_mapping = cast(dict[object, object], payload)
-        token = payload_mapping.get("access_token")
-        credential_id = payload_mapping.get("credential_id")
+        token = payload.get("access_token")
+        credential_id = payload.get("credential_id")
         if not isinstance(token, str) or not token:
             raise AuthBackendError(
                 f"eve-auth returned no usable access token for credential "
@@ -97,10 +117,14 @@ class EveAuthManagerAdapter:
     async def lookup_credential_id(self, *, credential_name: str) -> str | None:
         """Resolve a stored credential ID without requesting a token."""
         try:
+
+            def get_credential() -> AuthCredential:
+                with self._open_manager() as manager:
+                    return manager.get_credential(credential_name=credential_name)
+
             credential = await run_blocking(
                 "resolving authorization identity",
-                self._manager.get_credential,
-                credential_name=credential_name,
+                get_credential,
             )
         except Exception as error:
             raise AuthBackendError(
@@ -114,11 +138,17 @@ class EveAuthManagerAdapter:
         """Check one stored authorization without refreshing its token."""
         try:
             parsed_id = UUID(credential_id)
+
+            def get_character() -> AuthorizedCharacter:
+                with self._open_manager() as manager:
+                    return manager.get_character(
+                        credential_id=parsed_id,
+                        character_id=character_id,
+                    )
+
             character = await run_blocking(
                 "checking authorization",
-                self._manager.get_character,
-                credential_id=parsed_id,
-                character_id=character_id,
+                get_character,
             )
         except Exception as error:
             raise AuthBackendError(
