@@ -60,7 +60,7 @@ Results in:
 # /// script
 # requires-python = ">=3.15"
 # dependencies = [
-#     "pfmsoft-eve-link>=0.4.10",
+#     "pfmsoft-eve-link",
 # ]
 # ///
 

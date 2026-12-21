@@ -42,9 +42,7 @@ Beta. Core functions available.
 ```bash
 eve-link schema refresh
 eve-link schema list
-# Choose a compatibility date from the list before generating schema docs:
-eve-link schema doc --date YYYY-MM-DD --to ./schema-docs/esi-api.md
-eve-link samples --to ./sample-requests/
+eve-link samples --to ./sample-requests/ --overwrite
 eve-link run --from ./sample-requests/get-status.request.json
 ```
 

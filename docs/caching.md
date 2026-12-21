@@ -1,6 +1,6 @@
 ### Caching
 
-The rewrite CLI caches eligible GET responses in the application directory. A
+The eve-link CLI caches eligible GET responses in the application directory. A
 fresh entry can satisfy a later request without contacting ESI; response headers
 control freshness and revalidation. Public requests use the public key space.
 Identified authenticated requests use separate keys for the stable credential and
@@ -15,7 +15,7 @@ reported rather than silently treated as misses.
 X-Pages responses are cached as one complete logical entry using page 1 freshness
 metadata. A failed or inconsistent collection is never published as a success.
 
-Rewrite API users may supply their own cache backend. A fenced backend is required
+Python API users may supply their own cache backend. A fenced backend is required
 for state-changing requests so target invalidation and stale-worker publication
 checks remain atomic.
 
@@ -24,13 +24,17 @@ checks remain atomic.
 The standalone CLI exposes runtime cache administration:
 
 ```bash
+eve-link samples --to ./requests --overwrite
 eve-link cache status
 eve-link cache status --json
 eve-link cache expire
 eve-link cache clear
 eve-link cache check
-eve-link cache check --from request.json
-eve-link cache check --from requests.jsonl --to cache-status.jsonl
+eve-link cache check --from ./requests/get-status.request.json
+eve-link cache check \
+  --from ./requests/market-history-three.requests.jsonl \
+  --to ./cache-status.jsonl \
+  --overwrite
 ```
 
 Mutation commands default to the rebuildable response cache. Select the rate-limit
@@ -46,10 +50,8 @@ Use `--dry-run` to preview a clear. `check --fix` also requires confirmation or
 `--force`; stop all processes using the cache before repair. Schema artifacts remain
 managed by `eve-link schema`, separate from runtime response and rate-limit state.
 
-When `--from` is supplied, `cache check` inspects the request's logical cache entry
-instead of checking database integrity. It uses the same schema selection, request
-validation, and parameter normalization as `run`, but never sends an HTTP request or
-mutates the cache. Results retain the standard correlated envelope:
+After clearing the response cache, a check of an eligible request with no matching
+entry can return a result like this:
 
 ```json
 {
@@ -59,11 +61,15 @@ mutates the cache. Results retain the standard correlated envelope:
   },
   "result": {
     "status": "cache-status",
-    "cache_status": "fresh",
-    "expires_at": "2026-12-20T18:00:00Z"
+    "cache_status": "not-cached"
   }
 }
 ```
+
+When `--from` is supplied, `cache check` inspects the request's logical cache entry
+instead of checking database integrity. It uses the same schema selection, request
+validation, and parameter normalization as `run`, but never sends an HTTP request or
+mutates the cache. Results retain the standard correlated envelope.
 
 `cache_status` is one of:
 

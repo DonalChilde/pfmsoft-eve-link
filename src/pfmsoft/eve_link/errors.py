@@ -1,10 +1,10 @@
-"""Typed rewrite API errors."""
+"""Typed eve-link API errors."""
 
 from pfmsoft.eve_link.models import EsiError
 
 
 class EveLinkError(RuntimeError):
-    """Base exception for eve-link rewrite API failures."""
+    """Base exception for eve-link API failures."""
 
 
 class EveLinkJobError(EveLinkError):

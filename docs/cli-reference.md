@@ -23,17 +23,9 @@ eve-link [OPTIONS] COMMAND
 
 The application directory can also be selected with
 `PFMSOFT_EVE_LINK_APPLICATION_DIRECTORY`. Normal commands initialize the
-application configuration on startup. The root `--version` option and
-`version` subcommand do not require that initialization.
-
-### `version`
-
-```bash
-eve-link version
-```
-
-Print the installed eve-link and eve-auth versions. The root `--version` flag
-prints the same versions and exits without initializing application settings.
+application configuration on startup. The eager root `--version` option prints
+the installed eve-link and eve-auth versions and exits without initializing
+application settings.
 
 ## Request commands
 

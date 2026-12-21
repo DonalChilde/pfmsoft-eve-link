@@ -1,4 +1,4 @@
-"""Public facade and job boundary for the eve-link rewrite."""
+"""Public facade and job boundary for eve-link."""
 
 import asyncio
 import inspect
@@ -469,7 +469,7 @@ class EveLinkCache:
 
 
 class EveLinkJob:
-    """One running or completed public rewrite job."""
+    """One running or completed public EveLink job."""
 
     def __init__(
         self,
@@ -624,7 +624,7 @@ class EveLinkJob:
 
 
 class EveLink:
-    """Public rewrite facade bound to one event loop.
+    """Public EveLink facade bound to one event loop.
 
     A configured cache must implement FencedCacheBackend for state-changing
     requests, so successful mutations can invalidate cached target variants.

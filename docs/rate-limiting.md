@@ -1,6 +1,6 @@
 # Rate Limiting
 
-The rewrite stores rate-limit state separately from the response cache. Processes
+eve-link stores rate-limit state separately from the response cache. Processes
 sharing the same compatible local state directory coordinate the same 420/429
 cooldowns, schema-defined floating-window buckets, and response-learned groups.
 Fresh response-cache hits do not reserve tokens.

@@ -1,8 +1,8 @@
-"""Build a typed operation index for the eve-link rewrite.
+"""Build a typed operation index for eve-link.
 
 Parameter schemas retain their keywords and nested references for later validation.
 Declared rate-limit groups and window specifications are indexed without enforcing
-capacity. Body, security, and most response metadata are not yet normalized.
+capacity. Body, security, and most response metadata are not normalized.
 """
 
 import math

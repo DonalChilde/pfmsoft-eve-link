@@ -1,4 +1,4 @@
-"""Incrementally frame JSON document input for the rewrite."""
+"""Incrementally frame JSON document input for eve-link."""
 
 import json
 from collections.abc import AsyncGenerator, AsyncIterable

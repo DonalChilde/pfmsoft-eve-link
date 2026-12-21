@@ -1,4 +1,4 @@
-"""Reusable configuration commands for the in-progress rewrite."""
+"""Reusable eve-link configuration commands."""
 
 from pathlib import Path
 from typing import Annotated

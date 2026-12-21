@@ -1,4 +1,4 @@
-"""Typed request and result models for the eve-link rewrite.
+"""Typed request and result models for eve-link.
 
 Result construction must use sanitized request and error data. Parsing, schema
 validation, and redaction are performed by the request workflow, not these models.

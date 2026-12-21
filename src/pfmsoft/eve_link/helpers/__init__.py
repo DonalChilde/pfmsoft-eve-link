@@ -1,1 +1,1 @@
-"""Small legacy helpers retained for compatibility with maintained scripts."""
+"""Helper utilities for maintained eve-link scripts."""

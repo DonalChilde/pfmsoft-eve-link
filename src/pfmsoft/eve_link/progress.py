@@ -1,4 +1,4 @@
-"""Progress snapshots for rewrite jobs."""
+"""Progress snapshots for EveLink jobs."""
 
 from typing import Literal
 

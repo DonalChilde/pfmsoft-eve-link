@@ -11,7 +11,7 @@ commands.
 The `samples` command exports ready-to-edit examples:
 
 ```bash
-eve-link samples --to ./requests
+eve-link samples --to ./requests --overwrite
 eve-link validate --from ./requests/get-status.request.json
 eve-link run --from ./requests/get-status.request.json
 ```
@@ -32,9 +32,9 @@ required parameters. For example:
 ```
 
 Other supported fields include `compatibility_date`, `authorization`,
-`header_parameters`, and `request_body`. Use
-`eve-link schema doc --date DATE --to FILE.md` to generate documentation for a
-cached schema, or browse the generated
+`header_parameters`, and `request_body`. To generate documentation for a cached
+schema, choose a date listed by `eve-link schema list` and use the `schema doc`
+command, or browse the generated
 [ESI API reference](./api/api_index.md). Do not set runtime-managed headers such as
 `Authorization`, `User-Agent`, `X-Compatibility-Date`, or conditional-cache
 headers in `header_parameters`.
@@ -56,7 +56,8 @@ stored credential name and character ID:
 ```
 
 The character in the path must match the authorized character, and the stored
-credential must include the scope required by the ESI operation. See
+credential must include the scope required by the ESI operation. Replace the
+example credential name and character ID with your own authorized values. See
 [Authentication](./authentication.md) for credential setup.
 
 ## Validate and run
@@ -65,7 +66,7 @@ credential must include the scope required by the ESI operation. See
 requests:
 
 ```bash
-eve-link validate --from ./request.json
+eve-link validate --from ./requests/get-status.request.json
 ```
 
 `run` validates and executes requests. A schema is selected from the local cache;
@@ -73,16 +74,13 @@ if the cache is empty, the CLI refreshes it. Use `--date YYYY-MM-DD` to restrict
 selection to a cached compatibility date, or `--schema FILE` to use a local schema.
 These options cannot be combined. Requests can also carry their own
 `compatibility_date`. See [schema commands](./cli-reference.md#schema-commands) to
-refresh and inspect the local cache.
+refresh and inspect the local cache. If using `--date`, select a date reported by
+`eve-link schema list`; if using `--schema`, provide the path to your local schema.
 
 ```bash
 eve-link schema refresh
-eve-link run --from ./request.json
-eve-link run --date YYYY-MM-DD --from ./request.json
-eve-link run --schema ./esi_schema.json --from ./request.json
+eve-link run --from ./requests/get-status.request.json
 ```
-
-Choose a date reported by `eve-link schema list`.
 
 By default, successful results contain the ESI response data and cache metadata.
 Add `--details` to include request timing and safe response headers where
@@ -90,7 +88,7 @@ available; sensitive headers such as authorization and cookies are omitted.
 Paginated results include a page count instead of response headers:
 
 ```bash
-eve-link run --from ./request.json --details --indent 2
+eve-link run --from ./requests/get-status.request.json --details --indent 2
 ```
 
 `run` uses persistent caching for eligible GET responses, including authenticated
@@ -105,11 +103,19 @@ JSONL input contains one request object per line. Requests may be supplied by fi
 or stdin:
 
 ```bash
-eve-link run --from ./request.json
-eve-link run --from ./requests.json --to ./results.json
-eve-link run --from ./requests.jsonl --to ./results.jsonl
-cat ./request.json | eve-link run --input-format json
-cat ./requests.jsonl | eve-link run --input-format jsonl --output-format jsonl
+eve-link samples --to ./requests --overwrite
+eve-link run --from ./requests/market-history.request.json
+eve-link run \
+  --from ./requests/market-history-three.request.json \
+  --to ./results.json \
+  --overwrite
+eve-link run \
+  --from ./requests/market-history-three.requests.jsonl \
+  --to ./results.jsonl \
+  --overwrite
+cat ./requests/market-history.request.json | eve-link run --input-format json
+cat ./requests/market-history-three.requests.jsonl | \
+  eve-link run --input-format jsonl --output-format jsonl
 ```
 
 Input format is inferred from a `.json` or `.jsonl` filename. Stdin and filenames

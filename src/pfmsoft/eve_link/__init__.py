@@ -1,6 +1,6 @@
 """eve-link package.
 
-CLI and rewrite library interface for working with EVE Online ESI.
+CLI and library interface for working with EVE Online ESI.
 
 For library usage, EveLink is the primary entry point.
 """

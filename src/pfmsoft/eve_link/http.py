@@ -418,7 +418,7 @@ def _transport_query(query: dict[str, object]) -> dict[str, _QueryValue]:
 
 
 class HttpTransportAdapter:
-    """httpx2 transport implementing the rewrite HTTP protocol."""
+    """httpx2 transport implementing the eve-link HTTP protocol."""
 
     def __init__(
         self,

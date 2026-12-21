@@ -8,7 +8,7 @@ resolve operations, validate inputs, add compatibility-date and language headers
 handle authenticated and paged requests, and produce successful or failed response
 objects.
 
-The main user-facing entry point is `eve-link`. The rewrite public API exposes
+The main user-facing entry point is `eve-link`. The library API exposes
 `EveLink`, `EsiRequest`, `EsiResult`, `EsiSuccess`, `EsiFailure`, progress snapshots,
 and protocol-based HTTP/cache/auth backends from `pfmsoft.eve_link`.
 
@@ -51,14 +51,14 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     this package without explicit permission.
   - `models.py` contains strict request, validation, cache-status, success, and
     failure result models.
-  - `request_decoding.py` decodes individual rewrite request records and incrementally
+  - `request_decoding.py` decodes individual request records and incrementally
     reads JSONL streams, rejecting duplicate keys and redacting caller-supplied
     authorization headers in invalid records. Facade jobs accept decoded records
     and retain per-record errors and sanitized submitted objects.
-  - `json_input.py` incrementally frames JSON objects and arrays for the rewrite.
+  - `json_input.py` incrementally frames JSON objects and arrays for request input.
   - `schema/operation_index.py` indexes immutable operations, parameter descriptors,
-    and their compatibility date for the rewrite. Local path-item and parameter
-    references are resolved during indexing; local schema     references can be resolved
+    and their compatibility date. Local path-item and parameter
+    references are resolved during indexing; local schema references can be resolved
     on demand against the pinned document. Declared X-Pages responses and rate-limit
     metadata are identified without inferring absent metadata or enforcing limits.
     Documented minute/hour rate-limit windows can be interpreted on demand.
@@ -67,10 +67,9 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     and dialects.
   - `schema/request_parameters.py` checks submitted parameter maps against the pinned
     operation index, including runtime ownership of X-Pages page parameters.
-    Request parameter and JSON body validation are integrated into the rewrite
-    request workflow.
-  - `schema/references.py` resolves local reference-object chains for the rewrite
-    without recursively expanding schemas.
+    Request parameter and JSON body validation are integrated into request handling.
+  - `schema/references.py` resolves local reference-object chains without
+    recursively expanding schemas.
   - Request parameter and JSON body validation cover the supported OpenAPI subset.
     Public and authenticated server errors are recursively redacted, including
     known access-token values in string fields.
@@ -78,12 +77,9 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     pagination, caching, authentication, and response metadata.
   - `schema/cache/schema_cache_disk.py` manages compatibility-date and schema JSON files
     in the local application data directory.
-  - `settings.py` was removed; all settings resolution and initialization now live
-    in `configuration.py` and eve-auth 0.5.0 APIs.
   - `cli/main_typer.py` initializes nested configuration and logging for standalone
     commands and registers the request, schema, cache, config, and auth-manager
-    command surfaces. `eve-link --version` and `eve-link version` bypass normal
-    settings initialization.
+    command surfaces. `eve-link --version` bypasses normal settings initialization.
   - `cli/config.py` registers `config init` for eve-link and nested eve-auth
     configuration, plus `config reset` for eve-link configuration only.
 - `src/pfmsoft/eve_link/cli/request/` contains request execution, validation, and
@@ -109,12 +105,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
 
 ## Key Dependencies
 
-- `pfmsoft-api-request` is no longer a direct project dependency; rewrite-owned
-  transport, cache, pagination, and auth protocols replace it.
 - `pfmsoft-eve-auth-manager` 0.5.0 or newer provides SQLite-backed EVE character credentials and
   access-token refresh; it is registered as the `eve-link auth-manager` command group.
-- `pfmsoft-eve-snippets` is no longer a direct project dependency; rewrite-owned
-  HTTP, JSON, downtime, and file helpers replace its direct use.
 - `httpx2` supplies the HTTP client used by schema and request operations.
 - Pydantic and pydantic-settings are not direct eve-link dependencies. Pydantic may
   remain transitively available through the Typer dependency.
@@ -154,19 +146,15 @@ eve-link
 Common CLI workflows include:
 
 ```bash
-eve-link run --from ./status.request.json
-cat ./status.request.json | eve-link run
-eve-link validate --from ./status.request.json
+eve-link samples --to ./sample-requests/ --overwrite
+eve-link run --from ./sample-requests/get-status.request.json
+cat ./sample-requests/get-status.request.json | eve-link run --input-format json
+eve-link validate --from ./sample-requests/get-status.request.json
 eve-link cache status
-eve-link cache check --from request.json
+eve-link cache check --from ./sample-requests/get-status.request.json
 eve-link cache expire
 eve-link schema refresh
 eve-link schema list
-eve-link schema export --date YYYY-MM-DD --to ./schema.json
-eve-link schema doc --date YYYY-MM-DD --to ./schema-docs/esi-api.md
-eve-link samples --to ./sample-requests/
+eve-link schema export --all --to ./schema-exports/
 eve-link auth-manager --help
 ```
-
-Choose a `YYYY-MM-DD` value reported by `eve-link schema list` for the
-date-specific schema commands.

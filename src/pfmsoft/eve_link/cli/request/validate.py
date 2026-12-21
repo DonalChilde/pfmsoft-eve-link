@@ -1,4 +1,4 @@
-"""Rewrite validate command adapter."""
+"""eve-link request validation command."""
 
 import asyncio
 from contextlib import AsyncExitStack, aclosing
@@ -99,7 +99,7 @@ def validate_requests(
         ),
     ] = None,
 ) -> None:
-    """Validate one or more rewrite requests without executing them."""
+    """Validate one or more requests without executing them."""
     if schema_file is not None and compatibility_date is not None:
         typer.echo("--schema and --date are mutually exclusive.", err=True)
         raise typer.Exit(code=1)

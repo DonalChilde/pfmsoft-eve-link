@@ -85,8 +85,5 @@ input/output options and examples.
 Each result includes an `input_index`, a sanitized request (when available), and
 a tagged result such as `success`, `error`, `valid`, `invalid`, or `cache-status`.
 Batch results may arrive in completion order; use `input_index` to correlate
-results with input records.
-
-The old UUID-keyed `EsiRequestGroup` format is not supported. Use a JSON array or
-JSONL stream instead. For programmatic usage, see
+results with input records. For programmatic usage, see
 [Making Requests Via the API](./making-requests-api.md).

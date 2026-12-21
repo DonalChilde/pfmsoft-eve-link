@@ -1,4 +1,4 @@
-"""Rewrite run command adapted from legacy CLI options."""
+"""eve-link request execution command."""
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable, Callable, Sized
@@ -289,7 +289,7 @@ def make_requests(
         ),
     ] = None,
 ) -> None:
-    """Execute one rewrite request through EveLink.run()."""
+    """Execute one or more requests through EveLink.run()."""
     if schema_file is not None and compatibility_date is not None:
         typer.echo(
             "Cannot specify both --schema and --date options.",

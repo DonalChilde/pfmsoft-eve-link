@@ -1,4 +1,4 @@
-"""Live and cached ESI schema provider for the rewrite."""
+"""Live and cached ESI schema provider for eve-link."""
 
 import shutil
 import tempfile

@@ -1,4 +1,4 @@
-"""Settings resolution and configuration lifecycle for the eve-link rewrite."""
+"""Settings resolution and configuration lifecycle for eve-link."""
 
 import os
 import tempfile
@@ -123,7 +123,7 @@ def resolve_application_directory(
 
 
 def get_settings(application_directory: str | Path | None = None) -> EveLinkSettings:
-    """Resolve and validate rewrite settings without creating files or directories.
+    """Resolve and validate eve-link settings without creating files or directories.
 
     Args:
         application_directory: Explicit directory, overriding environment and dotenv.

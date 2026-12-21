@@ -1,4 +1,4 @@
-"""Schema-to-transport request construction for the eve-link rewrite."""
+"""Schema-to-transport request construction for eve-link."""
 
 import hashlib
 from dataclasses import dataclass
