@@ -15,6 +15,7 @@ def test_root_help_exposes_refactored_commands() -> None:
     result = runner.invoke(app, ["--help"])
 
     assert result.exit_code == 0
+    assert "--version" in result.stdout
     for name in (
         "cache",
         "config",
@@ -29,20 +30,10 @@ def test_root_help_exposes_refactored_commands() -> None:
         assert f"│ {name:<12}" not in result.stdout
 
 
-def test_version_reports_apps_without_settings() -> None:
-    """Version output contains app names, not settings."""
-    result = runner.invoke(app, ["version"])
-
-    assert result.exit_code == 0
-    assert "eve-link v" in result.stdout
-    assert "eve-auth v" in result.stdout
-    assert "Settings:" not in result.stdout
-
-
-def test_root_version_option_reports_versions_without_settings(
+def test_version_option_reports_packages_without_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The eager root option prints versions without initializing settings."""
+    """The root option prints package versions without initializing settings."""
     from pfmsoft.eve_link.cli import main_typer
 
     def unexpected_settings(
@@ -58,8 +49,8 @@ def test_root_version_option_reports_versions_without_settings(
     result = runner.invoke(app, ["--version"])
 
     assert result.exit_code == 0
-    assert "eve-link v" in result.stdout
-    assert "eve-auth v" in result.stdout
+    assert "pfmsoft-eve-link " in result.stdout
+    assert "pfmsoft-eve-auth-manager" in result.stdout
 
 
 def test_schema_help_uses_plan_named_commands() -> None:
