@@ -1041,11 +1041,11 @@ def test_cli_input_format_overrides_filename(
     assert len(json.loads(result.stdout)) == 1
 
 
-def test_run_adapter_debug_keeps_full_envelope_on_stdout(tmp_path: Path) -> None:
-    """Debug mode preserves the result envelope while progress stays off stdout."""
+def test_run_adapter_details_adds_metadata_to_stdout(tmp_path: Path) -> None:
+    """Details mode adds safe response metadata while progress stays off stdout."""
     result = runner.invoke(
         app,
-        ["--debug", "--quiet", "--input-format", "json", "--output-format", "json"],
+        ["--details", "--quiet", "--input-format", "json", "--output-format", "json"],
         input='{"operation_id":"GetStatus"}',
     )
 
@@ -1054,7 +1054,20 @@ def test_run_adapter_debug_keeps_full_envelope_on_stdout(tmp_path: Path) -> None
     assert record["input_index"] == 0
     assert record["result"]["status"] == "success"
     assert "data" in record["result"]
+    assert "details" in record["result"]
     assert result.stderr == ""
+
+
+def test_run_adapter_omits_details_by_default() -> None:
+    """Default output retains the compact successful response shape."""
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "json", "--output-format", "json"],
+        input='{"operation_id":"GetStatus"}',
+    )
+
+    assert result.exit_code == 0
+    assert "details" not in json.loads(result.stdout)["result"]
 
 
 @pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
@@ -1372,10 +1385,19 @@ def test_cli_cancellation_finalizes_completed_and_cancelled_results(
             await asyncio.Event().wait()
         return await original_validate(eve_link, submitted, input_index, job=job)
 
-    def start_job(eve_link: EveLink, input_value: RequestBatchInput) -> EveLinkJob:
+    def start_job(
+        eve_link: EveLink,
+        input_value: RequestBatchInput,
+        *,
+        details: bool = False,
+    ) -> EveLinkJob:
         parent = asyncio.current_task()
         assert parent is not None
-        job = original_start(eve_link, input_value)
+        job = (
+            original_start(eve_link, input_value, details=details)
+            if method == "run"
+            else original_start(eve_link, input_value)
+        )
 
         async def interrupt() -> None:
             await started.wait()

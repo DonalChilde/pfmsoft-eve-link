@@ -49,9 +49,10 @@ atomically; an output failure leaves the existing destination unchanged.
 `run` displays live progress only when stderr is a terminal. `--quiet` suppresses
 progress and informational messages, but not errors or warnings.
 
-For a single EsiRequest, the --debug flag will output the complete EsiResonse|FailedEsiResponse object
+Use `--details` to add response timing and safe header metadata to successful
+results. Normal output omits the `details` object.
 ```bash
-eve-link run --from ./status.request.json --debug --indent 2
+eve-link run --from ./status.request.json --details --indent 2
 ```
 
 Multiple requests use a JSON array. `EveLink.run` returns one correlated result per

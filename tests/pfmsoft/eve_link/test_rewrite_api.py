@@ -5193,9 +5193,9 @@ def test_run_uses_supplied_paginator_and_cache(tmp_path: Path) -> None:
             cache=cache,
         )
 
-        first = eve_link.run(EsiRequest(operation_id="GetOrders"))
+        first = eve_link.run(EsiRequest(operation_id="GetOrders"), details=True)
         first_results = [result async for result in first.results()]
-        second = eve_link.run(EsiRequest(operation_id="GetOrders"))
+        second = eve_link.run(EsiRequest(operation_id="GetOrders"), details=True)
         second_results = [result async for result in second.results()]
 
         assert isinstance(first_results[0].result, EsiSuccess)
@@ -5207,6 +5207,8 @@ def test_run_uses_supplied_paginator_and_cache(tmp_path: Path) -> None:
         assert isinstance(second_result, EsiSuccess)
         assert second_result.cache_status == "hit"
         assert second.progress.cache_hits == 1
+        assert second_result.details
+        assert second_result.details.http_elapsed is None
 
     asyncio.run(scenario())
 

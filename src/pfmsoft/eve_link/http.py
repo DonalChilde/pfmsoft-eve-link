@@ -483,6 +483,7 @@ class HttpTransportAdapter:
         monolith = (
             parse_monolith_throttle(data) if response.status_code == 520 else None
         )
+        response_elapsed: object = getattr(response, "elapsed", None)
         return HttpResponse(
             status=response.status_code,
             data=data,
@@ -493,6 +494,9 @@ class HttpTransportAdapter:
             ),
             monolith_retry_after=monolith[1] if monolith is not None else None,
             monolith_label=monolith[0] if monolith is not None else None,
+            http_elapsed=(
+                response_elapsed if isinstance(response_elapsed, timedelta) else None
+            ),
         )
 
     async def close(self) -> None:
@@ -765,6 +769,7 @@ class RevalidatingHttpCache:
                     received_at=received_at,
                     cache_status="revalidated",
                     page_count=entry.page_count,
+                    http_elapsed=response.http_elapsed,
                 )
             if not cacheable:
                 await self._cache.delete_if_version(
@@ -778,6 +783,7 @@ class RevalidatingHttpCache:
                     received_at=received_at,
                     cache_status="revalidated",
                     page_count=entry.page_count,
+                    http_elapsed=response.http_elapsed,
                 )
             refreshed = CachedHttpResponse(
                 status=entry.status,
@@ -804,6 +810,7 @@ class RevalidatingHttpCache:
                 received_at=received_at,
                 cache_status="revalidated",
                 page_count=refreshed.page_count,
+                http_elapsed=response.http_elapsed,
             )
 
         if response.status == 304:
@@ -854,6 +861,7 @@ class RevalidatingHttpCache:
                 received_at=received_at,
                 cache_status="refreshed",
                 page_count=response.page_count,
+                http_elapsed=response.http_elapsed,
             )
         if response.status in range(200, 300) and entry is not None:
             await self._cache.delete_if_version(
@@ -866,6 +874,7 @@ class RevalidatingHttpCache:
             headers=response.headers,
             received_at=received_at,
             cache_status="not-cacheable",
+            http_elapsed=response.http_elapsed,
         )
 
     async def close(self) -> None:

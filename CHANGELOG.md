@@ -32,6 +32,8 @@ validated, cached, paginated, authenticated, and rate-limited ESI requests.
 
 ### Changed
 
+- Implemented `run --details` as the opt-in response metadata mode and removed the
+  unused `--debug` placeholder; default results no longer include detailed timing.
 - Replaced legacy Pydantic and direct transport dependencies with msgspec models,
   protocol adapters, httpx2, and diskcache-oxide.
 - Rebuilt `run`, `validate`, `samples`, `config`, and schema commands around the

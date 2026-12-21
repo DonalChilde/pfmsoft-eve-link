@@ -87,6 +87,9 @@ from pfmsoft.eve_link.schema_selection import SchemaSelection, SchemaSelectionEr
 
 _END = object()
 _LOGGER = logging.getLogger(__name__)
+_SENSITIVE_RESPONSE_HEADERS = frozenset(
+    {"authorization", "proxy-authorization", "cookie", "set-cookie"}
+)
 
 
 class _InputSourceFailure(Exception):
@@ -233,6 +236,15 @@ def _execution_error_code(error: Exception) -> str:
             return "pagination_error"
         case _:
             return "http_error"
+
+
+def _response_detail_headers(response: HttpResponse) -> dict[str, str]:
+    """Return response headers safe for detailed, secret-free output."""
+    return {
+        name: value
+        for name, value in response.headers.items()
+        if name.casefold() not in _SENSITIVE_RESPONSE_HEADERS
+    }
 
 
 def _reservation_deadline(reservations: tuple[object, ...]) -> datetime | None:
@@ -466,6 +478,7 @@ class EveLinkJob:
         task: asyncio.Task[None] | None,
         queue: asyncio.Queue[object],
         total: int | None = None,
+        details: bool = False,
     ) -> None:
         """Initialize a job with one undelivered-result queue."""
         self._loop = loop
@@ -477,6 +490,7 @@ class EveLinkJob:
         self._stream_consumers = 0
         self.closed = False
         self.progress_state = ProgressSnapshot(total=total)
+        self.include_details = details
         self._started_at = monotonic()
         self._finished_at: float | None = None
         self.rate_limit_wait_seconds = 0.0
@@ -756,7 +770,9 @@ class EveLink:
         self._schema_selection = await self._schema_provider.initialize()
         return dates
 
-    def run(self, input_value: RequestBatchInput) -> EveLinkJob:
+    def run(
+        self, input_value: RequestBatchInput, *, details: bool = False
+    ) -> EveLinkJob:
         """Start one single or streamed collection execution job."""
         loop = self._bind_loop()
         # Reserve space for one in-flight result and the terminal marker on cancel.
@@ -764,7 +780,11 @@ class EveLink:
             maxsize=self._result_queue_size + 2
         )
         job = EveLinkJob(
-            loop=loop, task=None, queue=queue, total=_known_input_total(input_value)
+            loop=loop,
+            task=None,
+            queue=queue,
+            total=_known_input_total(input_value),
+            details=details,
         )
         task = loop.create_task(self._run_job(input_value, queue, job))
         job.task = task
@@ -2288,6 +2308,7 @@ class EveLink:
                                 received_at=response.received_at,
                                 cache_status="revalidated",
                                 page_count=cached.page_count,
+                                http_elapsed=response.http_elapsed,
                             )
                         else:
                             response = await self._send_with_retries(
@@ -2602,12 +2623,21 @@ class EveLink:
                 if response.status != 204
                 and cache_status in ("hit", "revalidated", "refreshed")
                 else "not-cacheable",
-                details=EsiDetails(
-                    elapsed=http_elapsed,
-                    http_elapsed=http_elapsed,
-                    page_count=response.page_count
-                    if response.page_count is not None
-                    else msgspec.UNSET,
+                details=(
+                    EsiDetails(
+                        elapsed=http_elapsed,
+                        http_elapsed=response.http_elapsed,
+                        headers=(
+                            _response_detail_headers(response)
+                            if response.page_count is None
+                            else msgspec.UNSET
+                        ),
+                        page_count=response.page_count
+                        if response.page_count is not None
+                        else msgspec.UNSET,
+                    )
+                    if job is not None and job.include_details
+                    else msgspec.UNSET
                 ),
             ),
             warnings=[

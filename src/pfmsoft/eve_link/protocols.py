@@ -39,6 +39,7 @@ class HttpResponse(msgspec.Struct, kw_only=True, frozen=True):
     error_limit_reset: object | None = None
     monolith_retry_after: object | None = None
     monolith_label: str | None = None
+    http_elapsed: timedelta | None = None
 
 
 @runtime_checkable

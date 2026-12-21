@@ -235,7 +235,10 @@ def make_requests(
         Path,
         typer.Option("--to", allow_dash=True),
     ] = Path("-"),
-    debug: Annotated[bool, typer.Option("--debug")] = False,
+    details: Annotated[
+        bool,
+        typer.Option("--details", help="Include response timing and header details."),
+    ] = False,
     plain: Annotated[bool, typer.Option("--plain")] = False,
     indent: Annotated[int | None, typer.Option("--indent")] = None,
     overwrite: Annotated[bool, typer.Option("--overwrite")] = False,
@@ -347,7 +350,7 @@ def make_requests(
                         max_in_flight=settings.scheduler.max_in_flight,
                     ),
                 ) as eve_link:
-                    job = eve_link.run(job_source)
+                    job = eve_link.run(job_source, details=details)
                     async with job:
                         summary = await consume_results(
                             job, writer=writer, update_progress=update_progress
