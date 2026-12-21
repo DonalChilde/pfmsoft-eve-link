@@ -175,7 +175,10 @@ def status(
     ] = False,
     indent: Annotated[
         int | None,
-        typer.Option("--indent", help="JSON indentation; use -1 for compact output."),
+        typer.Option(
+            "--indent",
+            help="JSON indentation with --json; use -1 for compact output.",
+        ),
     ] = 2,
 ) -> None:
     """Report entry counts, volume, and storage metadata."""
@@ -405,32 +408,56 @@ def check(
     ] = None,
     file_out: Annotated[
         Path,
-        typer.Option("--to", allow_dash=True),
+        typer.Option(
+            "--to",
+            allow_dash=True,
+            help="Write cache-check results here, or '-' for stdout.",
+        ),
     ] = Path("-"),
     schema_file: Annotated[
         Path | None,
-        typer.Option("--schema", exists=True, file_okay=True, dir_okay=False),
+        typer.Option(
+            "--schema",
+            exists=True,
+            file_okay=True,
+            dir_okay=False,
+            help="Use this local ESI OpenAPI schema; requires --from.",
+        ),
     ] = None,
     compatibility_date: Annotated[
         str | None,
-        typer.Option("--date"),
+        typer.Option("--date", help="Restrict schema selection to this cached date."),
     ] = None,
     input_format: Annotated[
         Literal["json", "jsonl"] | None,
-        typer.Option("--input-format", case_sensitive=False),
+        typer.Option(
+            "--input-format",
+            case_sensitive=False,
+            help="Request input format: json or jsonl.",
+        ),
     ] = None,
     output_format: Annotated[
         Literal["json", "jsonl"] | None,
-        typer.Option("--output-format", case_sensitive=False),
+        typer.Option(
+            "--output-format",
+            case_sensitive=False,
+            help="Cache-check result format: json or jsonl.",
+        ),
     ] = None,
-    indent: Annotated[int | None, typer.Option("--indent")] = None,
+    indent: Annotated[
+        int | None,
+        typer.Option("--indent", help="Indent JSON output with this many spaces."),
+    ] = None,
     overwrite: Annotated[
         bool,
-        typer.Option("--overwrite"),
+        typer.Option("--overwrite", help="Replace an existing output file."),
     ] = False,
     quiet: Annotated[
         bool,
-        typer.Option("--quiet"),
+        typer.Option(
+            "--quiet",
+            help="With --from, suppress the request cache-check summary.",
+        ),
     ] = False,
     scope: Annotated[
         CacheScope,
@@ -445,7 +472,9 @@ def check(
     ] = False,
     force: Annotated[
         bool,
-        typer.Option("--force", help="Skip repair confirmation."),
+        typer.Option(
+            "--force", help="Skip confirmation before repairing cache issues."
+        ),
     ] = False,
 ) -> None:
     """Check cache integrity and optionally repair it."""

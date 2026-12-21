@@ -37,36 +37,66 @@ def validate_requests(
     ctx: typer.Context,
     compatibility_date: Annotated[
         str | None,
-        typer.Option("--date"),
+        typer.Option(
+            "--date",
+            help="Restrict schema selection to this cached compatibility date.",
+        ),
     ] = None,
     schema_file: Annotated[
         Path | None,
-        typer.Option("--schema", exists=True, file_okay=True, dir_okay=False),
+        typer.Option(
+            "--schema",
+            exists=True,
+            file_okay=True,
+            dir_okay=False,
+            help="Use this local ESI OpenAPI schema; mutually exclusive with --date.",
+        ),
     ] = None,
     file_in: Annotated[
         Path,
-        typer.Option("--from", allow_dash=True),
+        typer.Option(
+            "--from",
+            allow_dash=True,
+            help="Read requests from this file, or '-' for stdin.",
+        ),
     ] = Path("-"),
     file_out: Annotated[
         Path,
-        typer.Option("--to", allow_dash=True),
+        typer.Option(
+            "--to",
+            allow_dash=True,
+            help="Write results to this file, or '-' for stdout.",
+        ),
     ] = Path("-"),
     quiet: Annotated[
         bool,
-        typer.Option("--quiet"),
+        typer.Option(
+            "--quiet", help="Suppress the validation summary; errors remain visible."
+        ),
     ] = False,
-    indent: Annotated[int | None, typer.Option("--indent")] = None,
+    indent: Annotated[
+        int | None,
+        typer.Option("--indent", help="Indent JSON output with this many spaces."),
+    ] = None,
     overwrite: Annotated[
         bool,
-        typer.Option("--overwrite"),
+        typer.Option("--overwrite", help="Replace an existing output file."),
     ] = False,
     output_format: Annotated[
         Literal["json", "jsonl"] | None,
-        typer.Option("--output-format", case_sensitive=False),
+        typer.Option(
+            "--output-format",
+            case_sensitive=False,
+            help="Result format: json or jsonl. Otherwise inferred from the output path.",
+        ),
     ] = None,
     input_format: Annotated[
         Literal["json", "jsonl"] | None,
-        typer.Option("--input-format", case_sensitive=False),
+        typer.Option(
+            "--input-format",
+            case_sensitive=False,
+            help="Input format: json or jsonl. Required for stdin or unknown extensions.",
+        ),
     ] = None,
 ) -> None:
     """Validate one or more rewrite requests without executing them."""

@@ -33,9 +33,10 @@ Beta. Core functions available.
 ```bash
 # Use the appropriate command format for your  install
 eve-link schema refresh
-eve-link schema doc --date 2026-11-19 --to ./schema-docs/
+eve-link schema doc --date 2026-11-19 --to ./schema-docs/esi-api.md
 eve-link samples --to ./sample-requests/
-eve-link run --from ./sample-requests/status.request.json
+eve-link run --from ./sample-requests/get-status.request.json
 ```
 
-See the [Documentation](https://donalchilde.github.io/pfmsoft-eve-link/) for more info.
+See the [CLI command reference](https://donalchilde.github.io/pfmsoft-eve-link/cli-reference/)
+and [Documentation](https://donalchilde.github.io/pfmsoft-eve-link/) for more info.

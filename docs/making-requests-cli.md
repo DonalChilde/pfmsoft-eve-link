@@ -1,65 +1,144 @@
-# Making Requests Via The CLI
+# Making Requests Via the CLI
 
-`run` sends requests to ESI, applies shared rate-limit admission, and uses persistent
-response caching for eligible public and authenticated GET requests. Authenticated
-entries are partitioned by credential and character identity.
+The standalone `eve-link` command accepts one request or a stream of requests,
+validates them against an ESI OpenAPI schema, and can execute them against ESI.
+Use `eve-link --help` or `eve-link run --help` to see the options supported by your
+installed version. The [CLI reference](./cli-reference.md) describes the other
+commands.
 
-`run` and `validate` use cached schemas, refreshing the schema cache on first
-use. Supply `--schema PATH` to use a local OpenAPI schema, or
-`--date YYYY-MM-DD` to restrict the batch to one cached compatibility date.
-Without either option, requests can select explicit dates. Requests using the
-default or `latest` share the schema snapshot selected when the batch starts.
+## Create a request
 
-To make a single request, you might run
+The `samples` command exports ready-to-edit examples:
+
 ```bash
-eve-link run --from ./status.request.json
+eve-link samples --to ./requests
+eve-link validate --from ./requests/get-status.request.json
+eve-link run --from ./requests/get-status.request.json
 ```
-The result is a correlated envelope, for example:
+
+A request is a JSON object with an `operation_id` from the ESI schema and any
+required parameters. For example:
+
 ```json
-{"input_index": 0, "request": {"operation_id": "GetStatus"}, "result": {"status": "success", "data": {"players": 25236}}}
+{
+  "operation_id": "GetMarketsRegionIdHistory",
+  "path_parameters": {
+    "region_id": 10000002
+  },
+  "query_parameters": {
+    "type_id": 34
+  }
+}
 ```
-Because no schema was specified, the most recent cached schema was used. You should update the cached schemas when new ones come available.
 
-You can also pipe JSON into the command. Stdin and filenames without a `.json` or
-`.jsonl` extension require an explicit input format:
+Other supported fields include `compatibility_date`, `authorization`,
+`header_parameters`, and `request_body`. Use
+`eve-link schema doc --date DATE --to FILE.md` to generate documentation for a
+cached schema, or browse the generated
+[ESI API reference](./api/api_index.md). Do not set runtime-managed headers such as
+`Authorization`, `User-Agent`, `X-Compatibility-Date`, or conditional-cache
+headers in `header_parameters`.
+
+To make an authenticated request, add an `authorization` object containing the
+stored credential name and character ID:
+
+```json
+{
+  "operation_id": "GetCharactersCharacterIdAttributes",
+  "authorization": {
+    "credential_name": "eve-link",
+    "character_id": 10000001
+  },
+  "path_parameters": {
+    "character_id": 10000001
+  }
+}
+```
+
+The character in the path must match the authorized character, and the stored
+credential must include the scope required by the ESI operation. See
+[Authentication](./authentication.md) for credential setup.
+
+## Validate and run
+
+`validate` checks request decoding and schema parameters but does not execute ESI
+requests:
+
 ```bash
-cat ./status.request.json | eve-link run --input-format json
+eve-link validate --from ./request.json
 ```
 
-This can be useful when integrating with other scripts.
+`run` validates and executes requests. A schema is selected from the local cache;
+if the cache is empty, the CLI refreshes it. Use `--date YYYY-MM-DD` to restrict
+selection to a cached compatibility date, or `--schema FILE` to use a local schema.
+These options cannot be combined. Requests can also carry their own
+`compatibility_date`. See [schema commands](./cli-reference.md#schema-commands) to
+refresh and inspect the local cache.
 
-output can also be saved to a file, or piped
 ```bash
-cat ./status.request.json | eve-link run --input-format json --to ./status-response.json
-# or
-cat ./status.request.json | eve-link run --input-format json | foo-do-something
+eve-link schema refresh
+eve-link run --from ./request.json
+eve-link run --date 2026-11-19 --from ./request.json
+eve-link run --schema ./esi_schema.json --from ./request.json
 ```
 
-`run` and `validate` refuse to overwrite an existing output unless `--overwrite`
-is specified. They never replace their input file, including through symbolic or
-hard links. On Unix, output files are restricted to the owner; on other platforms,
-access follows the platform and destination directory controls.
-Both commands stream JSON and JSONL input and results. An explicit `--input-format`
-overrides the input filename extension; an explicit `--output-format` overrides the
-output extension.
+By default, successful results contain the ESI response data and cache metadata.
+Add `--details` to include request timing and safe response headers where
+available; sensitive headers such as authorization and cookies are omitted.
+Paginated results include a page count instead of response headers:
 
-On Ctrl-C, both commands cancel accepted work, write available completed and
-cancelled results, and exit with status 130. Finalized file output is published
-atomically; an output failure leaves the existing destination unchanged.
-`run` displays live progress only when stderr is a terminal. `--quiet` suppresses
-progress and informational messages, but not errors or warnings.
-
-Use `--details` to add response timing and safe header metadata to successful
-results. Normal output omits the `details` object.
 ```bash
-eve-link run --from ./status.request.json --details --indent 2
+eve-link run --from ./request.json --details --indent 2
 ```
 
-Multiple requests use a JSON array. `EveLink.run` returns one correlated result per
-request in completion order; callers should use `input_index` to restore input
-order when needed.
+`run` uses persistent caching for eligible GET responses, including authenticated
+responses partitioned by credential and character. It also applies rate limits and
+collects paginated responses. See [Caching](./caching.md) and
+[Rate limiting](./rate-limiting.md).
 
-An example batch
+## Batch and streaming input
+
+For JSON input, use one request object for a single result or an array for a batch.
+JSONL input contains one request object per line. Requests may be supplied by file
+or stdin:
+
 ```bash
-eve-link run --from ./languages.request-array.json --indent 2
+eve-link run --from ./request.json
+eve-link run --from ./requests.json --to ./results.json
+eve-link run --from ./requests.jsonl --to ./results.jsonl
+cat ./request.json | eve-link run --input-format json
+cat ./requests.jsonl | eve-link run --input-format jsonl --output-format jsonl
 ```
+
+Input format is inferred from a `.json` or `.jsonl` filename. Stdin and filenames
+with other extensions require `--input-format json` or `--input-format jsonl`.
+Output format is inferred from the destination extension; stdout defaults to JSON.
+Use `--output-format` to select explicitly. JSON and JSONL input and results are
+processed incrementally. JSONL files are counted line-by-line for progress. To
+show a determinate total before `run` starts a regular JSON file, the current CLI
+first parses that document to count its requests, then reads it again to execute
+them; this pre-count can use memory proportional to the JSON file size. Stdin and
+non-regular files are not pre-counted.
+
+Each result is a correlated envelope containing `input_index`, a sanitized
+`request`, and a `result`. Batch results are emitted as requests complete, not
+necessarily in input order; use `input_index` to correlate them. A JSON array input
+produces a JSON array, a single-object input produces one JSON object, and JSONL
+input produces one result per line.
+
+## Output, progress, and failures
+
+Results go to stdout unless `--to FILE` is supplied. File output is staged and
+published atomically; an existing file is not overwritten unless `--overwrite` is
+given. Output is never allowed to replace the input file, including through a
+symbolic or hard link. Parent directories are created as needed. `--indent N`
+formats JSON output with the requested indentation.
+
+When stderr is a terminal, `run` displays progress, elapsed time, network
+throughput, cache hits, and an estimated time remaining when the input size is
+known. `--quiet` suppresses progress and informational messages; errors and
+warnings are still reported.
+
+Request-level failures are included in the output, and the command exits with a
+nonzero status if any request failed. Ctrl-C cancels accepted work, writes
+available completed and cancelled results, and exits with status 130.

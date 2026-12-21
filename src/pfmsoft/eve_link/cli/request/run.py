@@ -225,31 +225,68 @@ def make_requests(
     ] = None,
     schema_file: Annotated[
         Path | None,
-        typer.Option("--schema", exists=True, file_okay=True, dir_okay=False),
+        typer.Option(
+            "--schema",
+            exists=True,
+            file_okay=True,
+            dir_okay=False,
+            help="Use this local ESI OpenAPI schema; mutually exclusive with --date.",
+        ),
     ] = None,
     file_in: Annotated[
         Path,
-        typer.Option("--from", allow_dash=True),
+        typer.Option(
+            "--from",
+            allow_dash=True,
+            help="Read requests from this file, or '-' for stdin.",
+        ),
     ] = Path("-"),
     file_out: Annotated[
         Path,
-        typer.Option("--to", allow_dash=True),
+        typer.Option(
+            "--to",
+            allow_dash=True,
+            help="Write results to this file, or '-' for stdout.",
+        ),
     ] = Path("-"),
     details: Annotated[
         bool,
         typer.Option("--details", help="Include response timing and header details."),
     ] = False,
-    plain: Annotated[bool, typer.Option("--plain")] = False,
-    indent: Annotated[int | None, typer.Option("--indent")] = None,
-    overwrite: Annotated[bool, typer.Option("--overwrite")] = False,
-    quiet: Annotated[bool, typer.Option("--quiet")] = False,
+    plain: Annotated[
+        bool,
+        typer.Option(
+            "--plain",
+            help="Accepted for compatibility; JSON output is already unstyled.",
+        ),
+    ] = False,
+    indent: Annotated[
+        int | None,
+        typer.Option("--indent", help="Indent JSON output with this many spaces."),
+    ] = None,
+    overwrite: Annotated[
+        bool,
+        typer.Option("--overwrite", help="Replace an existing output file."),
+    ] = False,
+    quiet: Annotated[
+        bool,
+        typer.Option("--quiet", help="Suppress progress and informational messages."),
+    ] = False,
     input_format: Annotated[
         Literal["json", "jsonl"] | None,
-        typer.Option("--input-format", case_sensitive=False),
+        typer.Option(
+            "--input-format",
+            case_sensitive=False,
+            help="Input format: json or jsonl. Required for stdin or unknown extensions.",
+        ),
     ] = None,
     output_format: Annotated[
         Literal["json", "jsonl"] | None,
-        typer.Option("--output-format", case_sensitive=False),
+        typer.Option(
+            "--output-format",
+            case_sensitive=False,
+            help="Result format: json or jsonl. Otherwise inferred from the output path.",
+        ),
     ] = None,
 ) -> None:
     """Execute one rewrite request through EveLink.run()."""

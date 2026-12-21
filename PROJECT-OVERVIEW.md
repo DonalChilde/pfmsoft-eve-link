@@ -166,7 +166,7 @@ eve-link cache expire
 eve-link schema refresh
 eve-link schema list
 eve-link schema export --date 2026-11-19 --to ./schema.json
-eve-link schema doc --date 2026-11-19 --to ./schema-docs/
+eve-link schema doc --date 2026-11-19 --to ./schema-docs/esi-api.md
 eve-link samples --to ./sample-requests/
 eve-link auth-manager --help
 ```

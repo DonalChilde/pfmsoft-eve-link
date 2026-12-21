@@ -40,7 +40,10 @@ def list_cache(
     ctx: typer.Context,
     plain: Annotated[
         bool,
-        typer.Option("--plain", help="Print the cache table as plain Markdown."),
+        typer.Option(
+            "--plain",
+            help="Accepted for compatibility; the listing is already plain Markdown.",
+        ),
     ] = False,
 ) -> None:
     """List compatibility dates in the local schema cache."""
@@ -125,23 +128,33 @@ def document_cache(
     ctx: typer.Context,
     compatibility_date: Annotated[
         str,
-        typer.Option("--date", metavar="YYYY-MM-DD"),
+        typer.Option(
+            "--date",
+            metavar="YYYY-MM-DD",
+            help="Compatibility date of the cached schema to document.",
+        ),
     ],
     file_out: Annotated[
         Path,
-        typer.Option("--to", allow_dash=True),
+        typer.Option(
+            "--to",
+            allow_dash=True,
+            help="Write Markdown to this file, or '-' for stdout.",
+        ),
     ] = Path("-"),
     overwrite: Annotated[
         bool,
-        typer.Option("--overwrite"),
+        typer.Option("--overwrite", help="Replace an existing output file."),
     ] = False,
     plain: Annotated[
         bool,
-        typer.Option("--plain"),
+        typer.Option(
+            "--plain", help="Accepted for compatibility; generated output is Markdown."
+        ),
     ] = False,
     quiet: Annotated[
         bool,
-        typer.Option("--quiet"),
+        typer.Option("--quiet", help="Suppress the saved-file status message."),
     ] = False,
 ) -> None:
     """Generate Markdown documentation from a cached schema."""
@@ -189,23 +202,27 @@ def fetch_changelog(
     ctx: typer.Context,
     file_out: Annotated[
         Path,
-        typer.Option("--to", allow_dash=True),
+        typer.Option(
+            "--to", allow_dash=True, help="Write JSON to this file, or '-' for stdout."
+        ),
     ] = Path("-"),
     indent: Annotated[
         int | None,
-        typer.Option("--indent"),
+        typer.Option("--indent", help="Indent JSON output with this many spaces."),
     ] = 2,
     quiet: Annotated[
         bool,
-        typer.Option("--quiet"),
+        typer.Option("--quiet", help="Suppress the saved-file status message."),
     ] = False,
     plain: Annotated[
         bool,
-        typer.Option("--plain"),
+        typer.Option(
+            "--plain", help="Accepted for compatibility; output remains JSON."
+        ),
     ] = False,
     overwrite: Annotated[
         bool,
-        typer.Option("--overwrite"),
+        typer.Option("--overwrite", help="Replace an existing output file."),
     ] = False,
 ) -> None:
     """Read the changelog from the current cached schema publication."""
@@ -254,7 +271,11 @@ def export_schema(
     ctx: typer.Context,
     compatibility_date: Annotated[
         str | None,
-        typer.Option("--date", metavar="YYYY-MM-DD"),
+        typer.Option(
+            "--date",
+            metavar="YYYY-MM-DD",
+            help="Export this cached compatibility date.",
+        ),
     ] = None,
     all_dates: Annotated[
         bool,
@@ -262,27 +283,36 @@ def export_schema(
     ] = False,
     file_out: Annotated[
         Path,
-        typer.Option("--to", allow_dash=True),
+        typer.Option(
+            "--to",
+            allow_dash=True,
+            help="Write to a file, or '-' for stdout; --all requires a directory.",
+        ),
     ] = Path("-"),
     indent: Annotated[
         int | None,
-        typer.Option("--indent"),
+        typer.Option("--indent", help="Indent JSON output with this many spaces."),
     ] = None,
     output_format: Annotated[
         str,
-        typer.Option("--format"),
+        typer.Option(
+            "--format",
+            help="Schema representation to export: raw, dereferenced, or both.",
+        ),
     ] = "esi_schema",
     quiet: Annotated[
         bool,
-        typer.Option("--quiet"),
+        typer.Option("--quiet", help="Suppress saved-file status messages."),
     ] = False,
     plain: Annotated[
         bool,
-        typer.Option("--plain"),
+        typer.Option(
+            "--plain", help="Accepted for compatibility; output remains JSON."
+        ),
     ] = False,
     overwrite: Annotated[
         bool,
-        typer.Option("--overwrite"),
+        typer.Option("--overwrite", help="Replace existing export files."),
     ] = False,
 ) -> None:
     """Export cached raw, dereferenced, or combined schema documents."""
