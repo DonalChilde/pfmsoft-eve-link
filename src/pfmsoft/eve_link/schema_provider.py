@@ -178,8 +178,7 @@ class SchemaProvider:
                 raise SchemaProviderError(
                     f"Schema refresh was superseded: {error}"
                 ) from error
-        except Exception:
+        finally:
             if staged_directory.exists():
                 shutil.rmtree(staged_directory)
-            raise
         return dates

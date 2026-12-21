@@ -202,6 +202,35 @@ def _bucket_identity(bucket: str) -> str:
     return "public"
 
 
+def _request_identity(
+    authorization: EsiAuthorization | msgspec.UnsetType,
+    credential_id: str | None,
+) -> str:
+    """Build the stable identity used to partition protected runtime state."""
+    match authorization:
+        case EsiAuthorization(character_id=character_id) if credential_id is not None:
+            return f"credential:{credential_id}:character:{character_id}"
+        case EsiAuthorization(character_id=character_id):
+            return f"character:{character_id}"
+        case _:
+            return "public"
+
+
+def _execution_error_code(error: Exception) -> str:
+    """Classify owned/backend exceptions into the public error-code set."""
+    match error:
+        case CacheBackendError():
+            return "cache_error"
+        case RateLimitOperationError():
+            return "rate_limit_error"
+        case HttpBackendError(http_status=420 | 429):
+            return "rate_limit_error"
+        case PaginationError():
+            return "pagination_error"
+        case _:
+            return "http_error"
+
+
 def _reservation_deadline(reservations: tuple[object, ...]) -> datetime | None:
     deadlines = [
         deadline
@@ -2109,17 +2138,7 @@ class EveLink:
                         },
                     )
                     conditional_request = http_request
-                identity = (
-                    (
-                        f"credential:{credential_id}:"
-                        f"character:{authorization.character_id}"
-                    )
-                    if isinstance(authorization, EsiAuthorization)
-                    and credential_id is not None
-                    else f"character:{authorization.character_id}"
-                    if isinstance(authorization, EsiAuthorization)
-                    else "public"
-                )
+                identity = _request_identity(authorization, credential_id)
                 route_bucket = f"esi:{identity}:{operation_id}"
                 bucket = route_bucket
                 additional_buckets: tuple[str, ...] = ()
@@ -2279,22 +2298,7 @@ class EveLink:
                         f"Unable to persist cooldown: {cooldown_error}",
                         http_status=error.http_status,
                     )
-            if isinstance(error, CacheBackendError):
-                code = "cache_error"
-            elif (
-                isinstance(error, RateLimitOperationError)
-                or isinstance(error, HttpBackendError)
-                and error.http_status
-                in (
-                    420,
-                    429,
-                )
-            ):
-                code = "rate_limit_error"
-            elif isinstance(error, PaginationError):
-                code = "pagination_error"
-            else:
-                code = "http_error"
+            code = _execution_error_code(error)
             return EsiResult(
                 input_index=input_index,
                 request=safe_request,
