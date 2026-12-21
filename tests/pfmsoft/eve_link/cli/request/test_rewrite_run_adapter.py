@@ -1195,6 +1195,38 @@ def test_run_file_jsonl_progress_uses_known_total(
     assert (1, 2) in updates
 
 
+def test_run_file_json_progress_uses_known_total(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    terminal_stderr: None,
+) -> None:
+    """A regular JSON array reports its total before streaming is complete."""
+    source = tmp_path / "requests.json"
+    source.write_text(
+        '[{"operation_id":"GetStatus"},{"operation_id":"GetStatus"}]',
+        encoding="utf-8",
+    )
+    updates: list[tuple[float | None, float | None]] = []
+    original_update = run_command.Progress.update
+
+    def observe_update(
+        progress: Progress,
+        task_id: TaskID,
+        *,
+        completed: float | None = None,
+        total: float | None = None,
+    ) -> None:
+        updates.append((completed, total))
+        original_update(progress, task_id, completed=completed, total=total)
+
+    monkeypatch.setattr(run_command.Progress, "update", observe_update)
+
+    result = runner.invoke(app, ["--from", str(source)])
+
+    assert result.exit_code == 0, result.stderr
+    assert (1, 2) in updates
+
+
 def test_run_omits_progress_on_redirected_stderr() -> None:
     """Nonterminal stderr contains no progress display or progress summary."""
     result = runner.invoke(

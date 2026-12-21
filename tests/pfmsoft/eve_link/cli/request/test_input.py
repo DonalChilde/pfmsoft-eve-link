@@ -60,6 +60,17 @@ def test_jsonl_file_stream_retains_known_record_count(tmp_path: Path) -> None:
     assert len(asyncio.run(consume())) == 2
 
 
+def test_json_file_count_is_known_without_buffering_records(tmp_path: Path) -> None:
+    """Regular JSON batches are counted as one whole document."""
+    source_path = tmp_path / "requests.json"
+    source_path.write_text(
+        '[{"operation_id":"GetStatus"},{"operation_id":"GetStatus"}]',
+        encoding="utf-8",
+    )
+
+    assert request_input.regular_json_request_count(source_path) == 2
+
+
 @pytest.mark.skipif(os.name != "posix", reason="POSIX pipe readiness")
 def test_json_document_streams_before_eof_and_reports_late_error(
     monkeypatch: pytest.MonkeyPatch,

@@ -1,6 +1,7 @@
 """Read and decode CLI request input incrementally."""
 
 import asyncio
+import json
 import os
 import stat
 import sys
@@ -131,6 +132,24 @@ async def stream_json_document(file_in: Path) -> AsyncGenerator[JsonDocumentEven
     ):
         async for event in events:
             yield event
+
+
+def regular_json_request_count(file_in: Path) -> int | None:
+    """Count regular JSON-file records with a whole-document pre-pass."""
+    if file_in == Path("-"):
+        return None
+    try:
+        if not stat.S_ISREG(file_in.stat().st_mode):
+            return None
+        with file_in.open("r", encoding="utf-8") as source:
+            document: object = json.load(source)
+        if isinstance(document, list):
+            return len(document)
+        if isinstance(document, dict):
+            return 1
+        raise TypeError("JSON request input must be an object or array")
+    except (json.JSONDecodeError, OSError, TypeError) as error:
+        raise ValueError(f"Unable to count request input: {error}") from error
 
 
 @asynccontextmanager

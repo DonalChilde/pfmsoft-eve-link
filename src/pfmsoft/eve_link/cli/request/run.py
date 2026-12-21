@@ -25,6 +25,7 @@ from pfmsoft.eve_link.cli.helpers import (
 from pfmsoft.eve_link.cli.request.input import (
     SizedAsyncStream,
     open_json_requests,
+    regular_json_request_count,
     select_input_format,
     stream_json_document,
     stream_jsonl_requests,
@@ -251,9 +252,12 @@ def make_requests(
     ) -> ResultSummary:
         async with AsyncExitStack() as stack:
             if selected_input_format == "json":
+                json_total = regular_json_request_count(file_in)
                 batch, source = await stack.enter_async_context(
                     open_json_requests(stream_json_document(file_in))
                 )
+                if json_total is not None:
+                    source = SizedAsyncStream(source, total=json_total)
             else:
                 batch = True
                 source = stream_jsonl_requests(file_in)
