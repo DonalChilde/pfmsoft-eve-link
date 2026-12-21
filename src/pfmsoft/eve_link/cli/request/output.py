@@ -108,7 +108,7 @@ class ResultSummary:
 
     count: int = 0
     valid_count: int = 0
-    failed: bool = False
+    failed: int = 0
     cancelled: bool = False
     error: EveLinkJobError | None = None
 
@@ -128,7 +128,7 @@ async def consume_results(
             report_warnings(result)
             summary.count += 1
             failed = isinstance(result.result, (EsiFailure, EsiInvalid))
-            summary.failed |= failed
+            summary.failed += failed
             summary.valid_count += not failed
             if update_progress is not None:
                 update_progress(job.progress)

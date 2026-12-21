@@ -1088,8 +1088,16 @@ def test_cli_reports_result_warnings_even_when_quiet(
     assert json.loads(result.stdout)["warnings"][0]["code"] == "example"
 
 
-@pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
-def test_cli_reports_failed_results_even_when_quiet(command: typer.Typer) -> None:
+@pytest.mark.parametrize(
+    ("command", "message"),
+    [
+        pytest.param(app, "1 request failed.", id="run"),
+        pytest.param(validate_app, "1 request validation failed.", id="validate"),
+    ],
+)
+def test_cli_reports_failed_results_even_when_quiet(
+    command: typer.Typer, message: str
+) -> None:
     """Quiet mode does not suppress diagnostics for unsuccessful results."""
     result = runner.invoke(
         command,
@@ -1099,7 +1107,19 @@ def test_cli_reports_failed_results_even_when_quiet(command: typer.Typer) -> Non
 
     assert result.exit_code == 1
     assert json.loads(result.stdout)["result"]["status"] == "invalid"
-    assert "failed" in result.stderr.lower()
+    assert message in result.stderr
+
+
+def test_run_reports_exact_failed_request_count() -> None:
+    """Bulk execution reports the number of unsuccessful request results."""
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "json"],
+        input='[{"operation_id":"Unknown"},{"operation_id":"Unknown"}]',
+    )
+
+    assert result.exit_code == 1
+    assert "2 requests failed." in result.stderr
 
 
 @pytest.fixture

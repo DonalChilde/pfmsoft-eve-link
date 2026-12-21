@@ -437,5 +437,6 @@ def make_requests(
         typer.echo(f"Unable to execute request: {summary.error}", err=True)
         raise typer.Exit(code=1)
     if summary.failed:
-        typer.echo("One or more rewrite requests failed.", err=True)
+        noun = "request" if summary.failed == 1 else "requests"
+        typer.echo(f"{summary.failed} {noun} failed.", err=True)
         raise typer.Exit(code=1)

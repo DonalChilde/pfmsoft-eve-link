@@ -387,7 +387,8 @@ def _check_requests(
             err=True,
         )
     if summary.failed:
-        typer.echo("One or more request cache checks failed.", err=True)
+        noun = "check" if summary.failed == 1 else "checks"
+        typer.echo(f"{summary.failed} request cache {noun} failed.", err=True)
         raise typer.Exit(code=1)
 
 

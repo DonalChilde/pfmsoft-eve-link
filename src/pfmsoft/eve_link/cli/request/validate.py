@@ -162,5 +162,6 @@ def validate_requests(
             err=True,
         )
     if summary.failed:
-        typer.echo("One or more request validations failed.", err=True)
+        noun = "validation" if summary.failed == 1 else "validations"
+        typer.echo(f"{summary.failed} request {noun} failed.", err=True)
         raise typer.Exit(code=1)
