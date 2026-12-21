@@ -37,6 +37,8 @@ requests.
   unused `--debug` placeholder; default results no longer include detailed timing.
 - Replaced legacy Pydantic and direct transport dependencies with msgspec models,
   protocol adapters, httpx2, and diskcache-oxide.
+- Updated the eve-auth minimum to 0.5.1 and added eve-sd 0.6.1 as a runtime
+  dependency, providing the released settings-driven service APIs.
 - Rebuilt `run`, `validate`, `samples`, `config`, and schema commands around the
   rewrite API with JSON/JSONL streaming and atomic file publication.
 - Partitioned authenticated cache entries by credential and character and preserve

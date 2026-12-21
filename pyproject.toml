@@ -12,7 +12,8 @@ dependencies = [
     "mdformat>=1.0.0",
     "mdformat-gfm>=1.0.0",
     "msgspec>=0.23.0",
-    "pfmsoft-eve-auth-manager>=0.5.0",
+    "pfmsoft-eve-auth-manager>=0.5.1",
+    "pfmsoft-eve-sd>=0.6.1",
     "python-dotenv>=1.2.4",
     "pyyaml>=6.0.3",
     "rich>=15.0.0",
@@ -47,6 +48,7 @@ exclude-newer = "1 week"
 # Don't wait for internal package updates.
 [tool.uv.exclude-newer-package]
 pfmsoft-eve-auth-manager = false
+pfmsoft-eve-sd = false
 
 [tool.pytest.ini_options]
 pythonpath = "src"
