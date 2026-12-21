@@ -638,6 +638,60 @@ def test_authenticated_malformed_429_uses_authenticated_cooldown_bucket(
     asyncio.run(scenario())
 
 
+def test_generic_authenticated_429_preserves_character_bucket(tmp_path: Path) -> None:
+    """Generic auth backends do not collapse character rate state into public."""
+    deadline = datetime.now(UTC) + timedelta(seconds=60)
+
+    async def scenario() -> None:
+        class GenericAuth:
+            async def lookup_token(
+                self, *, credential_name: str, character_id: int
+            ) -> str | None:
+                return "secret-token"
+
+        class LimitedTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=429,
+                    data=None,
+                    headers={
+                        "X-Ratelimit-Group": "character-group",
+                        "X-Ratelimit-Limit": "300/15m",
+                    },
+                    retry_after=deadline,
+                )
+
+        transport = LimitedTransport()
+        rate_limit = _FakeRateLimit()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            auth=GenericAuth(),
+            rate_limit=rate_limit,
+        )
+        request = EsiRequest(
+            operation_id="GetStatus",
+            authorization=EsiAuthorization(
+                credential_name="eve-link", character_id=90000001
+            ),
+        )
+
+        result = await anext(eve_link.run(request).results())
+
+        assert isinstance(result.result, EsiFailure)
+        assert rate_limit.cooldowns == [
+            ("esi:character:90000001:GetStatus", deadline),
+            ("esi:group:character-group:character:90000001", deadline),
+        ]
+
+    asyncio.run(scenario())
+
+
 def test_420_and_429_never_retry(tmp_path: Path) -> None:
     """Rate-limit statuses remain one-send failures regardless of retry budget."""
 
@@ -3989,6 +4043,60 @@ def test_facade_revalidates_stale_response_without_losing_body(tmp_path: Path) -
         assert "X-Hop" not in entry.headers
         assert "Connection" not in entry.headers
         await cache.close()
+
+    asyncio.run(scenario())
+
+
+def test_authenticated_revalidation_preserves_conditional_headers(
+    tmp_path: Path,
+) -> None:
+    """Adding the token does not discard cached validators."""
+
+    async def scenario() -> None:
+        class ConditionalTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                if len(self.requests) == 1:
+                    return HttpResponse(
+                        status=200,
+                        data={"value": 42},
+                        headers={
+                            "ETag": '"old"',
+                            "Cache-Control": "no-cache",
+                        },
+                    )
+                return HttpResponse(
+                    status=304,
+                    data=None,
+                    headers={"Cache-Control": "max-age=60"},
+                )
+
+        transport = ConditionalTransport()
+        eve_link = EveLink(
+            settings=EveLinkSettings(
+                application_directory=tmp_path,
+                scheduler=SchedulerSettings(),
+                logging=LoggingSettings(),
+            ),
+            transport=transport,
+            cache=DiskCacheBackend(directory=tmp_path / "authenticated-conditional"),
+            auth=_FakeAuth(),
+        )
+        request = EsiRequest(
+            operation_id="GetStatus",
+            authorization=EsiAuthorization(
+                credential_name="eve-link", character_id=90000001
+            ),
+        )
+
+        first = await anext(eve_link.run(request).results())
+        second = await anext(eve_link.run(request).results())
+
+        assert isinstance(first.result, EsiSuccess)
+        assert isinstance(second.result, EsiSuccess)
+        assert second.result.cache_status == "revalidated"
+        assert transport.requests[1].headers["Authorization"] == "Bearer secret-token"
+        assert transport.requests[1].headers["If-None-Match"] == '"old"'
 
     asyncio.run(scenario())
 

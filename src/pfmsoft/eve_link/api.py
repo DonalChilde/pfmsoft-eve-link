@@ -199,6 +199,10 @@ def _bucket_identity(bucket: str) -> str:
         return f"character:{character_id}" if separator and prefix else "public"
     if bucket.startswith("esi:credential:"):
         return ":".join(bucket.split(":")[1:-1])
+    if bucket.startswith("esi:character:"):
+        scoped = bucket.removeprefix("esi:character:")
+        character_id, separator, _operation = scoped.partition(":")
+        return f"character:{character_id}" if separator else "public"
     return "public"
 
 
@@ -2137,7 +2141,13 @@ class EveLink:
                             "Authorization": f"Bearer {token}",
                         },
                     )
-                    conditional_request = http_request
+                    conditional_request = msgspec.structs.replace(
+                        conditional_request,
+                        headers={
+                            **conditional_request.headers,
+                            "Authorization": f"Bearer {token}",
+                        },
+                    )
                 identity = _request_identity(authorization, credential_id)
                 route_bucket = f"esi:{identity}:{operation_id}"
                 bucket = route_bucket
