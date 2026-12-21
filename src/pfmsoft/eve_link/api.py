@@ -313,9 +313,9 @@ class EveLinkSchema:
         if all_dates:
             deleted = manager.clear_all()
         else:
-            deleted = manager.clear_date(
-                compatibility_date=compatibility_date  # type: ignore[arg-type]
-            )
+            if compatibility_date is None:
+                raise ValueError("A compatibility date is required")
+            deleted = manager.clear_date(compatibility_date=compatibility_date)
         eve_link.discard_schema_selection()
         return deleted
 

@@ -11,15 +11,25 @@ import json
 import re
 import sys
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from importlib import import_module
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, cast
 
 from jinja2 import Environment, PackageLoader
-from mdformat import text as mdformat_text  # type: ignore
 
 from pfmsoft.eve_link.schema.models import EsiSchema, SchemaOperation
 from pfmsoft.eve_link.snippets.markdown_tables import MarkdownTable
+
+
+class _MarkdownFormatter(Protocol):
+    """Typed boundary for mdformat's formatter."""
+
+    def __call__(self, markdown: str, *, extensions: Iterable[str] = ()) -> str: ...
+
+
+mdformat_text = cast(_MarkdownFormatter, import_module("mdformat").text)
 
 
 @dataclass(slots=True, kw_only=True)

@@ -2,6 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Protocol, runtime_checkable
 
 import msgspec
@@ -180,7 +181,7 @@ class RateLimitBackend(Protocol):
     """Persistent rate-limit reservation and cooldown boundary."""
 
     async def configure_bucket(
-        self, *, bucket: str, max_tokens: int, window: object
+        self, *, bucket: str, max_tokens: int, window: timedelta
     ) -> None:
         """Publish a bucket's token capacity and floating-window duration."""
         ...

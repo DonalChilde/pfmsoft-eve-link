@@ -4,6 +4,7 @@ import asyncio
 import threading
 from collections.abc import AsyncGenerator, AsyncIterator
 from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 from typing import cast
 
@@ -4199,7 +4200,9 @@ def test_paginated_esi_vary_headers_are_cacheable(tmp_path: Path) -> None:
                     data=[1, 2],
                     headers={
                         "cache-control": "public",
-                        "expires": "Sun, 20 Dec 2026 23:59:00 GMT",
+                        "expires": format_datetime(
+                            datetime.now(UTC) + timedelta(hours=1), usegmt=True
+                        ),
                         "vary": "X-Tenant, Accept-Language, X-Compatibility-Date",
                     },
                     page_count=20,

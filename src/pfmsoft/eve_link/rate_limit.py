@@ -261,7 +261,9 @@ class PersistentRateLimitState:
             raise RateLimitStateError("Invalid bucket limit: max_tokens")
         if not isinstance(window, timedelta) or window <= timedelta(0):
             raise RateLimitStateError("Invalid bucket limit: window")
-        window_seconds = window.total_seconds()
+        typed_max_tokens = max_tokens
+        typed_window = window
+        window_seconds = typed_window.total_seconds()
         if not math.isfinite(window_seconds):
             raise RateLimitStateError("Invalid bucket limit: window")
         key = f"eve-link:rate-limit:policy:{bucket}"
@@ -272,10 +274,10 @@ class PersistentRateLimitState:
                 current = self._cache.get(key, missing)
                 if current is not missing:
                     policies = _validated_policies(current, bucket=bucket)
-                    if (max_tokens, window_seconds) in policies:
+                    if (typed_max_tokens, window_seconds) in policies:
                         return
                     if any(
-                        known_max <= max_tokens and known_window >= window_seconds
+                        known_max <= typed_max_tokens and known_window >= window_seconds
                         for known_max, known_window in policies
                     ):
                         return
@@ -283,12 +285,15 @@ class PersistentRateLimitState:
                         (known_max, known_window)
                         for known_max, known_window in policies
                         if not (
-                            max_tokens <= known_max and window_seconds >= known_window
+                            typed_max_tokens <= known_max
+                            and window_seconds >= known_window
                         )
                     )
-                    self._cache.set(key, (*retained, (max_tokens, window_seconds)))
+                    self._cache.set(
+                        key, (*retained, (typed_max_tokens, window_seconds))
+                    )
                 else:
-                    self._cache.set(key, (max_tokens, window_seconds))
+                    self._cache.set(key, (typed_max_tokens, window_seconds))
 
         try:
             await run_blocking("configuring rate-limit bucket", configure_sync)
@@ -674,6 +679,7 @@ class PersistentRateLimitState:
         """Release one reservation and reconcile its reported token use."""
         if not isinstance(reservation, RateLimitReservation):
             raise RateLimitStateError("Invalid rate-limit reservation")
+        typed_reservation = reservation
         if used is None:
             used = reservation.cost
         if type(used) is not int or used < 0:
@@ -703,25 +709,30 @@ class PersistentRateLimitState:
             if target_bucket is not None
             else None
         )
-        target = target_bucket if target_bucket is not None else reservation.bucket
+        target = (
+            target_bucket if target_bucket is not None else typed_reservation.bucket
+        )
 
         def release_sync() -> bool:
-            ledger_key = f"eve-link:rate-limit:ledger:{reservation.bucket}"
+            ledger_key = f"eve-link:rate-limit:ledger:{typed_reservation.bucket}"
             result: bool | None = None
             with self._cache.transact():
                 ledger = _validated_ledger(
-                    self._cache.get(ledger_key, {}), bucket=reservation.bucket
+                    self._cache.get(ledger_key, {}),
+                    bucket=typed_reservation.bucket,
                 )
-                present = reservation.reservation_id in ledger
+                present = typed_reservation.reservation_id in ledger
                 if present:
-                    del ledger[reservation.reservation_id]
+                    del ledger[typed_reservation.reservation_id]
                     now = datetime.now(UTC)
                     live = {
                         key: value
                         for key, value in ledger.items()
                         if _validated_datetime(
                             value[0],
-                            label=f"reservation ledger for '{reservation.bucket}'",
+                            label=(
+                                f"reservation ledger for '{typed_reservation.bucket}'"
+                            ),
                         )
                         > now
                     }

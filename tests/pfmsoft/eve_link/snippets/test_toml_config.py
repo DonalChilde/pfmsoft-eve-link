@@ -14,6 +14,7 @@ import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
 from pathlib import Path
+from typing import Self
 
 import pytest
 
@@ -55,7 +56,7 @@ def test_filesystem_safe_iso_timestamp_accepts_timespec(
 
     class FixedDateTime(datetime):
         @classmethod
-        def now(cls, tz: tzinfo | None = None) -> datetime:
+        def now(cls, tz: tzinfo | None = None) -> Self:
             return cls(2026, 12, 15, 2, 50, 6, tzinfo=tz or UTC)
 
     monkeypatch.setattr(toml_config, "datetime", FixedDateTime)
@@ -73,7 +74,7 @@ def test_backup_config_copies_contents_and_uses_safe_timestamp(
 
     class FixedDateTime(datetime):
         @classmethod
-        def now(cls, tz: tzinfo | None = None) -> datetime:
+        def now(cls, tz: tzinfo | None = None) -> Self:
             return cls(2026, 12, 15, 2, 50, 6, tzinfo=tz or UTC)
 
     config_path = tmp_path / "config.toml"
@@ -94,7 +95,7 @@ def test_backup_config_does_not_overwrite_existing_backup(
 
     class FixedDateTime(datetime):
         @classmethod
-        def now(cls, tz: tzinfo | None = None) -> datetime:
+        def now(cls, tz: tzinfo | None = None) -> Self:
             return cls(2026, 12, 15, 2, 50, 6, tzinfo=tz or UTC)
 
     config_path = tmp_path / "config.toml"
@@ -177,7 +178,7 @@ def test_reset_config_backs_up_and_replaces_existing_file(
 
     class FixedDateTime(datetime):
         @classmethod
-        def now(cls, tz: tzinfo | None = None) -> datetime:
+        def now(cls, tz: tzinfo | None = None) -> Self:
             return cls(2026, 12, 15, 2, 50, 6, tzinfo=tz or UTC)
 
     config_path = tmp_path / "config.toml"

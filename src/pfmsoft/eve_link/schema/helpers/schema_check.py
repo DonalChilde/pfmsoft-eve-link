@@ -1,9 +1,9 @@
 """Helpers for checking if a schema is a raw schema or not."""
 
-from typing import Any
+from typing import cast
 
 
-def is_raw_schema(schema: dict[str, Any]) -> bool:
+def is_raw_schema(schema: dict[str, object]) -> bool:
     """Check if the object is a raw schema dictionary.
 
     Looks for the presence of a "$ref" key in the schema or its nested dictionaries,
@@ -11,22 +11,24 @@ def is_raw_schema(schema: dict[str, Any]) -> bool:
     """
 
     # check to see if the is a $ref key in the schema sub dicts, if so it is a raw schema
-    def has_ref(d: dict[str, Any]) -> bool:
+    def has_ref(d: dict[str, object]) -> bool:
         if "$ref" in d:
             return True
         for v in d.values():
-            if isinstance(v, dict) and has_ref(v):  # type: ignore
+            if isinstance(v, dict) and has_ref(cast(dict[str, object], v)):
                 return True
             elif isinstance(v, list):
-                for item in v:  # type: ignore
-                    if isinstance(item, dict) and has_ref(item):  # type: ignore
+                for item in cast(list[object], v):
+                    if isinstance(item, dict) and has_ref(
+                        cast(dict[str, object], item)
+                    ):
                         return True
         return False
 
     return has_ref(schema)
 
 
-def is_open_api_schema(schema: dict[str, Any]) -> bool:
+def is_open_api_schema(schema: dict[str, object]) -> bool:
     """Check if the object is an OpenAPI schema dictionary.
 
     Looks for the presence of the keys "openapi", "info", "paths", and "components" in the schema,
@@ -37,7 +39,7 @@ def is_open_api_schema(schema: dict[str, Any]) -> bool:
     return openapi_keys.issubset(schema.keys())
 
 
-def is_esi_schema_td(schema: dict[str, Any]) -> bool:
+def is_esi_schema_td(schema: dict[str, object]) -> bool:
     """Check if the object is an EsiSchemaTD dictionary.
 
     Looks for the presence of the keys "dereferenced_schema" and "timestamp" in the schema,
@@ -47,7 +49,7 @@ def is_esi_schema_td(schema: dict[str, Any]) -> bool:
     return required.issubset(schema) and set(schema).issubset(required | {"raw_schema"})
 
 
-def is_timestamped_schema(schema: dict[str, Any]) -> bool:
+def is_timestamped_schema(schema: dict[str, object]) -> bool:
     """Check if the object is a TimestampedSchema dictionary.
 
     Looks for the presence of the keys "schema" and "timestamp" in the schema,

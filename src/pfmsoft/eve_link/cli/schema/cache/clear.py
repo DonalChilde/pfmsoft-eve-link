@@ -58,7 +58,9 @@ def clear_cache(
         if not quiet:
             typer.echo(f"Cleared {deleted} cached schema(s).", err=True)
     else:
-        deleted = manager.clear_date(compatibility_date=date)  # type: ignore[arg-type]
+        if date is None:
+            raise typer.Exit(code=1)
+        deleted = manager.clear_date(compatibility_date=date)
         if deleted == 0:
             if not quiet:
                 typer.echo(f"No cached schema found for {date}.", err=True)
