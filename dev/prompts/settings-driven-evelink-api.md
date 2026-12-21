@@ -23,6 +23,15 @@ Unrelated decisions in that prompt remain in force.
 - Preserve backend protocols and injectable backends; do not make default
   construction the only way to instantiate the facade.
 
+## Additional direction
+
+- add another pfmsoft family app to eve-link, pfmsoft-eve-sd. The current release is out of date, but the dev release represents the expected api for the next release. This will give us access to Eve static data. we can add the dev branch as a dependency with a pyproject.toml entry for now.
+- survey the other pfmsoft apps included in eve-link, and see if they offer the same type of simple public api from a settings object. Note where they don't, as they would then be a refactor target.
+- each sub-app owns its user configuration in its config.toml file, eg no need to try to duplicate user config fields in the top level eve link settings object.
+- eve-link settings initialization should trigger the initialization of its owned sub apps.
+- I imagine that the eve link setttings object should mostly be top level fields, to make integration with user configured settings from config.toml easier.
+- see https://github.com/DonalChilde/pfmsoft-namespace-project-template for an example of pfmsoft family app template. the dev branch might be the most current. change the eve-link configuration.py to settings.py to follow more closely the family template.
+
 ## Goal
 
 Make the ordinary library path require only resolved settings and a facade:
@@ -108,7 +117,7 @@ construction code.
   object after calling eve-auth's own initialization API.
 - Prefer returning one composed settings object from the public initialization
   path instead of requiring callers to unpack `(EveLinkSettings,
-  EveAuthManagerSettings)`.
+EveAuthManagerSettings)`.
 - Preserve eve-auth's ownership of its own configuration schema, templates,
   logging, and storage initialization. Eve-link may coordinate the nested
   directory but must not write or reinterpret eve-auth's configuration itself.
@@ -124,14 +133,14 @@ exported from the package's public API. Keep the factory separate from
 
 The factory's default composition should:
 
-| Component | Default construction |
-| --- | --- |
-| HTTP transport | `HttpTransportAdapter` with `build_eve_link_user_agent()` |
-| HTTP response cache | `DiskCacheBackend` under `application_directory / "http_cache"` |
-| Persistent rate limit | `PersistentRateLimitState` under `application_directory / "rate_limit"` |
-| Schema provider | `SchemaProvider` under `application_directory / "schema_cache"` |
-| Pagination | `XPagesCollector` using the created transport and `scheduler.max_in_flight` |
-| Authentication | `EveAuthManagerAdapter` when `eve_auth_settings` is not `None`; otherwise no auth backend |
+| Component             | Default construction                                                                      |
+| --------------------- | ----------------------------------------------------------------------------------------- |
+| HTTP transport        | `HttpTransportAdapter` with `build_eve_link_user_agent()`                                 |
+| HTTP response cache   | `DiskCacheBackend` under `application_directory / "http_cache"`                           |
+| Persistent rate limit | `PersistentRateLimitState` under `application_directory / "rate_limit"`                   |
+| Schema provider       | `SchemaProvider` under `application_directory / "schema_cache"`                           |
+| Pagination            | `XPagesCollector` using the created transport and `scheduler.max_in_flight`               |
+| Authentication        | `EveAuthManagerAdapter` when `eve_auth_settings` is not `None`; otherwise no auth backend |
 
 Use the settings object for scheduler behavior and all resolved nested
 configuration. Avoid duplicating the component assembly in the CLI.
