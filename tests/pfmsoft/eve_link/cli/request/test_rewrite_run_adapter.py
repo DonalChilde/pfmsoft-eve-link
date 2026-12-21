@@ -1121,6 +1121,7 @@ def test_run_adapter_progress_is_not_structured_stdout(
     assert result.exit_code == 0
     assert json.loads(result.stdout)["result"]["status"] == "success"
     assert "1/1" in result.stderr
+    assert "Elapsed" in result.stderr
     assert "network req/s" in result.stderr
     assert "cache hits" in result.stderr
     assert "ETA" in result.stderr

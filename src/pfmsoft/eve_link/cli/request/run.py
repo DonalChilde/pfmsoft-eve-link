@@ -12,7 +12,7 @@ from pfmsoft.eve_auth_manager.settings import (
 )
 from pfmsoft.eve_auth_manager.settings import EveAuthManagerSettings
 from rich.console import Console
-from rich.progress import BarColumn, Progress, TextColumn
+from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn
 
 from pfmsoft.eve_link import build_eve_link_user_agent
 from pfmsoft.eve_link.api import EveLink
@@ -385,6 +385,8 @@ def make_requests(
                     TextColumn("{task.description}"),
                     BarColumn(),
                     TextColumn("{task.completed}/{task.total}"),
+                    TextColumn("Elapsed"),
+                    TimeElapsedColumn(),
                     TextColumn("{task.fields[rate]:.1f} network req/s"),
                     TextColumn("{task.fields[cache_hits]} cache hits"),
                     TextColumn("ETA {task.fields[eta]}"),
