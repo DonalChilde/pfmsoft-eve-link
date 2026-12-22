@@ -543,13 +543,22 @@ class EveLinkJob:
         """Request cancellation and wait for cleanup without discarding results.
 
         Continue consuming `results()` to receive completed and cancellation
-        results. Keep the task awaiting this method alive until it returns:
-        cancelling that caller can interrupt job cleanup.
+        results. If the caller is cancelled, job cleanup still finishes before
+        `CancelledError` propagates, including with repeated caller cancellation.
         """
         if self.task is not None:
             if not self.task.done() and not self.task.cancelling():
                 self.task.cancel()
-            await asyncio.gather(self.task, return_exceptions=True)
+            cleanup = asyncio.gather(self.task, return_exceptions=True)
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                while not cleanup.done():
+                    try:
+                        await asyncio.shield(cleanup)
+                    except asyncio.CancelledError:
+                        continue
+                raise
 
     async def publish(self, result: EsiResult) -> None:
         """Publish one completed result unless the job is closed."""
@@ -585,14 +594,16 @@ class EveLinkJob:
     async def close(self) -> None:
         """Cancel and close the job; closing explicitly discards queued results."""
         self.closed = True
-        await self.cancel()
-        while not self._queue.empty():
-            try:
-                self._queue.get_nowait()
-            except asyncio.QueueEmpty:
-                break
-        if self._stream_consumers:
-            self._queue.put_nowait(_END)
+        try:
+            await self.cancel()
+        finally:
+            while not self._queue.empty():
+                try:
+                    self._queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+            if self._stream_consumers:
+                self._queue.put_nowait(_END)
 
     async def results(self) -> AsyncIterator[EsiResult]:
         """Yield each undelivered result once in publication order.
@@ -697,6 +708,7 @@ class EveLink:
         self._result_queue_size = result_queue_size
         self._loop: asyncio.AbstractEventLoop | None = None
         self._closed = False
+        self._close_task: asyncio.Task[None] | None = None
         self._jobs: set[EveLinkJob] = set()
         self._request_slots = asyncio.Semaphore(settings.max_in_flight)
         self._start_lock = asyncio.Lock()
@@ -847,10 +859,11 @@ class EveLink:
     def validate(self, input_value: RequestBatchInput) -> EveLinkJob:
         """Start a validation-only job without sending ESI operation requests.
 
-        Accepts the same decoded input forms as `run`. Schema initialization is
-        still required; validation does not read the response cache or acquire
-        access tokens. Results contain `EsiValid`, `EsiInvalid`, or failures.
-        Consume the returned job inside an async context manager.
+        Accepts the same decoded input forms as `run`. Requires a supplied schema
+        index or selection, or a configured schema provider. An empty provider
+        cache may trigger metadata fetches; validation does not read the response
+        cache or acquire access tokens. Results contain `EsiValid`, `EsiInvalid`,
+        or failures. Consume the returned job inside an async context manager.
         """
         loop = self._bind_loop()
         queue: asyncio.Queue[object] = asyncio.Queue(
@@ -1403,30 +1416,31 @@ class EveLink:
 
         try:
             await self._pin_job_schema(job)
-            async for submitted in submitted_items():
-                input_index = accepted
-                accepted += 1
-                job.progress_state = msgspec.structs.replace(
-                    job.progress_state, accepted=accepted
+            try:
+                async for submitted in submitted_items():
+                    input_index = accepted
+                    accepted += 1
+                    job.progress_state = msgspec.structs.replace(
+                        job.progress_state, accepted=accepted
+                    )
+                    task = asyncio.create_task(execute(submitted, input_index))
+                    active[task] = (submitted, input_index)
+                    result_limit = max(1, queue.maxsize - 2)
+                    submission_limit = min(
+                        self.settings.max_in_flight, result_limit + 1
+                    )
+                    if len(active) >= submission_limit:
+                        await drain_one()
+            except _InputSourceFailure as error:
+                job.error = EsiError(
+                    code="job_error",
+                    message=str(error),
                 )
-                task = asyncio.create_task(execute(submitted, input_index))
-                active[task] = (submitted, input_index)
-                result_limit = max(1, queue.maxsize - 2)
-                submission_limit = min(self.settings.max_in_flight, result_limit + 1)
-                if len(active) >= submission_limit:
-                    await drain_one()
+                job.progress_state = msgspec.structs.replace(
+                    job.progress_state, state="failed"
+                )
             while active:
                 await drain_one()
-        except _InputSourceFailure as error:
-            job.error = EsiError(
-                code="job_error",
-                message=str(error),
-            )
-            job.progress_state = msgspec.structs.replace(
-                job.progress_state, state="failed"
-            )
-            await asyncio.gather(*active, return_exceptions=True)
-            active.clear()
         except asyncio.CancelledError as error:
             if isinstance(error, BlockingOperationCancelled):
                 job.error = EsiError(code="backend_error", message=str(error))
@@ -1575,6 +1589,25 @@ class EveLink:
             raise last_error
         raise RuntimeError("HTTP retry loop ended without a response")
 
+    async def _send_transport_attempt(
+        self,
+        request: HttpRequest,
+        *,
+        sender: PageSender,
+        job: EveLinkJob | None,
+    ) -> HttpResponse:
+        """Count a job's finished transport call, including failure or cancellation."""
+        try:
+            return await sender(request)
+        finally:
+            if job is not None:
+                job.progress_state = msgspec.structs.replace(
+                    job.progress_state,
+                    network_requests_completed=(
+                        job.progress_state.network_requests_completed + 1
+                    ),
+                )
+
     async def _send_once(
         self,
         *,
@@ -1623,7 +1656,9 @@ class EveLink:
                 send_started = True
                 attempt_timeout = asyncio.timeout(remaining)
                 async with attempt_timeout:
-                    response = await send(http_request)
+                    response = await self._send_transport_attempt(
+                        http_request, sender=send, job=job
+                    )
         except asyncio.CancelledError:
             if not send_started and reservations and self._rate_limit is not None:
                 await self._release_unsent_attempt(reservations)
@@ -2363,7 +2398,9 @@ class EveLink:
                             page_request: HttpRequest, sender: PageSender
                         ) -> HttpResponse:
                             if self._rate_limit is None:
-                                return await sender(page_request)
+                                return await self._send_transport_attempt(
+                                    page_request, sender=sender, job=job
+                                )
                             attempts = 0
 
                             async def record_attempt(
@@ -2806,10 +2843,30 @@ class EveLink:
         )
 
     async def close(self) -> None:
-        """Cancel active jobs and close resources owned by this facade."""
-        if self._closed:
-            return
-        self._closed = True
+        """Cancel active jobs and finish closing owned resources.
+
+        Concurrent or repeated calls wait for the same cleanup. Caller cancellation
+        propagates only after cleanup finishes, including repeated cancellation;
+        cleanup failures are raised rather than hidden by cancellation.
+        """
+        if self._close_task is None:
+            self._closed = True
+            self._close_task = asyncio.create_task(self._close_resources())
+        cleanup = self._close_task
+        try:
+            await asyncio.shield(cleanup)
+        except asyncio.CancelledError:
+            while not cleanup.done():
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    continue
+            if not cleanup.cancelled():
+                cleanup.result()
+            raise
+
+    async def _close_resources(self) -> None:
+        """Drain jobs before closing every owned resource."""
         try:
             await asyncio.gather(*(job.cancel() for job in self._jobs))
             if self._schema_init_task is not None:
@@ -2822,14 +2879,16 @@ class EveLink:
             if resources is not None:
                 await resources.aclose()
             else:
-                if self._transport_owned:
-                    await self._transport.close()
-                if self._cache_owned and self._cache is not None:
-                    close_method = getattr(self._cache, "close", None)
-                    if callable(close_method):
-                        close_result = close_method()
-                        if inspect.isawaitable(close_result):
-                            await close_result
+                try:
+                    if self._transport_owned:
+                        await self._transport.close()
+                finally:
+                    if self._cache_owned and self._cache is not None:
+                        close_method = getattr(self._cache, "close", None)
+                        if callable(close_method):
+                            close_result = close_method()
+                            if inspect.isawaitable(close_result):
+                                await close_result
 
     async def __aenter__(self) -> Self:
         """Enter the facade context."""

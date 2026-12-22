@@ -62,6 +62,16 @@ requests.
 
 ### Fixed
 
+- Preserved accepted-request cancellation results when an input stream fails
+  during execution.
+- Made facade shutdown cancellation-safe across concurrent callers and ensured
+  owned cache cleanup is attempted when transport cleanup fails.
+- Fixed array and boolean path/header serialization and resolved referenced
+  query/header defaults consistently with request validation.
+- Protected job cleanup from repeated cancellation of the caller awaiting
+  `cancel()` or `close()`, preserving cancellation results until explicit close.
+- Corrected CLI network throughput to count transport attempts, including pages
+  and retries, while estimating remaining time from logical request completions.
 - Fixed cancellation, backpressure, pagination consistency, cache publication,
   request deadline, and out-of-order batch result handling.
 - Fixed HTTP freshness precedence, OpenAPI array query serialization, authenticated

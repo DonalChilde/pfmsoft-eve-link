@@ -10,6 +10,7 @@ from pfmsoft.eve_link.schema.operation_index import (
     OperationIndex,
     build_operation_index,
 )
+from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
 
 
 def _operation_index(schema: dict[str, object]) -> OperationIndex:
@@ -183,6 +184,136 @@ def test_runtime_request_includes_header_parameters_and_json_body() -> None:
     assert runtime.method == "POST"
     assert runtime.http.headers["Accept-Language"] == "fr"
     assert runtime.http.body == [10000002, 34]
+
+
+@pytest.mark.parametrize(
+    ("location", "value", "schema", "expected"),
+    [
+        ("path", [1, 2], {"type": "array", "items": {"type": "integer"}}, "1,2"),
+        (
+            "path",
+            ["a,b", "c/d"],
+            {"type": "array", "items": {"type": "string"}},
+            "a%2Cb,c%2Fd",
+        ),
+        ("path", True, {"type": "boolean"}, "true"),
+        ("header", [1, 2], {"type": "array", "items": {"type": "integer"}}, "1,2"),
+        ("header", True, {"type": "boolean"}, "true"),
+    ],
+)
+def test_runtime_serializes_path_and_header_values(
+    location: str, value: object, schema: dict[str, object], expected: str
+) -> None:
+    """Validated values use OpenAPI serialization without duplicate header casing."""
+    path = "/ids/{values}" if location == "path" else "/ids"
+    name = "values" if location == "path" else "X-Values"
+    index = _operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                path: {
+                    "get": {
+                        "operationId": "GetIds",
+                        "parameters": [
+                            {
+                                "name": name,
+                                "in": location,
+                                "required": True,
+                                "style": "simple",
+                                "schema": schema,
+                            }
+                        ],
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+    request = EsiRequest(
+        operation_id="GetIds",
+        path_parameters={"values": value} if location == "path" else {},
+        header_parameters={"x-values": value} if location == "header" else {},
+    )
+    assert validate_request_parameters(request, index=index) == []
+
+    runtime = build_runtime_http_request(request, index=index)
+
+    if location == "path":
+        assert runtime.url == f"https://esi.evetech.net/latest/ids/{expected}"
+    else:
+        assert runtime.http.headers == {
+            "X-Values": expected,
+            "X-Compatibility-Date": "2026-11-19",
+        }
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_runtime_applies_referenced_defaults_to_requests_and_cache_keys(
+    explicit: bool,
+) -> None:
+    """Referenced defaults match explicitly supplied effective parameter values."""
+    index = _operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/status": {
+                    "get": {
+                        "operationId": "GetStatus",
+                        "parameters": [
+                            {
+                                "name": "Accept-Language",
+                                "in": "header",
+                                "required": True,
+                                "schema": {"$ref": "#/components/schemas/Language"},
+                            },
+                            {
+                                "name": "datasource",
+                                "in": "query",
+                                "schema": {"$ref": "#/components/schemas/Datasource"},
+                            },
+                            {
+                                "name": "ids",
+                                "in": "query",
+                                "schema": {"$ref": "#/components/schemas/Ids"},
+                            },
+                        ],
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+            "components": {
+                "schemas": {
+                    "Language": {"$ref": "#/components/schemas/LanguageValue"},
+                    "LanguageValue": {"type": "string", "default": "en"},
+                    "Datasource": {"type": "string", "default": "tranquility"},
+                    "Ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "default": ["a", "b"],
+                    },
+                }
+            },
+        }
+    )
+    request = EsiRequest(
+        operation_id="GetStatus",
+        header_parameters={"accept-language": "en"} if explicit else {},
+        query_parameters={"datasource": "tranquility", "ids": ["a", "b"]}
+        if explicit
+        else {},
+    )
+    assert validate_request_parameters(request, index=index) == []
+
+    runtime = build_runtime_http_request(request, index=index)
+    default = build_runtime_http_request(
+        EsiRequest(operation_id="GetStatus"), index=index
+    )
+
+    assert runtime.http.headers["Accept-Language"] == "en"
+    assert runtime.query == {"datasource": "tranquility", "ids": ["a", "b"]}
+    assert runtime.cache_key == default.cache_key
 
 
 def test_runtime_pins_compatibility_date_in_header_and_cache_key() -> None:

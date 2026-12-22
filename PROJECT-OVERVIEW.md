@@ -101,7 +101,6 @@ https://github.com/DonalChilde/pfmsoft-eve-link
 - `src/pfmsoft/eve_link/cli/schema/__init__.py` registers schema `list`, `check`,
   `refresh`, `doc`, `changelog`, and `export`. Other schema cache and utility modules
   are not registered as standalone commands.
-- `scripts/` contains focused market data example utilities.
 - `docs/` contains maintained user and API documentation.
 - `tests/pfmsoft/eve_link/` mirrors the source package and contains unit and CLI tests.
 - `dev/` contains development documentation, proof scripts, test logs, local app data,

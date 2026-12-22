@@ -37,7 +37,7 @@ show_signature_annotations = true
 
 publish to github pages
 
-`.github/workflows/docs.yaml`
+`.github/workflows/docs.yml`
 
 NOTE: Actions updated on 2026-12-17
 

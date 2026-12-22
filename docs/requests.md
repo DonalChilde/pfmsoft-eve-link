@@ -23,6 +23,17 @@ operation parameters are rejected. The schema defines which path, query, header,
 and body values are valid. The runtime manages pagination parameters such as
 `page`; do not provide them yourself.
 
+## Parameter normalization
+
+Accepted omitted query and header values use schema defaults, including defaults
+resolved through local schema references. Supplied values override those defaults.
+Header names are matched case-insensitively and emitted once.
+
+For supported serialization styles, arrays use the operation's parameter metadata.
+Simple path and header arrays are comma-separated; path array elements are
+percent-encoded individually so reserved characters do not become delimiters.
+Boolean path, query, and header values use lowercase `true` and `false`.
+
 ## Examples
 
 A public request with no parameters:

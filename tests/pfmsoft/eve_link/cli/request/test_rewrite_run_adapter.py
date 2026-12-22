@@ -1176,7 +1176,13 @@ def test_run_displays_page_progress_before_paginated_result(
     """The page bar advances while the logical result is still pending."""
     page_visible = asyncio.Event()
     updates: list[tuple[float | None, float | None]] = []
+    network_counts: list[int] = []
     original_update = run_command.Progress.update
+    original_metrics = run_command._progress_metrics
+
+    def observe_metrics(snapshot: ProgressSnapshot) -> tuple[float, int, str]:
+        network_counts.append(snapshot.network_requests_completed)
+        return original_metrics(snapshot)
 
     def observe_update(
         progress: Progress,
@@ -1209,6 +1215,7 @@ def test_run_displays_page_progress_before_paginated_result(
         )
 
     monkeypatch.setattr(run_command.Progress, "update", observe_update)
+    monkeypatch.setattr(run_command, "_progress_metrics", observe_metrics)
     monkeypatch.setattr(request_services, "send", send)
     result = runner.invoke(
         app,
@@ -1221,6 +1228,7 @@ def test_run_displays_page_progress_before_paginated_result(
     assert (2, 2) in updates
     assert json.loads(result.stdout)["result"]["status"] == "success"
     assert "Pages" in result.stderr
+    assert network_counts[-1] == 3
     quiet = runner.invoke(
         app,
         ["--quiet", "--input-format", "json", "--schema", str(paged_schema)],
@@ -1230,20 +1238,49 @@ def test_run_displays_page_progress_before_paginated_result(
     assert "Pages" not in quiet.stderr
 
 
-def test_progress_metrics_exclude_cache_hits_from_network_rate() -> None:
-    """Cache hits remain visible without inflating network throughput."""
-    rate, cache_hits, eta = run_command._progress_metrics(
+@pytest.mark.parametrize(
+    (
+        "completed",
+        "cache_hits",
+        "failed",
+        "network_completed",
+        "elapsed",
+        "total",
+        "expected_rate",
+        "expected_eta",
+    ),
+    [
+        (5, 2, 0, 3, 3.0, 10, 1.0, "3s"),
+        (2, 0, 2, 0, 1.0, 2, 0.0, "0s"),
+        (1, 0, 0, 10, 2.0, 4, 5.0, "6s"),
+        (0, 0, 0, 0, 0.0, None, 0.0, "--"),
+    ],
+)
+def test_progress_metrics_use_network_attempts_and_logical_eta(
+    completed: int,
+    cache_hits: int,
+    failed: int,
+    network_completed: int,
+    elapsed: float,
+    total: int | None,
+    expected_rate: float,
+    expected_eta: str,
+) -> None:
+    """Network rate counts attempts; ETA uses logical completions, not page sends."""
+    rate, returned_cache_hits, eta = run_command._progress_metrics(
         ProgressSnapshot(
-            total=10,
-            completed=5,
-            cache_hits=2,
-            elapsed_seconds=3,
+            total=total,
+            completed=completed,
+            failed=failed,
+            cache_hits=cache_hits,
+            network_requests_completed=network_completed,
+            elapsed_seconds=elapsed,
         )
     )
 
-    assert rate == 1
-    assert cache_hits == 2
-    assert eta == "5s"
+    assert rate == expected_rate
+    assert returned_cache_hits == cache_hits
+    assert eta == expected_eta
 
 
 def test_run_progress_updates_before_the_batch_finishes(

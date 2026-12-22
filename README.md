@@ -25,6 +25,18 @@ Beta. Core functions available.
 - Python 3.15+
 - uv (recommended)
 
+## Runtime Dependencies
+
+Eve Link depends on these independently usable projects:
+
+- [pfmsoft-eve-auth-manager](https://github.com/DonalChilde/pfmsoft-eve-auth-manager)
+  manages EVE credentials, character authorizations, and access-token refresh.
+- [pfmsoft-eve-sd](https://github.com/DonalChilde/pfmsoft-eve-sd) provides EVE static
+  data access and storage.
+
+Both have their own Python APIs and standalone CLIs and can be used without
+Eve Link. They are installed automatically when installing the Eve Link package.
+
 ## Links To More Information
 
 - [ESI Api Explorer](https://developers.eveonline.com/api-explorer)

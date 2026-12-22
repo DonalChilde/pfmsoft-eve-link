@@ -88,7 +88,22 @@ metadata in successful results. The facade closes only transports and caches
 marked as owned by it when constructed directly. A factory-created facade closes
 all of its factory-owned resources, including persistent rate-limit state.
 
-Cancellation caveat: `await job.cancel()` normally requests cancellation and
-waits for job cleanup. If the task awaiting `job.cancel()` is itself cancelled,
-that cancellation can interrupt the wait before cleanup has finished. Do not
-assume cleanup has completed in that case.
+Facade shutdown waits for resource cleanup even when its caller is repeatedly
+cancelled. Concurrent and repeated shutdown calls wait for the same cleanup;
+resource cleanup failures are surfaced rather than hidden by cancellation.
+
+`await job.cancel()` preserves queued results and waits for accepted work to
+finish cancellation cleanup. If its caller is cancelled, cleanup still finishes
+before `CancelledError` propagates, even with repeated cancellation. Closing a
+job also finishes cleanup but discards undelivered results.
+
+An input-stream failure stops new requests while accepted work is drained.
+Cancelling that drain still preserves cancellation results for accepted
+requests. The input failure is reported as a job-level error after queued
+results are yielded.
+
+`network_requests_completed` counts finished transport attempts attributed to a
+job, including failed or cancelled sends, retries, and X-Pages verification
+fetches. Cache hits and pre-send failures add no attempts. Schema discovery,
+authentication calls, and transport sends hidden inside unmanaged custom
+paginators are not included.

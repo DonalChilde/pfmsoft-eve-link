@@ -27,6 +27,10 @@ class ProgressSnapshot(msgspec.Struct, kw_only=True, frozen=True):
         failed: Completed failed or invalid requests.
         cancelled: Completed requests reported as cancelled.
         elapsed_seconds: Time since job submission, frozen on termination.
+        network_requests_completed: Finished transport attempts attributed to this
+            job, including failed or cancelled sends, page retries, and verification
+            fetches. Excludes cache hits, pre-send failures, schema discovery,
+            authentication calls, and sends hidden inside unmanaged custom paginators.
         rate_limit_420_count: Execution results ending in HTTP 420 failure.
         rate_limit_429_count: Execution results ending in HTTP 429 failure.
         cumulative_rate_limit_wait_seconds: Sum of recorded rate-limit waits;
@@ -47,6 +51,7 @@ class ProgressSnapshot(msgspec.Struct, kw_only=True, frozen=True):
     failed: int = 0
     cancelled: int = 0
     elapsed_seconds: float = 0.0
+    network_requests_completed: int = 0
     rate_limit_420_count: int = 0
     rate_limit_429_count: int = 0
     cumulative_rate_limit_wait_seconds: float = 0.0

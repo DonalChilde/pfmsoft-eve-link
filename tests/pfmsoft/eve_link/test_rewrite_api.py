@@ -3,6 +3,7 @@
 import asyncio
 import threading
 from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import AsyncExitStack
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
@@ -2289,6 +2290,146 @@ def test_cancel_progress_counts_unfinished_accepted_requests(tmp_path: Path) -> 
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(
+    ("method", "cancellations"),
+    [("cancel", 1), ("cancel", 2), ("close", 2)],
+)
+def test_cancelled_cleanup_caller_waits_for_job_cleanup(
+    tmp_path: Path, method: str, cancellations: int
+) -> None:
+    """Caller cancellation cannot interrupt transport cleanup or lose its outcome."""
+
+    async def scenario() -> None:
+        started = asyncio.Event()
+        cleaning = asyncio.Event()
+        release_cleanup = asyncio.Event()
+        cleaned = asyncio.Event()
+
+        class CleanupTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cleaning.set()
+                    await release_cleanup.wait()
+                    cleaned.set()
+                    raise
+                raise AssertionError("unreachable")
+
+        eve_link = EveLink(
+            settings=make_settings(application_directory=tmp_path),
+            transport=CleanupTransport(),
+            schema_index=build_operation_index(
+                {
+                    "openapi": "3.1.0",
+                    "info": {"version": "2026-11-19"},
+                    "paths": {
+                        "/status/": {
+                            "post": {
+                                "operationId": "PostStatus",
+                                "responses": {"200": {"description": "ok"}},
+                            }
+                        }
+                    },
+                }
+            ),
+        )
+        job = eve_link.run(EsiRequest(operation_id="PostStatus"))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        caller = asyncio.create_task(getattr(job, method)())
+        await asyncio.wait_for(cleaning.wait(), timeout=1)
+        for _ in range(cancellations):
+            caller.cancel()
+            await asyncio.sleep(0)
+            assert not caller.done()
+        release_cleanup.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(caller, timeout=1)
+        assert cleaned.is_set()
+        assert job.task is not None and job.task.done()
+        assert job.progress.accepted == job.progress.completed == 1
+        assert job.progress.cancelled == 1
+        assert job.progress.network_requests_completed == 1
+        if method == "cancel":
+            results = [result async for result in job.results()]
+            assert len(results) == 1
+            result = results[0].result
+            assert isinstance(result, EsiFailure)
+            assert result.error.code == "cancelled"
+            assert result.error.outcome_unknown is True
+        else:
+            assert job.closed
+            assert job._queue.empty()
+        await eve_link.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected_attempts"),
+    [("invalid", 0), ("cache", 1), ("retry", 3), ("error", 3)],
+)
+def test_network_progress_counts_only_completed_transport_attempts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: str,
+    expected_attempts: int,
+) -> None:
+    """Local failures and hits add no sends; each retry is a separate attempt."""
+    monkeypatch.setattr(api, "retry_delay", lambda _: 0.0)
+
+    async def scenario() -> None:
+        class AttemptTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                if outcome == "error":
+                    raise HttpBackendError("transport unavailable")
+                status = 500 if outcome == "retry" and len(self.requests) < 3 else 200
+                return HttpResponse(
+                    status=status,
+                    data={},
+                    headers={"cache-control": "max-age=60"},
+                )
+
+        transport = AttemptTransport()
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/status/": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        eve_link = EveLink(
+            settings=make_settings(application_directory=tmp_path, max_in_flight=1),
+            transport=transport,
+            schema_index=index,
+            cache=_MemoryCache(),
+        )
+        requests = [
+            EsiRequest(operation_id="Unknown" if outcome == "invalid" else "GetStatus")
+        ]
+        if outcome == "cache":
+            requests.append(EsiRequest(operation_id="GetStatus"))
+        job = eve_link.run(requests)
+        results = [result async for result in job.results()]
+        assert len(results) == len(requests)
+        assert job.progress.network_requests_completed == expected_attempts
+        assert len(transport.requests) == expected_attempts
+        if outcome == "cache":
+            assert job.progress.cache_hits == 1
+        await eve_link.close()
+
+    asyncio.run(scenario())
+
+
 def test_job_result_queue_is_bounded_and_resumes_after_drain(tmp_path: Path) -> None:
     """Backpressure pauses result publication until the consumer drains the queue."""
 
@@ -2785,6 +2926,174 @@ def test_job_failure_is_visible_with_full_result_queue(
         assert (await anext(stream)).input_index == 0
         with pytest.raises(EveLinkJobError):
             await asyncio.wait_for(anext(stream), timeout=1)
+
+    asyncio.run(scenario())
+
+
+def test_cancelling_failed_input_drain_preserves_mutation_outcome(
+    tmp_path: Path,
+) -> None:
+    """Accepted work still yields cancellation results after its input stream fails."""
+
+    async def scenario() -> None:
+        started = asyncio.Event()
+
+        class WaitingTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                assert request.method == "POST"
+                started.set()
+                await asyncio.Event().wait()
+                raise AssertionError("unreachable")
+
+        async def source() -> AsyncIterator[EsiRequest]:
+            yield EsiRequest(operation_id="PostStatus")
+            raise ValueError("input stream failed")
+
+        eve_link = EveLink(
+            settings=make_settings(application_directory=tmp_path),
+            transport=WaitingTransport(),
+            schema_index=build_operation_index(
+                {
+                    "openapi": "3.1.0",
+                    "info": {"version": "2026-11-19"},
+                    "paths": {
+                        "/status/": {
+                            "post": {
+                                "operationId": "PostStatus",
+                                "responses": {"200": {"description": "ok"}},
+                            }
+                        }
+                    },
+                }
+            ),
+        )
+        async with eve_link:
+            job = eve_link.run(source())
+            await asyncio.wait_for(started.wait(), timeout=1)
+            assert job.error is not None and job.error.code == "job_error"
+            await asyncio.wait_for(job.cancel(), timeout=1)
+            stream = job.results()
+            result = await asyncio.wait_for(anext(stream), timeout=1)
+            assert result.input_index == 0
+            assert isinstance(result.result, EsiFailure)
+            assert result.result.error.code == "cancelled"
+            assert result.result.error.outcome_unknown is True
+            with pytest.raises(EveLinkJobError, match="input stream failed"):
+                await anext(stream)
+            assert job.progress.accepted == job.progress.completed == 1
+            assert job.progress.cancelled == 1
+            await job.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("resource_stack", [False, True])
+@pytest.mark.parametrize("cancellations", [1, 2])
+def test_facade_shutdown_waits_for_cleanup_despite_caller_cancellation(
+    tmp_path: Path, resource_stack: bool, cancellations: int
+) -> None:
+    """Cancelled and concurrent shutdown callers share complete resource cleanup."""
+
+    async def scenario() -> None:
+        closing = asyncio.Event()
+        release = asyncio.Event()
+
+        class WaitingTransport(_FakeTransport):
+            close_count = 0
+
+            async def close(self) -> None:
+                self.close_count += 1
+                closing.set()
+                await release.wait()
+                await super().close()
+
+        class ClosingCache(_MemoryCache):
+            closed = False
+
+            async def close(self) -> None:
+                self.closed = True
+
+        transport = WaitingTransport()
+        cache = ClosingCache()
+        eve_link = EveLink(
+            settings=make_settings(application_directory=tmp_path),
+            transport=transport,
+            cache=cache,
+            transport_owned=not resource_stack,
+            cache_owned=not resource_stack,
+        )
+        if resource_stack:
+            resources = AsyncExitStack()
+            resources.push_async_callback(cache.close)
+            resources.push_async_callback(transport.close)
+            eve_link._adopt_owned_resources(resources)
+        caller = asyncio.create_task(eve_link.close())
+        await asyncio.wait_for(closing.wait(), timeout=1)
+        other_caller = asyncio.create_task(eve_link.close())
+        try:
+            for _ in range(cancellations):
+                caller.cancel()
+                await asyncio.sleep(0)
+                assert not caller.done()
+                assert not other_caller.done()
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(caller, timeout=1)
+            await asyncio.wait_for(other_caller, timeout=1)
+            assert transport.closed
+            assert cache.closed
+            await eve_link.close()
+            assert transport.close_count == 1
+        finally:
+            release.set()
+            await asyncio.gather(caller, other_caller, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("cancel_caller", [False, True])
+def test_facade_shutdown_closes_cache_when_transport_cleanup_fails(
+    tmp_path: Path, cancel_caller: bool
+) -> None:
+    """A transport cleanup error is surfaced without skipping another owned resource."""
+
+    async def scenario() -> None:
+        closing = asyncio.Event()
+        release = asyncio.Event()
+
+        class FailingTransport(_FakeTransport):
+            async def close(self) -> None:
+                closing.set()
+                if cancel_caller:
+                    await release.wait()
+                raise RuntimeError("transport cleanup failed")
+
+        class ClosingCache(_MemoryCache):
+            closed = False
+
+            async def close(self) -> None:
+                self.closed = True
+
+        cache = ClosingCache()
+        eve_link = EveLink(
+            settings=make_settings(application_directory=tmp_path),
+            transport=FailingTransport(),
+            cache=cache,
+            transport_owned=True,
+            cache_owned=True,
+        )
+        caller = asyncio.create_task(eve_link.close())
+        await asyncio.wait_for(closing.wait(), timeout=1)
+        if cancel_caller:
+            caller.cancel()
+            await asyncio.sleep(0)
+            assert not caller.done()
+        release.set()
+        with pytest.raises(RuntimeError, match="transport cleanup failed"):
+            await asyncio.wait_for(caller, timeout=1)
+        assert cache.closed
+        with pytest.raises(RuntimeError, match="transport cleanup failed"):
+            await eve_link.close()
 
     asyncio.run(scenario())
 
@@ -6107,6 +6416,7 @@ def test_job_progress_aggregates_concurrent_discovered_pages(
             assert job.progress.completed == 0
             assert job.progress.pages_total == 70
             assert job.progress.pages_completed == 2
+            assert job.progress.network_requests_completed == 2
         finally:
             await job.cancel()
             await eve_link.close()

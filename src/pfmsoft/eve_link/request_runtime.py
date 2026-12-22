@@ -52,11 +52,13 @@ def _parameter_value(
 ) -> str | list[str]:
     if parameter.location == "query" and isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         items = [
             str(item).lower() if isinstance(item, bool) else str(item)
-            for item in cast(list[object], value)
+            for item in cast(list[object] | tuple[object, ...], value)
         ]
+        if parameter.location == "path":
+            items = [quote(item, safe="") for item in items]
         if (
             parameter.location == "query"
             and parameter.style == "form"
@@ -75,7 +77,21 @@ def _parameter_value(
                 f"'{parameter.style}'"
             )
         return separator.join(items)
-    return str(value).lower() if isinstance(value, bool) else str(value)
+    serialized = str(value).lower() if isinstance(value, bool) else str(value)
+    return quote(serialized, safe="") if parameter.location == "path" else serialized
+
+
+def _parameter_default(
+    parameter: ParameterMetadata, *, index: OperationIndex
+) -> object:
+    """Resolve a parameter's default against its pinned schema document."""
+    schema = parameter.schema
+    if "$ref" in schema:
+        reference = schema["$ref"]
+        if not isinstance(reference, str) or len(schema) != 1:
+            raise ValueError("Invalid or ambiguous parameter schema reference")
+        schema = index.resolve_schema_reference(reference=reference)
+    return schema.get("default", msgspec.UNSET)
 
 
 def build_runtime_http_request(
@@ -83,7 +99,12 @@ def build_runtime_http_request(
     *,
     index: OperationIndex,
 ) -> RuntimeHttpRequest:
-    """Build one transport request and cache key from a parameterized request."""
+    """Build a transport request and cache key using effective parameter values.
+
+    Resolve schema defaults against the pinned document and serialize supplied
+    values using their parameter metadata. Simple path arrays preserve delimiters
+    while percent-encoding each element.
+    """
     operation = index.operations.get(request.operation_id)
     if operation is None:
         raise ValueError("Unknown operation identifier")
@@ -106,7 +127,22 @@ def build_runtime_http_request(
 
     url = operation.path
     for name, value in path_parameters.items():
-        url = url.replace("{" + name + "}", quote(str(value), safe=""))
+        parameter = next(
+            (
+                parameter
+                for parameter in operation.parameters
+                if parameter.location == "path" and parameter.name == name
+            ),
+            None,
+        )
+        serialized = (
+            quote(str(value), safe="")
+            if parameter is None
+            else _parameter_value(value, parameter=parameter)
+        )
+        if not isinstance(serialized, str):
+            raise TypeError("Path arrays must serialize to one value")
+        url = url.replace("{" + name + "}", serialized)
 
     if "{" in url:
         raise ValueError("Missing path parameter")
@@ -119,10 +155,12 @@ def build_runtime_http_request(
             effective_query[parameter.name] = _parameter_value(
                 query_parameters[parameter.name], parameter=parameter
             )
-        elif "default" in parameter.schema:
-            effective_query[parameter.name] = _parameter_value(
-                parameter.schema["default"], parameter=parameter
-            )
+        else:
+            default = _parameter_default(parameter, index=index)
+            if not isinstance(default, msgspec.UnsetType):
+                effective_query[parameter.name] = _parameter_value(
+                    default, parameter=parameter
+                )
 
     effective_headers: dict[str, str] = {}
     for parameter in operation.parameters:
@@ -144,18 +182,21 @@ def build_runtime_http_request(
             if not isinstance(serialized, str):
                 raise ValueError("Header arrays must serialize to one value")
             effective_headers[parameter.name] = serialized
-        elif "default" in parameter.schema:
-            serialized = _parameter_value(
-                parameter.schema["default"], parameter=parameter
-            )
+        else:
+            default = _parameter_default(parameter, index=index)
+            if isinstance(default, msgspec.UnsetType):
+                continue
+            serialized = _parameter_value(default, parameter=parameter)
             if not isinstance(serialized, str):
                 raise ValueError("Header arrays must serialize to one value")
             effective_headers[parameter.name] = serialized
 
+    serialized_headers = {name.casefold() for name in effective_headers}
     for name in header_parameters:
         if is_runtime_managed_header(name) or name.casefold() in {
             "accept-language",
             "x-tenant",
+            *serialized_headers,
         }:
             continue
         effective_headers[name] = str(header_parameters[name])

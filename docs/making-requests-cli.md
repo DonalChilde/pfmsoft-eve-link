@@ -149,9 +149,11 @@ formats JSON output with the requested indentation.
 
 When stderr is a terminal, `run` displays progress, elapsed time, the
 `network req/s` estimate, cache hits, and an estimated time remaining when the
-input size is known. The displayed rate is calculated from completed logical requests
-minus cache hits; it is not a count of HTTP sends and can misstate transport
-throughput, especially for paginated, retried, cached, or pre-send failures.
+input size is known. The rate counts finished ESI transport attempts during the
+job, including failures, page retries, and page 1 verification fetches. Cache hits
+and pre-send failures do not add attempts. Schema discovery and authentication
+calls are excluded. ETA uses logical request completions, including cache hits,
+not the number of page attempts.
 `--quiet` suppresses progress and informational messages; errors and warnings
 are still reported.
 

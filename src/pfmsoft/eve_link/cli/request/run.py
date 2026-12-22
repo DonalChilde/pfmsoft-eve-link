@@ -53,21 +53,19 @@ def _format_eta(seconds: float) -> str:
 def _progress_metrics(
     snapshot: ProgressSnapshot,
 ) -> tuple[float, int, str]:
-    """Return non-cache-hit completion rate, cache hits, and estimated time.
-
-    The rate counts logical completions, including failures, rather than actual
-    HTTP sends. Page attempts and retries are not separate completions.
-    """
-    network_completed = max(0, snapshot.completed - snapshot.cache_hits)
+    """Return transport attempt rate, cache hits, and logical-request ETA."""
     rate = (
-        network_completed / snapshot.elapsed_seconds
+        snapshot.network_requests_completed / snapshot.elapsed_seconds
         if snapshot.elapsed_seconds > 0
         else 0.0
     )
     eta = "--"
-    if snapshot.total is not None and rate > 0:
+    if snapshot.total is not None:
         remaining = max(0, snapshot.total - snapshot.completed)
-        eta = "0s" if remaining == 0 else _format_eta(remaining / rate)
+        if remaining == 0:
+            eta = "0s"
+        elif snapshot.completed > 0 and snapshot.elapsed_seconds > 0:
+            eta = _format_eta(remaining * snapshot.elapsed_seconds / snapshot.completed)
     return rate, snapshot.cache_hits, eta
 
 
