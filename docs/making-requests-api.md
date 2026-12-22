@@ -55,8 +55,13 @@ client or database rather than opening SDE storage implicitly through EveLink.
 `EveLink.run()` and `EveLink.validate()` return a job. Read `job.progress` for an
 immutable snapshot with `state`, `total`, `accepted`, `completed`, `cache_hits`,
 `failed`, `cancelled`, and `elapsed_seconds`, as well as rate-limit counts and
-wait time. Cache hits, failed results, and cancelled results are subsets of
-completed; a request-level failure does not by itself make the job fail.
+wait time. `rate_limit_420_count` and `rate_limit_429_count` count published
+`EsiFailure` results whose final HTTP status is 420 or 429; intermediate
+rate-limit responses recovered by retry are not counted.
+`cumulative_rate_limit_wait_seconds` sums reservation-wait delays. Concurrent
+waits can overlap, so this value is not total wall-clock time spent waiting.
+Cache hits, failed results, and cancelled results are subsets of completed; a
+request-level failure does not by itself make the job fail.
 
 For progress-capable pagination backends, snapshots also expose `pages_total`,
 `pages_completed`, `paged_collections`, `pages_verifying`, `page_retries`, and
@@ -82,3 +87,8 @@ closed; call `await job.cancel()` to cancel it explicitly. Set `details=True` in
 metadata in successful results. The facade closes only transports and caches
 marked as owned by it when constructed directly. A factory-created facade closes
 all of its factory-owned resources, including persistent rate-limit state.
+
+Cancellation caveat: `await job.cancel()` normally requests cancellation and
+waits for job cleanup. If the task awaiting `job.cancel()` is itself cancelled,
+that cancellation can interrupt the wait before cleanup has finished. Do not
+assume cleanup has completed in that case.

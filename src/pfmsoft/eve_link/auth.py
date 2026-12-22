@@ -48,7 +48,12 @@ class EveAuthManagerAdapter:
         credential_name: str,
         character_id: int,
     ) -> str | None:
-        """Return a locally usable token without exposing the payload."""
+        """Obtain an access token, refreshing through eve-auth when necessary.
+
+        Requests at least 600 seconds of remaining validity. Opens and closes an
+        eve-auth manager for the lookup. Raises `AuthBackendError` on acquisition
+        failure or a missing token; the full authorization payload is not returned.
+        """
         try:
 
             def get_payload() -> AuthorizedDict:
@@ -83,7 +88,11 @@ class EveAuthManagerAdapter:
         credential_name: str,
         character_id: int,
     ) -> tuple[str, str] | None:
-        """Resolve one payload's stable credential ID and access token."""
+        """Obtain a stable credential ID and token, refreshing when necessary.
+
+        Uses the same 600-second minimum validity as `lookup_token`. Raises
+        `AuthBackendError` on acquisition failure or an invalid identity or token.
+        """
         try:
 
             def get_payload() -> AuthorizedDict:

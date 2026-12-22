@@ -68,7 +68,13 @@ class ApplicationConfig(msgspec.Struct, kw_only=True, forbid_unknown_fields=True
 
 @dataclass(slots=True, frozen=True, kw_only=True)
 class EveLinkSettings:
-    """Resolved eve-link runtime settings and owned child settings snapshots."""
+    """Resolved eve-link runtime settings and owned child settings snapshots.
+
+    `max_in_flight` bounds concurrent transport sends; `starts_per_minute` spaces
+    their starts. Both also apply to scheduled schema and page sends. Child
+    settings configure eve-auth authorization and the delegated eve-sd CLI, not
+    an eagerly opened auth or static-data database.
+    """
 
     application_directory: Path
     logging_directory: Path
@@ -140,7 +146,8 @@ def get_settings(application_directory: str | Path | None = None) -> EveLinkSett
         application_directory: Explicit directory, overriding environment and dotenv.
 
     Returns:
-        Settings containing the resolved absolute directory and TOML values.
+        Settings containing the resolved absolute directory, eve-link TOML values
+        (or defaults), and child settings under `eve_auth_manager/` and `eve_sd/`.
 
     Raises:
         ValueError: If the directory or TOML settings are invalid.

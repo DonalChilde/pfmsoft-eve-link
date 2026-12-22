@@ -418,7 +418,12 @@ def _transport_query(query: dict[str, object]) -> dict[str, _QueryValue]:
 
 
 class HttpTransportAdapter:
-    """httpx2 transport implementing the eve-link HTTP protocol."""
+    """httpx2 transport implementing the eve-link HTTP protocol.
+
+    Redirects are rejected, not followed. Each send has a 60-second overall
+    deadline by default. The facade, rather than this adapter, owns retry,
+    scheduling, rate-limit, and logical response-cache policy.
+    """
 
     def __init__(
         self,
@@ -435,7 +440,15 @@ class HttpTransportAdapter:
         )
 
     async def send(self, request: HttpRequest) -> HttpResponse:
-        """Send a request and normalize JSON or bodyless responses."""
+        """Send a request and normalize JSON or bodyless responses.
+
+        HTTP 204 and 304 have null data; other responses must contain JSON.
+        Non-success HTTP statuses are returned for the coordinator to interpret.
+
+        Raises:
+            HttpBackendError: On transport failure, deadline expiry, rejected
+                redirects, or invalid response JSON.
+        """
         deadline = asyncio.timeout(self._timeout_seconds)
         try:
             async with deadline:

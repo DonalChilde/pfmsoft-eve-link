@@ -297,7 +297,7 @@ def export_schema(
         str,
         typer.Option(
             "--format",
-            help="Schema representation to export: raw, dereferenced, or both.",
+            help="Representation: raw, dereferenced, or both; esi_schema aliases raw.",
         ),
     ] = "esi_schema",
     quiet: Annotated[

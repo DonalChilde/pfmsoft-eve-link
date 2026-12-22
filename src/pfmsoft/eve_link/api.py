@@ -475,7 +475,12 @@ class EveLinkCache:
 
 
 class EveLinkJob:
-    """One running or completed public EveLink job."""
+    """One running or completed public EveLink job.
+
+    Consume `results()` inside an async context manager. Results have one active
+    consumer and are not replayed. `progress` exposes logical request counts and
+    optional page counts; `error` records invocation-level failure.
+    """
 
     def __init__(
         self,
@@ -535,7 +540,12 @@ class EveLinkJob:
         return self._outcome_unknown
 
     async def cancel(self) -> None:
-        """Request cancellation and wait for job cleanup."""
+        """Request cancellation and wait for cleanup without discarding results.
+
+        Continue consuming `results()` to receive completed and cancellation
+        results. Keep the task awaiting this method alive until it returns:
+        cancelling that caller can interrupt job cleanup.
+        """
         if self.task is not None:
             if not self.task.done() and not self.task.cancelling():
                 self.task.cancel()
@@ -585,7 +595,17 @@ class EveLinkJob:
             self._queue.put_nowait(_END)
 
     async def results(self) -> AsyncIterator[EsiResult]:
-        """Yield each undelivered result once."""
+        """Yield each undelivered result once in publication order.
+
+        Execution results may arrive out of input order; correlate them using
+        `input_index` and the sanitized submitted request. A later consumer can
+        resume undelivered results after this iterator is closed.
+
+        Raises:
+            RuntimeError: If the job is closed or another consumer is active.
+            EveLinkJobError: After queued results when an invocation-level error
+                terminated the job. Individual request failures are results.
+        """
         if self.closed:
             raise RuntimeError("Job is closed")
         if self._stream_consumers:
@@ -652,7 +672,12 @@ class EveLink:
         transport_owned: bool = False,
         cache_owned: bool = False,
     ) -> None:
-        """Create a settings snapshot and bind replaceable backends."""
+        """Copy settings and bind replaceable backends without starting a job.
+
+        Injected backends remain caller-owned unless `transport_owned` or
+        `cache_owned` is enabled. Use `create_eve_link()` for standard composition.
+        `result_queue_size` bounds queued undelivered results and must be positive.
+        """
         self.settings = deepcopy(settings)
         self._transport = transport
         self._cache = cache
@@ -786,7 +811,21 @@ class EveLink:
     def run(
         self, input_value: RequestBatchInput, *, details: bool = False
     ) -> EveLinkJob:
-        """Start one single or streamed collection execution job."""
+        """Start an execution job on the current running event loop.
+
+        Args:
+            input_value: One request or mapping, or a synchronous/asynchronous
+                iterable of decoded request records. Raw JSON text is not accepted.
+            details: Include logical timing and response details in successes.
+
+        Returns:
+            A job yielding correlated results in completion order. Consume it
+            inside an async context manager so early exit closes accepted work.
+
+        Raises:
+            RuntimeError: If closed, outside a running loop, or bound to another
+                event loop.
+        """
         loop = self._bind_loop()
         # Reserve space for one in-flight result and the terminal marker on cancel.
         queue: asyncio.Queue[object] = asyncio.Queue(
@@ -806,7 +845,13 @@ class EveLink:
         return job
 
     def validate(self, input_value: RequestBatchInput) -> EveLinkJob:
-        """Start one validation-only job without executing HTTP or cache work."""
+        """Start a validation-only job without sending ESI operation requests.
+
+        Accepts the same decoded input forms as `run`. Schema initialization is
+        still required; validation does not read the response cache or acquire
+        access tokens. Results contain `EsiValid`, `EsiInvalid`, or failures.
+        Consume the returned job inside an async context manager.
+        """
         loop = self._bind_loop()
         queue: asyncio.Queue[object] = asyncio.Queue(
             maxsize=self._result_queue_size + 2
@@ -821,7 +866,12 @@ class EveLink:
         return job
 
     def cache_check(self, input_value: RequestBatchInput) -> EveLinkJob:
-        """Start one read-only cache-status job."""
+        """Start a read-only cache-status job for the same input forms as `run`.
+
+        Validate requests and inspect logical cache entries without fetching ESI
+        responses or refreshing tokens. Authenticated checks may read local
+        authorization storage. Consume the returned job in an async context.
+        """
         loop = self._bind_loop()
         queue: asyncio.Queue[object] = asyncio.Queue(
             maxsize=self._result_queue_size + 2

@@ -34,15 +34,24 @@ Beta. Core functions available.
 - [CLI command reference](./cli-reference.md)
 - [Making requests via the CLI](./making-requests-cli.md)
 - [Making requests via the API](./making-requests-api.md)
+- [Python API reference](./api/api_index.md)
 - [Caching](./caching.md)
 - [Rate limiting](./rate-limiting.md)
+- [Concurrent requests](./concurrent-requests.md)
+
+Eve Link integrates the separately available
+[eve-auth-manager](https://github.com/DonalChilde/pfmsoft-eve-auth-manager) and
+[eve-sd](https://github.com/DonalChilde/pfmsoft-eve-sd) projects. They each
+provide their own Python API and standalone CLI; Eve Link also mounts their
+commands as `eve-link auth-manager` and `eve-link eve-sd`. See
+[Installation](./installation.md) for details.
 
 ## Quick Start
 
 ```bash
 eve-link schema refresh
 eve-link schema list
-eve-link samples --to ./sample-requests/ --overwrite
+eve-link samples --to ./sample-requests/
 eve-link run --from ./sample-requests/get-status.request.json
 ```
 

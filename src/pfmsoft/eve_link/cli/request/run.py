@@ -53,7 +53,11 @@ def _format_eta(seconds: float) -> str:
 def _progress_metrics(
     snapshot: ProgressSnapshot,
 ) -> tuple[float, int, str]:
-    """Return network throughput, cache hits, and ETA for a job snapshot."""
+    """Return non-cache-hit completion rate, cache hits, and estimated time.
+
+    The rate counts logical completions, including failures, rather than actual
+    HTTP sends. Page attempts and retries are not separate completions.
+    """
     network_completed = max(0, snapshot.completed - snapshot.cache_hits)
     rate = (
         network_completed / snapshot.elapsed_seconds
@@ -72,7 +76,10 @@ def make_requests(
     ctx: typer.Context,
     compatibility_date: Annotated[
         str | None,
-        typer.Option("--date", help="Compatibility date (YYYY-MM-DD)."),
+        typer.Option(
+            "--date",
+            help="Restrict schema selection to this date (YYYY-MM-DD or latest).",
+        ),
     ] = None,
     schema_file: Annotated[
         Path | None,
@@ -113,7 +120,7 @@ def make_requests(
     ] = False,
     indent: Annotated[
         int | None,
-        typer.Option("--indent", help="Indent JSON output with this many spaces."),
+        typer.Option("--indent", help="JSON indentation; ignored for JSONL output."),
     ] = None,
     overwrite: Annotated[
         bool,
@@ -136,11 +143,16 @@ def make_requests(
         typer.Option(
             "--output-format",
             case_sensitive=False,
-            help="Result format: json or jsonl. Otherwise inferred from the output path.",
+            help="Result format: json or jsonl. Defaults to JSON for stdout.",
         ),
     ] = None,
 ) -> None:
-    """Execute one or more requests through EveLink.run()."""
+    """Execute a request object, JSON array, or JSONL request stream.
+
+    Emit correlated result envelopes, not bare response bodies. Progress appears
+    on terminal stderr unless `--quiet` is set. Exit with 1 on failures or 130 on
+    cancellation; completed results may still be emitted.
+    """
     if schema_file is not None and compatibility_date is not None:
         typer.echo(
             "Cannot specify both --schema and --date options.",

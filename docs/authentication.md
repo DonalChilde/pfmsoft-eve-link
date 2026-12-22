@@ -79,9 +79,12 @@ The credential must include the scope required by the operation. For example,
 `GetCharactersCharacterIdAttributes` requires `esi-skills.read_skills.v1`.
 
 Access tokens are managed by eve-auth and are not included in eve-link results.
+When a request needs a token, the adapter asks eve-auth for one with at least
+600 seconds of remaining validity; eve-auth may refresh the token to meet that
+threshold. A fresh authenticated cache hit still verifies that the local
+authorization is available, but does not need to retrieve or refresh a token.
 For identified auth backends, eve-link partitions protected cache and rate-limit
-state by credential and character. A fresh authenticated cache hit still verifies
-that the local authorization is available, but does not need to refresh the token.
+state by credential and character.
 
 See [Making Requests Via the CLI](./making-requests-cli.md) and the
 [CLI reference](./cli-reference.md#authentication-manager) for related commands.

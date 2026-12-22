@@ -36,7 +36,16 @@ def select_schema_index(
     available_dates: tuple[str, ...],
     loader: Callable[[str], object],
 ) -> OperationIndex:
-    """Resolve and pin one schema snapshot to an OperationIndex."""
+    """Resolve and pin one schema snapshot to an `OperationIndex`.
+
+    `None` and `"latest"` select the greatest available ISO date; an explicit
+    `YYYY-MM-DD` must be available exactly. The loader must return a schema with
+    the selected date. No network fetching is performed here.
+
+    Raises:
+        SchemaSelectionError: If no dates are available, the selector is invalid
+            or unavailable, or the selected schema cannot be loaded or indexed.
+    """
     if not available_dates:
         raise SchemaSelectionError("No cached schema compatibility dates are available")
     if selector is None:

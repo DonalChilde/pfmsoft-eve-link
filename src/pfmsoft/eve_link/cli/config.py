@@ -33,7 +33,11 @@ def _selected_application_directory(ctx: typer.Context) -> Path:
 
 @app.command("init")
 def init(ctx: typer.Context) -> None:
-    """Create eve-link, eve-auth, and eve-sd configuration."""
+    """Create missing configuration and logs for eve-link, eve-auth, and eve-sd.
+
+    Existing configuration is preserved. Auth and static-data databases are not
+    opened or initialized.
+    """
     try:
         settings = initialize_settings(
             get_settings(_selected_application_directory(ctx))
@@ -73,7 +77,11 @@ def reset(
         ),
     ] = False,
 ) -> None:
-    """Restore selected application configuration after saving backups."""
+    """Back up and reset eve-link configuration; optionally reset child configs.
+
+    Confirmation is required unless `--force` is supplied. Credentials, static
+    data, and response caches are not reset.
+    """
     try:
         directory = _selected_application_directory(ctx)
         if not force:

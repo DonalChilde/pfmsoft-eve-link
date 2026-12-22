@@ -66,7 +66,13 @@ def _page_metadata(response: HttpResponse, *, page: int) -> tuple[int, datetime]
 
 
 class XPagesCollector:
-    """Collect one complete X-Pages response under page 1 metadata."""
+    """Collect a consistent X-Pages response in page order.
+
+    All pages must return HTTP 200 JSON arrays with matching `X-Pages` and
+    `Last-Modified` metadata. Page 1 is fetched again to verify consistency before
+    returning. Metadata changes restart the collection up to `max_restarts`
+    times (two by default); incomplete collections raise `PaginationError`.
+    """
 
     def __init__(
         self,
@@ -75,7 +81,13 @@ class XPagesCollector:
         max_in_flight: int = 10,
         max_restarts: int = 2,
     ) -> None:
-        """Create a collector using a protocol-compatible transport."""
+        """Create a collector with bounded page sends and consistency restarts.
+
+        Args:
+            transport: Transport used for individual page attempts.
+            max_in_flight: Positive maximum number of concurrent page tasks.
+            max_restarts: Non-negative number of consistency restarts.
+        """
         if type(max_in_flight) is not int or max_in_flight <= 0:
             raise ValueError("max_in_flight must be a positive integer")
         self._transport = transport
@@ -105,7 +117,13 @@ class XPagesCollector:
         send_page: ManagedPageSender,
         on_progress: PageProgressCallback,
     ) -> HttpResponse:
-        """Collect pages while reporting per-attempt progress."""
+        """Collect pages while reporting current attempt counts and phase.
+
+        Verification fetches are not counted as completed pages; a consistency
+        restart replaces the previous attempt's counts. Subclasses overriding
+        `collect` or `collect_with_sender` should override this method explicitly
+        to opt into facade page progress without bypassing their custom workflow.
+        """
         return await self._collect(
             request, send_page=send_page, on_progress=on_progress
         )

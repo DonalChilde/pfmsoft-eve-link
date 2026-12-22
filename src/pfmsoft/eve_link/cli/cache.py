@@ -381,7 +381,7 @@ def check(
         typer.Option(
             "--from",
             allow_dash=True,
-            help="Check request cache state from this JSON source.",
+            help="Check request cache state from JSON or JSONL; '-' reads stdin.",
         ),
     ] = None,
     file_out: Annotated[
@@ -404,14 +404,16 @@ def check(
     ] = None,
     compatibility_date: Annotated[
         str | None,
-        typer.Option("--date", help="Restrict schema selection to this cached date."),
+        typer.Option(
+            "--date", help="Restrict schema selection to this date; requires --from."
+        ),
     ] = None,
     input_format: Annotated[
         Literal["json", "jsonl"] | None,
         typer.Option(
             "--input-format",
             case_sensitive=False,
-            help="Request input format: json or jsonl.",
+            help="Input format: json or jsonl. Required for stdin or unknown extensions.",
         ),
     ] = None,
     output_format: Annotated[
@@ -419,12 +421,12 @@ def check(
         typer.Option(
             "--output-format",
             case_sensitive=False,
-            help="Cache-check result format: json or jsonl.",
+            help="Result format: json or jsonl. Defaults to JSON for stdout.",
         ),
     ] = None,
     indent: Annotated[
         int | None,
-        typer.Option("--indent", help="Indent JSON output with this many spaces."),
+        typer.Option("--indent", help="JSON indentation; ignored for JSONL output."),
     ] = None,
     overwrite: Annotated[
         bool,
@@ -439,7 +441,9 @@ def check(
     ] = False,
     scope: Annotated[
         CacheScope,
-        typer.Option("--scope", help="Runtime cache scope to check."),
+        typer.Option(
+            "--scope", help="Integrity-check scope; --from only supports responses."
+        ),
     ] = "responses",
     fix: Annotated[
         bool,
@@ -455,7 +459,13 @@ def check(
         ),
     ] = False,
 ) -> None:
-    """Check cache integrity and optionally repair it."""
+    """Check cache integrity, or inspect request cache state with --from.
+
+    With `--from`, emit correlated request results without fetching ESI responses
+    or refreshing access tokens. Schema discovery may fetch schemas when the
+    schema cache is empty. Without `--from`, inspect storage integrity; `--fix`
+    optionally repairs it after all cache workers have been stopped.
+    """
     if file_in is not None:
         if fix or force or scope != "responses":
             typer.echo(

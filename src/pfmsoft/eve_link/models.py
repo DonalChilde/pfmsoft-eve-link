@@ -16,14 +16,25 @@ type CacheCheckStatus = Literal["fresh", "expired", "not-cached", "not-cacheable
 
 
 class EsiAuthorization(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
-    """Credential and character selected by an authorized request."""
+    """Select an eve-auth credential by name and an authorized character ID.
+
+    Store identity here, not an access token. The runtime acquires the token from
+    the configured authorization backend when executing an authenticated request.
+    """
 
     credential_name: str
     character_id: int
 
 
 class EsiRequest(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
-    """An unnormalized submitted ESI request."""
+    """An unnormalized submitted ESI request.
+
+    `operation_id` must match an operation in the selected schema. Omitted, null,
+    or `"latest"` compatibility dates select the newest date pinned for the job.
+    `user_data` is an optional correlation string returned with the request.
+    Parameter maps and `request_body` are checked by the facade, not this class.
+    Runtime-owned headers and X-Pages page parameters must not be supplied.
+    """
 
     operation_id: str
     user_data: str | msgspec.UnsetType = msgspec.UNSET
@@ -43,7 +54,11 @@ class EsiWarning(msgspec.Struct, kw_only=True):
 
 
 class EsiError(msgspec.Struct, kw_only=True):
-    """A structured error with optional sanitized server details."""
+    """A structured error with optional sanitized server details.
+
+    `outcome_unknown=True` means a state-changing request may have reached ESI
+    without a confirmed outcome. Check the remote state before retrying it.
+    """
 
     code: str
     message: str
@@ -53,7 +68,12 @@ class EsiError(msgspec.Struct, kw_only=True):
 
 
 class EsiDetails(msgspec.Struct, kw_only=True):
-    """Optional logical-request timing and response details."""
+    """Optional logical-request timing and response details.
+
+    `elapsed` covers the logical workflow; `http_elapsed` is transport-reported
+    timing when available, not necessarily all attempts. Paginated results expose
+    `page_count` rather than individual response headers.
+    """
 
     elapsed: timedelta
     http_elapsed: timedelta | None
@@ -119,7 +139,13 @@ class EsiInvalid(msgspec.Struct, kw_only=True, tag="invalid", tag_field="status"
 
 
 class EsiResult(msgspec.Struct, kw_only=True):
-    """A sanitized request correlated with its execution or validation result."""
+    """A sanitized request correlated with its execution or validation result.
+
+    `input_index` is the zero-based submitted record position. `request` retains
+    submitted fields rather than effective defaults, or is null when no safe
+    request object is available. Empty warnings are omitted. Workflows sanitize
+    requests and errors before constructing this model.
+    """
 
     input_index: int
     request: dict[str, JsonValue] | None

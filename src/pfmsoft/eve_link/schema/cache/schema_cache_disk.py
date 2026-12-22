@@ -1,8 +1,8 @@
 """Schema cache manager for local ESI schema JSON files.
 
-This package provides a file-based cache for EsiSchema objects keyed by
-compatibility date. It does not fetch schemas from ESI; callers are expected to
-provide already fetched schemas.
+Provides a file-based cache for `EsiSchema` objects keyed by compatibility date.
+`fetch_updates()` is a synchronous legacy fetch helper; the public facade uses
+`SchemaProvider` for scheduled async refresh and coherent cache publication.
 """
 
 import os
@@ -304,7 +304,7 @@ class SchemaCacheManager:
             return EsiSchema.deserialize(json_string)
 
     def list_entries(self) -> list[SchemaCacheEntry]:
-        """List all cached schema entries.
+        """List recognized schema filenames without validating document contents.
 
         Returns:
             Sorted list of cache entries by compatibility_date then timestamp.
@@ -402,11 +402,12 @@ class SchemaCacheManager:
         self,
         session: Client,
     ) -> None:
-        """Fetch and cache schemas by compatibility date, replacing existing cached files.
+        """Fetch compatibility dates and cache missing schemas synchronously.
 
         This method ensures the latest available compatibility dates are fetched and
         cached, and then fetches and caches any missing schemas from the EVE Online API
-        for those dates.
+        for those dates. Existing cached dates are skipped, not refreshed. Use the
+        facade's `schema.refresh()` for a complete scheduled publication.
 
         Args:
             session: An instance of httpx2.Client for making HTTP requests.

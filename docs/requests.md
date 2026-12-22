@@ -14,7 +14,7 @@ OpenAPI schema; `eve-link run` validates and executes it.
 | `user_data`          | Optional string carried through for caller correlation.                                                                                        |
 | `path_parameters`    | Values used to fill the operation path.                                                                                                        |
 | `query_parameters`   | Query values accepted by the operation schema.                                                                                                 |
-| `header_parameters`  | Operation-defined headers. Runtime-owned headers such as `Authorization`, `User-Agent`, and conditional-cache headers cannot be supplied here. |
+| `header_parameters`  | Operation-defined headers. Runtime-owned headers such as `Authorization`, `User-Agent`, `X-Compatibility-Date`, and conditional-cache headers cannot be supplied here. |
 | `authorization`      | Optional object containing a stored `credential_name` and `character_id`.                                                                      |
 | `request_body`       | Optional JSON body for operations that accept one.                                                                                             |
 

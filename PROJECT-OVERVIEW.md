@@ -111,12 +111,16 @@ https://github.com/DonalChilde/pfmsoft-eve-link
 
 ## Key Dependencies
 
-- `pfmsoft-eve-auth-manager` 0.5.1 or newer provides SQLite-backed EVE character
+- [pfmsoft-eve-auth-manager](https://github.com/DonalChilde/pfmsoft-eve-auth-manager)
+  0.5.1 or newer provides SQLite-backed EVE character
   credentials, access-token refresh, and a settings-driven service factory; its
   reusable CLI is registered as `eve-link auth-manager`.
-- `pfmsoft-eve-sd` 0.6.1 or newer provides EVE static data client/storage APIs and
+- [pfmsoft-eve-sd](https://github.com/DonalChilde/pfmsoft-eve-sd)
+  0.6.1 or newer provides EVE static data client/storage APIs and
   settings-driven constructors; its settings and reusable CLI are composed under
   eve-link without implicitly opening SDE storage.
+- Both dependencies are independently installable projects with their own Python
+  APIs and standalone CLIs; using them does not require eve-link.
 - `httpx2` supplies the HTTP client used by schema and request operations.
 - Pydantic and pydantic-settings are not direct eve-link dependencies. Pydantic may
   remain transitively available through the Typer dependency.

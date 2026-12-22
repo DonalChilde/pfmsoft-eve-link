@@ -2,7 +2,12 @@
 
 CLI and library interface for working with EVE Online ESI.
 
-For library usage, EveLink is the primary entry point.
+For standard library usage, resolve `get_settings()` and await `create_eve_link()`.
+Construct `EveLink` directly to inject custom backends.
+
+Dependencies include [eve-auth](https://github.com/DonalChilde/pfmsoft-eve-auth-manager)
+for authorization and [eve-sd](https://github.com/DonalChilde/pfmsoft-eve-sd)
+for static data. Both provide independently usable CLIs and Python APIs.
 """
 
 from importlib.metadata import version

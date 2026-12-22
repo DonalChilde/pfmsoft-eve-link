@@ -17,6 +17,26 @@ class ProgressSnapshot(msgspec.Struct, kw_only=True, frozen=True):
     backend. Completed collections remain included; a consistency restart
     replaces the affected collection's counts. Retries and verification fetches
     are not counted as pages, and cached collections are not included.
+
+    Attributes:
+        state: Job lifecycle state, not the success status of every request.
+        total: Known logical request count, or None while an unsized input is open.
+        accepted: Input records accepted for processing.
+        completed: Logical requests with completed outcomes.
+        cache_hits: Completed requests served by fresh cached responses.
+        failed: Completed failed or invalid requests.
+        cancelled: Completed requests reported as cancelled.
+        elapsed_seconds: Time since job submission, frozen on termination.
+        rate_limit_420_count: Execution results ending in HTTP 420 failure.
+        rate_limit_429_count: Execution results ending in HTTP 429 failure.
+        cumulative_rate_limit_wait_seconds: Sum of recorded rate-limit waits;
+            concurrent waits can overlap.
+        pages_total: Sum of currently advertised page counts.
+        pages_completed: Pages collected in the current collection attempts.
+        paged_collections: Number of discovered progress-capable collections.
+        pages_verifying: Collections currently verifying page 1 metadata.
+        page_retries: Additional transport attempts for individual pages.
+        page_restarts: Collection restarts caused by consistency changes.
     """
 
     state: Literal["running", "completed", "cancelled", "failed"] = "running"

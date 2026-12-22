@@ -11,7 +11,7 @@ commands.
 The `samples` command exports ready-to-edit examples:
 
 ```bash
-eve-link samples --to ./requests --overwrite
+eve-link samples --to ./requests
 eve-link validate --from ./requests/get-status.request.json
 eve-link run --from ./requests/get-status.request.json
 ```
@@ -63,18 +63,23 @@ example credential name and character ID with your own authorized values. See
 ## Validate and run
 
 `validate` checks request decoding and schema parameters but does not execute ESI
-requests:
+requests. It emits correlated `valid` or `invalid` result envelopes. If the
+schema cache is empty, schema discovery may download schemas; validation does not
+refresh access tokens or read the response cache:
 
 ```bash
 eve-link validate --from ./requests/get-status.request.json
 ```
 
-`run` validates and executes requests. A schema is selected from the local cache;
-if the cache is empty, the CLI refreshes it. Use `--date YYYY-MM-DD` to restrict
-selection to a cached compatibility date, or `--schema FILE` to use a local schema.
-These options cannot be combined. Requests can also carry their own
-`compatibility_date`. See [schema commands](./cli-reference.md#schema-commands) to
-refresh and inspect the local cache. If using `--date`, select a date reported by
+`run` validates and executes requests, emitting correlated result envelopes rather
+than bare response bodies. A schema is selected from the local cache; if the cache
+is empty, the CLI refreshes it. Use `--date YYYY-MM-DD` or `--date latest` to
+restrict the schema selection to a cached date, or `--schema FILE` to use a local
+schema. These options cannot be combined. A request may carry its own
+`compatibility_date`; `--date` does not rewrite that field, and an explicit
+request date must be available in the selected schema set. See
+[schema commands](./cli-reference.md#schema-commands) to refresh and inspect the
+local cache. If using a specific date, select one reported by
 `eve-link schema list`; if using `--schema`, provide the path to your local schema.
 
 ```bash
@@ -103,7 +108,7 @@ JSONL input contains one request object per line. Requests may be supplied by fi
 or stdin:
 
 ```bash
-eve-link samples --to ./requests --overwrite
+eve-link samples --to ./requests
 eve-link run --from ./requests/market-history.request.json
 eve-link run \
   --from ./requests/market-history-three.request.json \
@@ -142,10 +147,13 @@ given. Output is never allowed to replace the input file, including through a
 symbolic or hard link. Parent directories are created as needed. `--indent N`
 formats JSON output with the requested indentation.
 
-When stderr is a terminal, `run` displays progress, elapsed time, network
-throughput, cache hits, and an estimated time remaining when the input size is
-known. `--quiet` suppresses progress and informational messages; errors and
-warnings are still reported.
+When stderr is a terminal, `run` displays progress, elapsed time, the
+`network req/s` estimate, cache hits, and an estimated time remaining when the
+input size is known. The displayed rate is calculated from completed logical requests
+minus cache hits; it is not a count of HTTP sends and can misstate transport
+throughput, especially for paginated, retried, cached, or pre-send failures.
+`--quiet` suppresses progress and informational messages; errors and warnings
+are still reported.
 
 For X-Pages requests, a second bar shows completed pages out of the pages
 discovered so far. Its total grows as page counts become known, including for
@@ -155,6 +163,6 @@ consistency restarts; retries and verification fetches do not add pages. A
 restart or cache-conflict refetch replaces that collection's previous counts,
 and cached responses do not add page counts.
 
-Request-level failures are included in the output, and the command exits with a
-nonzero status if any request failed. Ctrl-C cancels accepted work, writes
-available completed and cancelled results, and exits with status 130.
+Request-level failures are included in the output, and the command exits with
+status 1 if any request failed. Ctrl-C cancels accepted work, writes available
+completed and cancelled results, and exits with status 130.

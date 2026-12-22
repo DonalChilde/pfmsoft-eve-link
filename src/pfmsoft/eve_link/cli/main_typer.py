@@ -61,7 +61,7 @@ def default_options(
         bool,
         typer.Option(
             "--version",
-            help="Show the application version and exit",
+            help="Show eve-link and dependency versions without initialization.",
             is_eager=True,
             callback=_show_version,
         ),
@@ -70,8 +70,9 @@ def default_options(
     """Initialize settings and logging for standalone CLI execution.
 
     Notes:
-        The resolved EveLinkSettings object is stored in ctx.obj under
-        the eve-link-settings key.
+        The resolved `EveLinkSettings` object is stored in `ctx.obj` under
+        `SETTINGS_KEY`, alongside both child settings. Configuration commands
+        handle initialization themselves; help and version bypass initialization.
     """
     if ctx.invoked_subcommand in {"config", "version"}:
         ctx.obj = {}
@@ -106,5 +107,13 @@ app = typer.Typer(
 
 
 app.add_typer(main_app)
-app.add_typer(auth_manager_app, name="auth-manager")
-app.add_typer(eve_sd_app, name="eve-sd")
+app.add_typer(
+    auth_manager_app,
+    name="auth-manager",
+    help="Manage authorization with eve-auth, also available as a standalone app.",
+)
+app.add_typer(
+    eve_sd_app,
+    name="eve-sd",
+    help="Manage static data with eve-sd, also available as a standalone app.",
+)

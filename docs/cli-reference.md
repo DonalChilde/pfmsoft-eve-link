@@ -18,17 +18,22 @@ eve-link [OPTIONS] COMMAND
 | Option                         | Description                                                  |
 | ------------------------------ | ------------------------------------------------------------ |
 | `--application-directory PATH` | Use a specific application data and configuration directory. |
-| `--version`                    | Print eve-link, eve-auth, and eve-sd versions and exit.      |
+| `--version`                    | Print eve-link and dependency versions without initialization. |
+| `--install-completion`         | Install completion for the current shell.                    |
+| `--show-completion`            | Print completion script for the current shell.               |
 | `--help`                       | Show help.                                                   |
 
-The application directory can also be selected with
-`PFMSOFT_EVE_LINK_APPLICATION_DIRECTORY`. Commands other than `config` and
-eager `--version` initialize the composed application settings on startup,
-including eve-auth and eve-sd under the selected directory. Startup creates their
-configuration and logging directories but does not initialize authorization or
-SDE databases.
-The eager root `--version` option prints all three package versions and exits
-without initializing application settings.
+The application directory is selected in this order: `--application-directory`,
+`PFMSOFT_EVE_LINK_APPLICATION_DIRECTORY`, `.env.dev`, `.env`, then the
+platform-specific default. Commands that initialize the application create
+missing configuration and logging directories for eve-link, eve-auth, and
+eve-sd, but do not initialize authorization or SDE databases. `config init`
+performs that configuration-and-logging initialization explicitly. Root help
+(`eve-link --help`) and eager `--version` bypass initialization; `--version`
+prints the versions of eve-link and its two dependencies. Help for non-config
+subcommands such as `run`, `validate`, `auth-manager`, and `eve-sd` initializes
+settings before displaying help and can create those configuration and logging
+directories. Pass `--application-directory PATH` to isolate these side effects.
 
 ## Request commands
 
@@ -48,7 +53,7 @@ stdout (`-`).
 | `--input-format json\|jsonl`  | Explicit input format. Required for stdin and filenames without a recognized extension.             |
 | `--output-format json\|jsonl` | Explicit result format. Otherwise inferred from the destination extension; stdout defaults to JSON. |
 | `--schema FILE`               | Use this local OpenAPI schema. Mutually exclusive with `--date`.                                    |
-| `--date YYYY-MM-DD`           | Restrict schema selection to this cached compatibility date.                                        |
+| `--date YYYY-MM-DD\|latest`   | Restrict schema selection to this cached compatibility date or the latest cached date.               |
 | `--details`                   | Include timing and safe response-header metadata in successful results.                             |
 | `--indent N`                  | Indent JSON output.                                                                                 |
 | `--overwrite`                 | Allow replacing an existing output file.                                                            |
@@ -57,7 +62,8 @@ stdout (`-`).
 Eligible GET responses are cached. Requests also use shared rate-limit admission
 and collect paginated responses. With no `--schema` or `--date`, the CLI uses its
 schema cache, refreshing it if empty. A request may specify `compatibility_date`
-in its JSON object.
+in its JSON object. `--date` restricts the schema selection available to the job;
+it does not replace a request's explicit `compatibility_date`.
 
 ### `validate`
 
@@ -65,11 +71,14 @@ in its JSON object.
 eve-link validate [OPTIONS]
 ```
 
-Decode and validate requests without executing them against ESI. It accepts
+Decode and validate requests without executing them against ESI. Results are
+correlated `valid` or `invalid` envelopes, not bare request bodies. It accepts
 `--from`, `--to`, `--input-format`, `--output-format`, `--schema`, `--date`,
 `--indent`, `--overwrite`, and `--quiet` with the same meanings as `run`.
-`--schema` and `--date` are mutually exclusive. Schema cache initialization may
-still fetch schemas if the local cache is empty.
+`--schema` and `--date` are mutually exclusive. An empty schema cache may trigger
+schema downloads; validation itself does not send ESI requests, refresh access
+tokens, or read the response cache. The command exits with status 1 on failures
+and 130 on cancellation.
 
 ### `samples`
 
@@ -86,9 +95,10 @@ intentionally invalid requests.
 
 ### `config init`
 
-Create missing eve-link, eve-auth, and eve-sd configuration files under the
-selected application directory through each application's own settings API.
-Existing files are not replaced.
+Create missing eve-link, eve-auth, and eve-sd configuration files and logging
+directories under the selected application directory through each application's
+own settings API. Existing files are not replaced. This does not create or open
+authorization or SDE databases.
 
 ### `config reset`
 
@@ -135,8 +145,10 @@ integrity issues; stop every process using the selected cache before repair.
 Repairs require confirmation unless `--force` is supplied.
 
 With `--from REQUESTS`, check the logical response-cache state for one or more
-requests instead. This mode validates and normalizes requests but does not send
-HTTP requests or change cache contents. It accepts the request options `--to`,
+requests instead. This mode accepts JSON, JSONL, or stdin (`--from -`), validates
+and normalizes requests, and does not send ESI requests, refresh access tokens,
+or change response-cache contents. An empty schema cache may still trigger
+schema downloads. It accepts the request options `--to`,
 `--input-format`, `--output-format`, `--schema`, `--date`, `--indent`,
 `--overwrite`, and `--quiet` (which suppresses the request-check summary). In this
 mode, `--fix`, `--force`, and non-default `--scope` cannot be used. `--quiet` has
@@ -146,12 +158,19 @@ For cache status meanings and examples, see [Caching](./caching.md).
 
 ## Schema commands
 
-Schema commands work with the local compatibility-date cache.
+Schema commands work with the local compatibility-date cache. `schema list`,
+`schema check`, and `schema changelog` read cached metadata; `schema check` only
+checks for recognized schema filenames and does not open or validate their
+contents. It exits nonzero when none are found; otherwise it reports the entry
+count and warns if the compatibility-date check has not been performed or is
+more than a week old. Commands that need a selected schema, including
+`schema doc` and `schema export`, may fetch schemas to bootstrap an empty cache.
+Use `schema refresh` to update the compatible schema set explicitly.
 
 | Command                                                             | Description                                                                                                           |
 | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `schema list`                                                       | List compatibility dates currently in the local schema cache.                                                         |
-| `schema check`                                                      | Check whether a usable schema cache exists and whether its compatibility-date check is current.                       |
+| `schema check`                                                      | Check for recognized cached schema filenames; warn when the compatibility-date check is missing or over a week old. |
 | `schema refresh [--quiet]`                                          | Fetch the current compatible schemas and changelog into the cache.                                                    |
 | `schema doc --date DATE [--to FILE] [--overwrite] [--quiet]`        | Generate Markdown documentation for one cached date. Output defaults to stdout; `--to` names a file, not a directory. |
 | `schema changelog [--to FILE] [--indent N] [--overwrite] [--quiet]` | Emit the changelog associated with the cached schema publication as JSON.                                             |
@@ -163,7 +182,7 @@ Schema commands work with the local compatibility-date cache.
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `--date YYYY-MM-DD`                | Export one cached compatibility date.                                                                         |
 | `--all`                            | Export every cached compatibility date; requires `--to DIRECTORY`.                                            |
-| `--format raw\|dereferenced\|both` | Select the original schema, processed schema, or both. The default is `raw`.                                  |
+| `--format esi_schema\|raw\|dereferenced\|both` | Select the original schema, processed schema, or both. The default `esi_schema` is an alias for `raw`. |
 | `--to PATH`                        | Write one export to a file, or all-date exports into a directory. Without this option, output goes to stdout. |
 | `--indent N`                       | Indent JSON output.                                                                                           |
 | `--overwrite`                      | Allow replacing output files.                                                                                 |
@@ -207,11 +226,12 @@ operations.
 
 ## Output safety and exit status
 
-Request commands stream JSON or JSONL results. File destinations are staged and
+Request commands emit correlated result envelopes as JSON or JSONL, not bare ESI
+response bodies. Stdout defaults to JSON. File destinations are staged and
 published atomically; existing files require `--overwrite`, and outputs cannot
 replace their input file. A request-level failure is included in the output and
-causes the command to return a nonzero exit status. Ctrl-C during `run` or
-`validate` cancels accepted work, writes available results, and exits with status 130.
+causes the command to exit with status 1. Ctrl-C during `run` or `validate`
+cancels accepted work, writes available results, and exits with status 130.
 
 The `--plain` option is currently accepted by `run` and several `schema` commands,
 but has no effect on their output.

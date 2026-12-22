@@ -40,7 +40,7 @@ def validate_requests(
         str | None,
         typer.Option(
             "--date",
-            help="Restrict schema selection to this cached compatibility date.",
+            help="Restrict schema selection to this date (YYYY-MM-DD or latest).",
         ),
     ] = None,
     schema_file: Annotated[
@@ -77,7 +77,7 @@ def validate_requests(
     ] = False,
     indent: Annotated[
         int | None,
-        typer.Option("--indent", help="Indent JSON output with this many spaces."),
+        typer.Option("--indent", help="JSON indentation; ignored for JSONL output."),
     ] = None,
     overwrite: Annotated[
         bool,
@@ -88,7 +88,7 @@ def validate_requests(
         typer.Option(
             "--output-format",
             case_sensitive=False,
-            help="Result format: json or jsonl. Otherwise inferred from the output path.",
+            help="Result format: json or jsonl. Defaults to JSON for stdout.",
         ),
     ] = None,
     input_format: Annotated[
@@ -100,7 +100,12 @@ def validate_requests(
         ),
     ] = None,
 ) -> None:
-    """Validate one or more requests without executing them."""
+    """Validate a request object, JSON array, or JSONL stream without sending ESI requests.
+
+    Emit correlated valid or invalid result envelopes. An empty schema cache may
+    trigger schema downloads; validation does not refresh access tokens or read
+    the response cache. Exit with 1 on failures or 130 on cancellation.
+    """
     if schema_file is not None and compatibility_date is not None:
         typer.echo("--schema and --date are mutually exclusive.", err=True)
         raise typer.Exit(code=1)

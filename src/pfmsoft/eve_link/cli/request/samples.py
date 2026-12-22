@@ -27,8 +27,9 @@ def export(
 ):
     """Export bundled example request payloads to JSON files.
 
-    This command writes one or more example request payloads that can be edited and
-    used with request validate and request run commands.
+    Includes single requests, a JSON batch, a JSONL stream, an intentionally
+    invalid request, and an authenticated request with placeholder identity.
+    Edit these as needed and use them with `eve-link validate` or `eve-link run`.
     """
     import json
 
