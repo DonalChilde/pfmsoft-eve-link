@@ -11,24 +11,12 @@ from pathlib import Path
 import msgspec
 import msgspec.toml
 from dotenv import dotenv_values
-from pfmsoft.eve_auth_manager.settings import (
-    EveAuthManagerSettings,
-)
-from pfmsoft.eve_auth_manager.settings import (
-    get_settings as get_eve_auth_settings,
-)
-from pfmsoft.eve_auth_manager.settings import (
-    initialize_app as initialize_eve_auth_app,
-)
-from pfmsoft.eve_sd.settings import (
-    EveSDSettings,
-)
-from pfmsoft.eve_sd.settings import (
-    get_settings as get_eve_sd_settings,
-)
-from pfmsoft.eve_sd.settings import (
-    initialize_settings as initialize_eve_sd_settings,
-)
+from pfmsoft.eve_auth_manager.settings import EveAuthManagerSettings
+from pfmsoft.eve_auth_manager.settings import get_settings as get_eve_auth_settings
+from pfmsoft.eve_auth_manager.settings import initialize_app as initialize_eve_auth_app
+from pfmsoft.eve_sd.settings import EveSDSettings
+from pfmsoft.eve_sd.settings import get_settings as get_eve_sd_settings
+from pfmsoft.eve_sd.settings import initialize_settings as initialize_eve_sd_settings
 from typer import get_app_dir
 
 from pfmsoft.eve_link import __app_name__
