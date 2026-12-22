@@ -61,9 +61,13 @@ completed; a request-level failure does not by itself make the job fail.
 For progress-capable pagination backends, snapshots also expose `pages_total`,
 `pages_completed`, `paged_collections`, `pages_verifying`, `page_retries`, and
 `page_restarts`. Page totals are discovered during execution and include
-completed collections. A consistency restart replaces that collection's
-previous counts; retries and verification fetches do not add pages. Cached
-responses and backends without page-progress support do not contribute counts.
+completed collections. A consistency restart or cache-conflict refetch replaces
+that collection's previous counts; retries and verification fetches do not add
+pages. Cached responses and backends without page-progress support do not
+contribute counts.
+An `XPagesCollector` subclass overriding the collection method used by the
+facade must implement `collect_with_progress` to opt in to page-progress
+reporting.
 
 Single requests have a total of one. Sized inputs report their size at
 submission; avoid modifying them while the job runs. Unsized and async inputs

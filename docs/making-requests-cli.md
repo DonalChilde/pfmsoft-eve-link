@@ -152,8 +152,8 @@ discovered so far. Its total grows as page counts become known, including for
 later requests, so its percentage can decrease. Completed collections remain
 included. The bar also shows collections being verified, page retries, and
 consistency restarts; retries and verification fetches do not add pages. A
-restart replaces that collection's previous counts, and cached responses do
-not add page counts.
+restart or cache-conflict refetch replaces that collection's previous counts,
+and cached responses do not add page counts.
 
 Request-level failures are included in the output, and the command exits with a
 nonzero status if any request failed. Ctrl-C cancels accepted work, writes

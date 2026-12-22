@@ -47,7 +47,11 @@ from pfmsoft.eve_link.models import (
     EsiValid,
     EsiWarning,
 )
-from pfmsoft.eve_link.pagination import PaginationError, PaginationRateLimit
+from pfmsoft.eve_link.pagination import (
+    PaginationError,
+    PaginationRateLimit,
+    XPagesCollector,
+)
 from pfmsoft.eve_link.progress import PageProgress, ProgressSnapshot
 from pfmsoft.eve_link.protocols import (
     AuthBackend,
@@ -1848,6 +1852,7 @@ class EveLink:
         job: EveLinkJob | None = None,
         cache_conflicts: int = 0,
         pinned_index: OperationIndex | None = None,
+        page_progress: PageProgress | None = None,
     ) -> EsiResult:
         if isinstance(submitted, InvalidRequestRecord):
             return EsiResult(
@@ -2041,6 +2046,7 @@ class EveLink:
                 f"character:{authorization.character_id}"
             )
         started = asyncio.get_running_loop().time()
+        previous_page_progress = page_progress
         fenced_cache = cache if isinstance(cache, FencedCacheBackend) else None
         generation: str | None = None
         route_bucket: str | None = None
@@ -2261,10 +2267,16 @@ class EveLink:
                         "X-Pages operation requires a configured pagination backend"
                     )
                 if uses_paginator and self._paginator is not None:
-                    if job is not None and isinstance(
-                        self._paginator, ProgressPaginationBackend
+                    if (
+                        job is not None
+                        and isinstance(self._paginator, ProgressPaginationBackend)
+                        and (
+                            not isinstance(self._paginator, XPagesCollector)
+                            or self._paginator._supports_progress(
+                                managed=self._rate_limit is not None
+                            )
+                        )
                     ):
-                        previous_page_progress: PageProgress | None = None
 
                         def report_page_progress(current: PageProgress) -> None:
                             nonlocal previous_page_progress
@@ -2341,6 +2353,9 @@ class EveLink:
                                     job.progress_state,
                                     pages_verifying=job.progress_state.pages_verifying
                                     - 1,
+                                )
+                                previous_page_progress = msgspec.structs.replace(
+                                    previous_page_progress, phase="collecting"
                                 )
                     elif self._rate_limit is not None and isinstance(
                         self._paginator, ManagedPaginationBackend
@@ -2656,6 +2671,7 @@ class EveLink:
                                     job=job,
                                     cache_conflicts=cache_conflicts + 1,
                                     pinned_index=selected_index,
+                                    page_progress=previous_page_progress,
                                 )
                             raise CacheBackendError("Cache publication conflict")
                     else:
@@ -2677,6 +2693,7 @@ class EveLink:
                                     job=job,
                                     cache_conflicts=cache_conflicts + 1,
                                     pinned_index=selected_index,
+                                    page_progress=previous_page_progress,
                                 )
                             raise CacheBackendError("Cache removal conflict")
                     else:

@@ -110,6 +110,22 @@ class XPagesCollector:
             request, send_page=send_page, on_progress=on_progress
         )
 
+    def _supports_progress(self, *, managed: bool) -> bool:
+        """Avoid bypassing subclass overrides that predate progress support."""
+        if (
+            getattr(self.collect_with_progress, "__func__", None)
+            is not XPagesCollector.collect_with_progress
+        ):
+            return True
+        if (
+            getattr(self.collect_with_sender, "__func__", None)
+            is not XPagesCollector.collect_with_sender
+        ):
+            return False
+        return managed or (
+            getattr(self.collect, "__func__", None) is XPagesCollector.collect
+        )
+
     async def _collect(
         self,
         request: HttpRequest,

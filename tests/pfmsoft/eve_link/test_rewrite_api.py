@@ -27,8 +27,14 @@ from pfmsoft.eve_link.models import (
     EsiValid,
 )
 from pfmsoft.eve_link.pagination import PaginationError, XPagesCollector
-from pfmsoft.eve_link.progress import ProgressSnapshot
-from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse, HttpTransport
+from pfmsoft.eve_link.progress import PageProgress, ProgressSnapshot
+from pfmsoft.eve_link.protocols import (
+    HttpRequest,
+    HttpResponse,
+    HttpTransport,
+    ManagedPageSender,
+    PageProgressCallback,
+)
 from pfmsoft.eve_link.rate_limit import (
     GLOBAL_ERROR_LIMIT_BUCKET,
     PersistentRateLimitState,
@@ -5317,6 +5323,165 @@ def test_run_uses_supplied_paginator_and_cache(tmp_path: Path) -> None:
         assert second.progress.cache_hits == 1
         assert second_result.details
         assert second_result.details.http_elapsed is None
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("use_rate_limit", [False, True])
+def test_run_preserves_custom_xpages_collector_overrides(
+    tmp_path: Path, use_rate_limit: bool
+) -> None:
+    """Inherited progress support must not bypass custom collection methods."""
+
+    async def scenario() -> None:
+        class CustomCollector(XPagesCollector):
+            def __init__(self, transport: HttpTransport) -> None:
+                super().__init__(transport=transport)
+                self.called = ""
+
+            async def collect(self, request: HttpRequest) -> HttpResponse:
+                self.called = "collect"
+                return HttpResponse(status=200, data=["custom"])
+
+            async def collect_with_sender(
+                self, request: HttpRequest, *, send_page: ManagedPageSender
+            ) -> HttpResponse:
+                self.called = "collect_with_sender"
+                return HttpResponse(status=200, data=["custom"])
+
+        transport = _FakeTransport()
+        paginator = CustomCollector(transport)
+        eve_link = EveLink(
+            settings=make_settings(application_directory=tmp_path),
+            transport=transport,
+            paginator=paginator,
+            rate_limit=_FakeRateLimit() if use_rate_limit else None,
+        )
+        job = eve_link.run(EsiRequest(operation_id="GetOrders"))
+        results = [result async for result in job.results()]
+
+        assert isinstance(results[0].result, EsiSuccess)
+        assert results[0].result.data == ["custom"]
+        assert paginator.called == (
+            "collect_with_sender" if use_rate_limit else "collect"
+        )
+        assert transport.requests == []
+        await eve_link.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("use_rate_limit", [False, True])
+def test_custom_xpages_collector_can_opt_in_to_progress(
+    tmp_path: Path, use_rate_limit: bool
+) -> None:
+    """An explicit progress override takes precedence over legacy overrides."""
+
+    async def scenario() -> None:
+        class CustomCollector(XPagesCollector):
+            async def collect(self, request: HttpRequest) -> HttpResponse:
+                raise AssertionError("progress override should be used")
+
+            async def collect_with_progress(
+                self,
+                request: HttpRequest,
+                *,
+                send_page: ManagedPageSender,
+                on_progress: PageProgressCallback,
+            ) -> HttpResponse:
+                on_progress(PageProgress(total=1, completed=1, phase="collecting"))
+                return HttpResponse(status=200, data=["progress"])
+
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=make_settings(application_directory=tmp_path),
+            transport=transport,
+            paginator=CustomCollector(transport=transport),
+            rate_limit=_FakeRateLimit() if use_rate_limit else None,
+        )
+        job = eve_link.run(EsiRequest(operation_id="GetOrders"))
+        results = [result async for result in job.results()]
+
+        assert isinstance(results[0].result, EsiSuccess)
+        assert results[0].result.data == ["progress"]
+        assert job.progress.paged_collections == 1
+        assert job.progress.pages_total == job.progress.pages_completed == 1
+        await eve_link.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("retry_pages", [2, 3])
+def test_page_progress_does_not_double_count_cache_publication_retry(
+    tmp_path: Path, retry_pages: int
+) -> None:
+    """A cache conflict retries a single collection without counting it twice."""
+
+    async def scenario() -> None:
+        class PageTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=200,
+                    data=[request.query["page"]],
+                    headers={
+                        "x-pages": str(2 if cache.publications == 0 else retry_pages),
+                        "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                        "cache-control": "max-age=60",
+                    },
+                )
+
+        class ConflictingCache(_MemoryCache):
+            def __init__(self) -> None:
+                super().__init__()
+                self.publications = 0
+
+            async def target_generation(self, target_uri: str) -> str | None:
+                return None
+
+            async def invalidate_target(self, target_uri: str) -> None:
+                pass
+
+            async def delete_if_version(
+                self, key: str, *, expected_version: str
+            ) -> bool:
+                return True
+
+            async def set_if_version(
+                self,
+                key: str,
+                value: object,
+                *,
+                expected_version: str | None,
+                target_uri: str | None = None,
+                expected_generation: str | None = None,
+            ) -> bool:
+                self.publications += 1
+                if self.publications == 1:
+                    return False
+                await self.set(key, value)
+                return True
+
+        transport = PageTransport()
+        cache = ConflictingCache()
+        eve_link = EveLink(
+            settings=make_settings(application_directory=tmp_path),
+            transport=transport,
+            paginator=XPagesCollector(transport=transport),
+            cache=cache,
+        )
+        job = eve_link.run(EsiRequest(operation_id="GetOrders"))
+        results = [result async for result in job.results()]
+
+        assert isinstance(results[0].result, EsiSuccess)
+        assert results[0].result.data == list(range(1, retry_pages + 1))
+        assert cache.publications == 2
+        assert len(transport.requests) == retry_pages + 4
+        assert job.progress.paged_collections == 1
+        assert job.progress.pages_completed == retry_pages
+        assert job.progress.pages_total == retry_pages
+        assert job.progress.pages_verifying == 0
+        await eve_link.close()
 
     asyncio.run(scenario())
 
