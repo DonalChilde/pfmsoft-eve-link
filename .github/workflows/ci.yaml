@@ -1,0 +1,48 @@
+# Pinned actions checked on 2026-12-16
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - dev
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          require-checksums: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Run lint checks
+        run: uv run ruff check
+
+      - name: Check formatting
+        run: uv run ruff format --check
+
+      - name: Run tests
+        env:
+        # Disable Typer terminal output for CI environment, as tests that look for console output may fail otherwise due to ANSI escape codes
+          _TYPER_FORCE_DISABLE_TERMINAL: "1"
+        run: uv run pytest
+
+      - name: Build documentation
+        run: uv run --no-sync zensical build --clean --strict
+
+      - name: Build distributions
+        run: uv build
