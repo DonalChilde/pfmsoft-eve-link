@@ -55,13 +55,6 @@ async def _create_eve_link(
         schema_provider = SchemaProvider(
             cache_directory=settings.application_directory / "schema_cache"
         )
-        schema_selection = None
-        if schema_selection_factory is not None:
-            schema_selection = await schema_selection_factory(
-                transport,
-                schema_provider,
-            )
-
         eve_link = EveLink(
             settings=settings,
             transport=transport,
@@ -72,9 +65,13 @@ async def _create_eve_link(
                 max_in_flight=settings.max_in_flight,
             ),
             rate_limit=rate_limit,
-            schema_selection=schema_selection,
             schema_provider=schema_provider,
         )
+        if schema_selection_factory is not None:
+            eve_link._schema_selection = await schema_selection_factory(
+                eve_link._schema_transport,
+                schema_provider,
+            )
         eve_link._adopt_owned_resources(resources)
     except BaseException:
         await resources.aclose()

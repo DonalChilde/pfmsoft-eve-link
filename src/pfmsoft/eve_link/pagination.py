@@ -164,31 +164,28 @@ class XPagesCollector:
                 }
                 completed: dict[int, list[object]] = {}
                 pending = set(tasks.values())
-                while pending and mismatch is None:
-                    done, pending = await asyncio.wait(
-                        pending, return_when=asyncio.FIRST_COMPLETED
-                    )
-                    for task in done:
-                        try:
-                            page_data, page_mismatch = task.result()
-                        except BaseException:
-                            for remaining in pending:
-                                remaining.cancel()
-                            await asyncio.gather(*pending, return_exceptions=True)
-                            raise
-                        if page_mismatch is not None:
-                            mismatch = page_mismatch
-                            for remaining in pending:
-                                remaining.cancel()
-                            await asyncio.gather(*pending, return_exceptions=True)
-                            break
-                        assert page_data is not None
-                        page_number = next(
-                            number
-                            for number, candidate in tasks.items()
-                            if candidate is task
+                try:
+                    while pending and mismatch is None:
+                        done, pending = await asyncio.wait(
+                            pending, return_when=asyncio.FIRST_COMPLETED
                         )
-                        completed[page_number] = page_data
+                        for task in done:
+                            page_data, page_mismatch = task.result()
+                            if page_mismatch is not None:
+                                mismatch = page_mismatch
+                                break
+                            assert page_data is not None
+                            page_number = next(
+                                number
+                                for number, candidate in tasks.items()
+                                if candidate is task
+                            )
+                            completed[page_number] = page_data
+                finally:
+                    for task in tasks.values():
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*tasks.values(), return_exceptions=True)
                 if mismatch is not None:
                     break
                 for page_number in numbers:

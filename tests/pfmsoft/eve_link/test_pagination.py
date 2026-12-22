@@ -221,6 +221,50 @@ def test_page_failure_cancels_outstanding_page_tasks() -> None:
     asyncio.run(scenario())
 
 
+def test_cancelling_collection_cancels_and_drains_page_tasks() -> None:
+    """Cancellation waits for all in-flight page requests to finish cleanup."""
+
+    async def scenario() -> None:
+        started = asyncio.Event()
+        children: list[asyncio.Task[object]] = []
+        cancelled: list[int] = []
+
+        class BlockingTransport(_PageTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                page = _page_number(request)
+                if page == 1:
+                    return await super().send(request)
+                current = asyncio.current_task()
+                assert current is not None
+                children.append(current)
+                if len(children) == 2:
+                    started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.append(page)
+                raise AssertionError("page should be cancelled")
+
+        task = asyncio.create_task(
+            XPagesCollector(transport=BlockingTransport()).collect(
+                HttpRequest(method="GET", url="https://example.test/")
+            )
+        )
+        try:
+            await asyncio.wait_for(started.wait(), timeout=1)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert sorted(cancelled) == [2, 3]
+            assert all(child.done() for child in children)
+        finally:
+            for child in children:
+                child.cancel()
+            await asyncio.gather(*children, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
 def test_metadata_mismatch_cancels_outstanding_page_tasks() -> None:
     """A consistency mismatch stops slower pages in the current batch."""
 

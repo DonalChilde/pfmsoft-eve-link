@@ -3,6 +3,8 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,10 @@ from pfmsoft.eve_link.cli.request.validate import app
 from pfmsoft.eve_link.json_input import JsonDocumentEvent, JsonDocumentStart
 from pfmsoft.eve_link.models import EsiResult
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
+from pfmsoft.eve_link.rate_limit import (
+    GLOBAL_ERROR_LIMIT_BUCKET,
+    PersistentRateLimitState,
+)
 from pfmsoft.eve_link.request_decoding import (
     DecodedRequest,
     InvalidRequestRecord,
@@ -147,7 +153,7 @@ def test_validate_rejects_missing_context_settings() -> None:
 def test_validate_initializes_missing_schema_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """First use fetches schema metadata before validating any requests."""
+    """First use retries and paces schema fetches before validating requests."""
     settings = make_settings(
         application_directory=tmp_path,
         max_in_flight=10,
@@ -155,11 +161,15 @@ def test_validate_initializes_missing_schema_cache(
         log_level="INFO",
     )
     calls: list[str] = []
+    starts: list[float] = []
     closed = False
 
     class Transport:
         async def send(self, request: HttpRequest) -> HttpResponse:
             calls.append(request.url)
+            starts.append(asyncio.get_running_loop().time())
+            if len(calls) == 1:
+                return HttpResponse(status=503, data=None)
             if request.url.endswith("compatibility-dates"):
                 return HttpResponse(
                     status=200, data={"compatibility_dates": ["2026-11-19"]}
@@ -188,6 +198,7 @@ def test_validate_initializes_missing_schema_cache(
         return Transport()
 
     monkeypatch.setattr(factory, "HttpTransportAdapter", transport_factory)
+    monkeypatch.setattr("pfmsoft.eve_link.api.retry_delay", lambda _: 0.0)
     result = runner.invoke(
         app,
         ["--quiet", "--input-format", "json"],
@@ -199,10 +210,51 @@ def test_validate_initializes_missing_schema_cache(
     assert json.loads(result.stdout)["result"]["status"] == "valid"
     assert calls == [
         "https://esi.evetech.net/meta/compatibility-dates",
+        "https://esi.evetech.net/meta/compatibility-dates",
         "https://esi.evetech.net/meta/openapi.json",
         "https://esi.evetech.net/meta/changelog",
     ]
+    assert all(later - earlier >= 0.09 for earlier, later in pairwise(starts))
     assert closed
+
+
+def test_validate_schema_fetch_honors_global_cooldown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An existing global cooldown prevents first-use schema network requests."""
+    settings = make_settings(application_directory=tmp_path)
+    calls: list[str] = []
+
+    async def seed_cooldown() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate_limit")
+        try:
+            await state.set_cooldown(
+                bucket=GLOBAL_ERROR_LIMIT_BUCKET,
+                deadline=datetime.now(UTC) + timedelta(seconds=30),
+            )
+        finally:
+            await state.close()
+
+    class Transport:
+        async def send(self, request: HttpRequest) -> HttpResponse:
+            calls.append(request.url)
+            return HttpResponse(status=200, data={})
+
+        async def close(self) -> None:
+            pass
+
+    asyncio.run(seed_cooldown())
+    monkeypatch.setattr(factory, "HttpTransportAdapter", lambda **kwargs: Transport())
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "json"],
+        input='{"operation_id":"GetStatus"}',
+        obj={SETTINGS_KEY: settings},
+    )
+
+    assert result.exit_code != 0
+    assert not calls
+    assert "cooldown" in result.stderr.lower()
 
 
 def test_validate_reports_invalid_request(cli_settings: EveLinkSettings) -> None:
