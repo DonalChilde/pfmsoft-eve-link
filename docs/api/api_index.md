@@ -5,17 +5,24 @@ The `pfmsoft.eve_link` package exports the supported library API. The
 request jobs, progress, and resource ownership. Use the module reference below
 for exported classes, models, settings helpers, protocols, and backend types.
 
-**Schema check clarification:** `EveLinkSchema.check()` reports whether
-`schema.list()` finds recognized cached schema filenames. It does not open or
-validate schema document contents. The generated member summary below still
-uses a stale source docstring that calls the cache “usable”; do not interpret
-that wording as content validation.
+## Find a reference
+
+- [Client and jobs](client.md): construct the facade, execute requests, consume
+  results, inspect progress, and handle invocation errors.
+- [Requests and results](models.md): submitted requests, result envelopes, cache
+  status, and transport-neutral request and response types.
+- [Settings and initialization](settings.md): resolve configuration and initialize
+  or reset settings for eve-link and its child applications.
+- [Backend protocols](protocols.md): interfaces for custom HTTP, cache,
+  authentication, pagination, and rate-limit implementations.
+- [Built-in backends](backends.md): standard adapters, persistence, pagination,
+  and their errors.
+- [Schemas](schemas.md): cached schema storage, refresh, and compatibility-date
+  selection.
 
 ```python
 from pfmsoft.eve_link import EveLink, EsiRequest, create_eve_link, get_settings
 ```
 
-::: pfmsoft.eve_link
-    options:
-      members: true
-      show_source: false
+Reference pages show members defined by each object, not inherited implementation
+details. Parameters, returns, and attributes use lists instead of tables.

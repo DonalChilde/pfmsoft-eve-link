@@ -1,7 +1,7 @@
 [project]
-site_url = "https://DonalChilde.github.io/pfmsoft-eve-link"
+site_url = "https://donalchilde.github.io/pfmsoft-eve-link/"
 site_name = "Pfmsoft Eve Link Documentation"
-# site_description = "Your project description"
+site_description = "CLI and Python API for validated, cached, paginated EVE Online ESI requests."
 site_author = "Donal Childe"
 
 copyright = "Copyright &copy; 2026 Donal Childe"
@@ -10,7 +10,33 @@ repo_url = "https://github.com/DonalChilde/pfmsoft-eve-link"
 repo_name = "DonalChilde/pfmsoft-eve-link"
 # edit_uri = "edit/main/docs/"
 
-nav = [{ "Get started" = "index.md" }, { "Markdown in 5min" = "markdown.md" }]
+nav = [
+  { "Home" = "index.md" },
+  { "Installation" = "installation.md" },
+  { "Making requests" = [
+    { "Request format" = "requests.md" },
+    { "Using the CLI" = "making-requests-cli.md" },
+    { "Using the Python API" = "making-requests-api.md" },
+    { "Concurrent requests" = "concurrent-requests.md" },
+  ] },
+  { "Operations" = [
+    { "Authentication" = "authentication.md" },
+    { "Caching" = "caching.md" },
+    { "Rate limiting" = "rate-limiting.md" },
+  ] },
+  { "Reference" = [
+    { "CLI reference" = "cli-reference.md" },
+    { "Python API reference" = [
+      { "Overview" = "api/api_index.md" },
+      { "Client and jobs" = "api/client.md" },
+      { "Requests and results" = "api/models.md" },
+      { "Settings and initialization" = "api/settings.md" },
+      { "Backend protocols" = "api/protocols.md" },
+      { "Built-in backends" = "api/backends.md" },
+      { "Schemas" = "api/schemas.md" },
+    ] },
+  ] },
+]
 
 # extra_css = ["stylesheets/extra.css"]
 # extra_javascript = ["javascripts/extra.js"]
@@ -113,3 +139,20 @@ pymdownx.tabbed.alternate_style = true
 pymdownx.tabbed.combine_header_slug = true
 pymdownx.tasklist.custom_checkbox = true
 pymdownx.tilde = {}
+
+[project.plugins.mkdocstrings.handlers.python]
+inventories = ["https://docs.python.org/3/objects.inv"]
+paths = ["src"]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+docstring_style = "google"
+docstring_section_style = "list"
+inherited_members = false
+show_source = false
+show_root_heading = true
+show_root_full_path = false
+separate_signature = true
+merge_init_into_class = true
+filters = ["!^_"]
+annotations_path = "brief"
+show_signature_annotations = true
