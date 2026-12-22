@@ -18,15 +18,13 @@ __url__ = "https://github.com/DonalChilde/pfmsoft-eve-link"
 __license__ = "MIT"
 
 
+from pfmsoft.eve_auth_manager.settings import EveAuthManagerSettings
+from pfmsoft.eve_sd.settings import EveSDSettings
+
 from pfmsoft.eve_link.api import EveLink, EveLinkCache, EveLinkSchema
 from pfmsoft.eve_link.auth import AuthBackendError, EveAuthManagerAdapter
-from pfmsoft.eve_link.configuration import (
-    SETTINGS_KEY,
-    EveLinkSettings,
-    get_settings,
-    initialize_configuration,
-)
 from pfmsoft.eve_link.errors import EveLinkError, EveLinkJobError
+from pfmsoft.eve_link.factory import create_eve_link
 from pfmsoft.eve_link.http import (
     CacheBackendError,
     CachedHttpResponse,
@@ -77,10 +75,20 @@ from pfmsoft.eve_link.schema_selection import (
     SchemaSelectionError,
     select_schema_index,
 )
+from pfmsoft.eve_link.settings import (
+    SETTINGS_KEY,
+    ApplicationConfig,
+    EveLinkSettings,
+    get_settings,
+    initialize_configuration,
+    initialize_settings,
+    reset_configuration,
+)
 from pfmsoft.eve_link.user_agent import build_eve_link_user_agent
 
 __all__ = [
     "SETTINGS_KEY",
+    "ApplicationConfig",
     "AuthBackend",
     "AuthBackendError",
     "CacheBackend",
@@ -98,12 +106,14 @@ __all__ = [
     "EsiSuccess",
     "EsiValid",
     "EveAuthManagerAdapter",
+    "EveAuthManagerSettings",
     "EveLink",
     "EveLinkCache",
     "EveLinkError",
     "EveLinkJobError",
     "EveLinkSchema",
     "EveLinkSettings",
+    "EveSDSettings",
     "FencedCacheBackend",
     "HttpBackendError",
     "HttpRequest",
@@ -129,7 +139,10 @@ __all__ = [
     "XPagesCollector",
     "build_eve_link_user_agent",
     "build_runtime_http_request",
+    "create_eve_link",
     "get_settings",
     "initialize_configuration",
+    "initialize_settings",
+    "reset_configuration",
     "select_schema_index",
 ]

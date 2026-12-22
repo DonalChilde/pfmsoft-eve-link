@@ -20,6 +20,15 @@ from pfmsoft.eve_auth_manager.settings import (
 from pfmsoft.eve_auth_manager.settings import (
     initialize_app as initialize_eve_auth_app,
 )
+from pfmsoft.eve_sd.settings import (
+    EveSDSettings,
+)
+from pfmsoft.eve_sd.settings import (
+    get_settings as get_eve_sd_settings,
+)
+from pfmsoft.eve_sd.settings import (
+    initialize_settings as initialize_eve_sd_settings,
+)
 from typer import get_app_dir
 
 from pfmsoft.eve_link import __app_name__
@@ -38,8 +47,8 @@ def _normalize_logging_level(value: object) -> str:
     return value.upper()
 
 
-class SchedulerSettings(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
-    """Local request scheduling limits."""
+class _SchedulerConfig(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
+    """Request scheduling values from the eve-link TOML file."""
 
     max_in_flight: int = 10
     starts_per_minute: int = 600
@@ -52,8 +61,8 @@ class SchedulerSettings(msgspec.Struct, kw_only=True, forbid_unknown_fields=True
                 raise ValueError(f"{name} must be a positive integer")
 
 
-class LoggingSettings(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
-    """Standalone file logging settings."""
+class _LoggingConfig(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
+    """Logging values from the eve-link TOML file."""
 
     level: str = "INFO"
 
@@ -62,18 +71,32 @@ class LoggingSettings(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
         self.level = _normalize_logging_level(self.level)
 
 
-class _Config(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
-    scheduler: SchedulerSettings = msgspec.field(default_factory=SchedulerSettings)
-    logging: LoggingSettings = msgspec.field(default_factory=LoggingSettings)
+class ApplicationConfig(msgspec.Struct, kw_only=True, forbid_unknown_fields=True):
+    """Typed representation of the user-editable eve-link TOML file."""
+
+    scheduler: _SchedulerConfig = msgspec.field(default_factory=_SchedulerConfig)
+    logging: _LoggingConfig = msgspec.field(default_factory=_LoggingConfig)
 
 
-@dataclass(slots=True, kw_only=True)
+@dataclass(slots=True, frozen=True, kw_only=True)
 class EveLinkSettings:
-    """Resolved application directory and typed configuration."""
+    """Resolved eve-link runtime settings and owned child settings snapshots."""
 
     application_directory: Path
-    scheduler: SchedulerSettings
-    logging: LoggingSettings
+    logging_directory: Path
+    max_in_flight: int
+    starts_per_minute: int
+    log_level: str
+    eve_auth_settings: EveAuthManagerSettings
+    eve_sd_settings: EveSDSettings
+
+    def __post_init__(self) -> None:
+        """Validate settings constructed directly by embedding applications."""
+        for name in ("max_in_flight", "starts_per_minute"):
+            value = getattr(self, name)
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        object.__setattr__(self, "log_level", _normalize_logging_level(self.log_level))
 
 
 def _read_env_file(path: Path) -> dict[str, str | None]:
@@ -140,27 +163,35 @@ def get_settings(application_directory: str | Path | None = None) -> EveLinkSett
     try:
         config = toml_config.load_config(
             config_path,
-            lambda value: msgspec.convert(value, type=_Config, strict=True),
+            lambda value: msgspec.convert(value, type=ApplicationConfig, strict=True),
         )
     except FileNotFoundError:
         if config_path.is_symlink():
             raise
-        config = _Config()
+        config = ApplicationConfig()
 
     return _settings_from_config(directory, config)
 
 
-def _settings_from_config(directory: Path, config: _Config) -> EveLinkSettings:
+def _settings_from_config(
+    directory: Path, config: ApplicationConfig
+) -> EveLinkSettings:
+    eve_auth_settings = get_eve_auth_settings(directory / "eve_auth_manager")
+    eve_sd_settings = get_eve_sd_settings(directory / "eve_sd")
     return EveLinkSettings(
         application_directory=directory,
-        scheduler=config.scheduler,
-        logging=config.logging,
+        logging_directory=directory / "logs",
+        max_in_flight=config.scheduler.max_in_flight,
+        starts_per_minute=config.scheduler.starts_per_minute,
+        log_level=config.logging.level,
+        eve_auth_settings=eve_auth_settings,
+        eve_sd_settings=eve_sd_settings,
     )
 
 
 def _default_config_content() -> bytes:
     content = files("pfmsoft.eve_link").joinpath("default_config.toml").read_bytes()
-    if msgspec.toml.decode(content, type=_Config) != _Config():
+    if msgspec.toml.decode(content, type=ApplicationConfig) != ApplicationConfig():
         raise ValueError("default configuration does not match settings defaults")
     return content
 
@@ -209,7 +240,7 @@ def initialize_configuration(
     except FileNotFoundError:
         pass
     else:
-        config = msgspec.toml.decode(config_path.read_bytes(), type=_Config)
+        config = msgspec.toml.decode(config_path.read_bytes(), type=ApplicationConfig)
         return _settings_from_config(directory, config)
 
     content = _default_config_content()
@@ -221,7 +252,7 @@ def initialize_configuration(
             f"Unable to initialize configuration '{config_path}': {error}"
         ) from error
 
-    config = msgspec.toml.decode(config_path.read_bytes(), type=_Config)
+    config = msgspec.toml.decode(config_path.read_bytes(), type=ApplicationConfig)
     return _settings_from_config(directory, config)
 
 
@@ -316,26 +347,26 @@ def reset_configuration(application_directory: str | Path | None = None) -> Path
         return backup
 
 
-def initialize_nested_configuration(
-    application_directory: str | Path | None = None,
-) -> tuple[EveLinkSettings, EveAuthManagerSettings]:
-    """Initialize eve-link and nested eve-auth configuration and storage paths.
+def initialize_settings(settings: EveLinkSettings) -> EveLinkSettings:
+    """Initialize owned settings and return one coherent resolved snapshot.
 
-    Eve-link owns the nested directory selection, while eve-auth 0.5.0 owns
-    reading and creating its own configuration and logging resources.
+    Eve-link initializes its configuration first, followed by eve-auth and
+    eve-sd through their respective settings APIs. No child database is opened.
 
     Args:
-        application_directory: Explicit eve-link directory, overriding env and dotenv.
+        settings: Resolved settings identifying the parent application directory.
 
     Returns:
-        The initialized eve-link and eve-auth settings.
+        A fresh snapshot containing eve-link and both child settings.
 
     Raises:
-        ValueError: If eve-link or eve-auth settings are invalid.
-        OSError: If configuration or storage initialization fails.
+        ValueError: If any application configuration is invalid.
+        OSError: If configuration or logging resources cannot be initialized.
     """
-    eve_link_settings = initialize_configuration(application_directory)
-    eve_auth_directory = eve_link_settings.application_directory / "eve_auth_manager"
-    eve_auth_settings = get_eve_auth_settings(eve_auth_directory)
-    eve_auth_settings = initialize_eve_auth_app(eve_auth_settings)
-    return eve_link_settings, eve_auth_settings
+    initialize_configuration(settings.application_directory)
+    settings.logging_directory.mkdir(parents=True, exist_ok=True)
+    eve_auth_directory = settings.application_directory / "eve_auth_manager"
+    initialize_eve_auth_app(get_eve_auth_settings(eve_auth_directory))
+    eve_sd_directory = settings.application_directory / "eve_sd"
+    initialize_eve_sd_settings(get_eve_sd_settings(eve_sd_directory))
+    return get_settings(settings.application_directory)

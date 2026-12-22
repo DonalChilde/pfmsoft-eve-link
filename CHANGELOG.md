@@ -30,6 +30,10 @@ requests.
   `eve-link cache check --from`, with JSON/JSONL support and correlated results.
 - Added cache-backed schema refresh, export, documentation, and changelog commands.
 - Added runtime cache `status`, `clear`, `expire`, and integrity `check` commands.
+- Added the asynchronous `create_eve_link(settings)` factory with deterministic
+  ownership and cleanup for its default backends.
+- Mounted the reusable eve-sd CLI under `eve-link eve-sd` and exposed composed
+  eve-sd settings to embedding applications.
 
 ### Changed
 
@@ -38,9 +42,14 @@ requests.
 - Replaced legacy Pydantic and direct transport dependencies with msgspec models,
   protocol adapters, httpx2, and diskcache-oxide.
 - Updated the eve-auth minimum to 0.5.1 and added eve-sd 0.6.1 as a runtime
-  dependency, providing the released settings-driven service APIs.
+  dependency. Eve-link uses eve-auth's settings-driven service factory and both
+  child applications' own settings lifecycle APIs.
 - Rebuilt `run`, `validate`, `samples`, `config`, and schema commands around the
-  rewrite API with JSON/JSONL streaming and atomic file publication.
+  rewrite API with JSON/JSONL streaming, atomic file publication, and shared
+  settings-driven backend composition.
+- Replaced `configuration.py` with `settings.py`, flattened eve-link's runtime
+  settings, and added explicitly coordinated eve-auth/eve-sd initialization and
+  opt-in child configuration resets.
 - Partitioned authenticated cache entries by credential and character and preserve
   original OpenAPI documents alongside dereferenced schemas.
 
@@ -57,7 +66,8 @@ requests.
   request deadline, and out-of-order batch result handling.
 - Fixed HTTP freshness precedence, OpenAPI array query serialization, authenticated
   cooldown identity, and request-body validation for bodyless operations.
-- Implemented the advertised root `eve-link --version` option.
+- Implemented eager `eve-link --version` reporting for eve-link, eve-auth, and
+  eve-sd without resolving application settings.
 
 ### Security
 

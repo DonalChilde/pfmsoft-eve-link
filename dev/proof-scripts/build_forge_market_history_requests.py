@@ -9,12 +9,12 @@ import msgspec
 
 from pfmsoft.eve_link import build_eve_link_user_agent
 from pfmsoft.eve_link.api import EveLink
-from pfmsoft.eve_link.configuration import get_settings
 from pfmsoft.eve_link.http import DiskCacheBackend, HttpTransportAdapter
 from pfmsoft.eve_link.models import EsiFailure, EsiRequest, EsiSuccess
 from pfmsoft.eve_link.pagination import XPagesCollector
 from pfmsoft.eve_link.rate_limit import PersistentRateLimitState
 from pfmsoft.eve_link.schema_provider import SchemaProvider
+from pfmsoft.eve_link.settings import get_settings
 
 THE_FORGE_REGION_ID = 10000002
 DEFAULT_COUNT = 2000
@@ -45,7 +45,7 @@ async def fetch_type_ids(
             rate_limit=rate_limit,
             paginator=XPagesCollector(
                 transport=transport,
-                max_in_flight=settings.scheduler.max_in_flight,
+                max_in_flight=settings.max_in_flight,
             ),
             schema_provider=SchemaProvider(
                 cache_directory=settings.application_directory / "schema_cache"

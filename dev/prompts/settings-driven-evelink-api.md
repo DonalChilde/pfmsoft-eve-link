@@ -1,7 +1,6 @@
 # Settings-Driven EveLink API
 
-**Status:** Planning only. No application source changes are authorized by this
-prompt yet.
+**Status:** Implemented.
 
 This prompt is the active specification for simplifying default library
 construction. It refines the settings propagation and facade construction
@@ -73,34 +72,25 @@ The factory is asynchronous because its owned resources include asynchronous
 close operations. It must be able to await rollback if composition fails after
 one or more resources have already been created.
 
-## Current implementation facts
+## Implementation results
 
-- [`EveLinkSettings`](../../src/pfmsoft/eve_link/configuration.py) contains the
-  application directory, scheduler settings, and logging settings. It does not
-  currently contain nested eve-auth settings.
-- `get_settings()` resolves settings without creating files or directories.
-  `initialize_nested_configuration()` initializes eve-link and eve-auth and
-  currently returns a tuple of their separate settings objects.
-- [`EveLink`](../../src/pfmsoft/eve_link/api.py) requires a transport in its
-  constructor. Cache, auth, paginator, rate-limit, and schema backends are
-  optional and are not created automatically.
-- Facade cleanup closes only a transport and cache explicitly marked as owned.
-  Persistent rate-limit state needs its own explicit cleanup today.
-- The CLI currently constructs the HTTP cache, rate-limit state, paginator,
-  authentication adapter, and schema support outside the facade constructor.
-  Its auth and rate-limit adapters are initialized lazily.
-- `EveAuthManagerAdapter` requires the authorization database path from
-  `EveAuthManagerSettings`; the nested configuration initializer already
-  obtains this through eve-auth's own settings API.
-- `pfmsoft-eve-auth-manager` has `get_settings()`, `initialize_app()`, and a
-  public service, but the `EveAuthManager` constructor still accepts a database
-  path rather than its settings object.
-- The `dev` branch of `pfmsoft-eve-sd` has `get_settings()` and
-  `initialize_settings()`, but callers manually compose `SdeClient`,
-  `SdeDatabase`, or `SdeFileStore` from individual runtime fields. It has no
-  settings-only aggregate factory or facade.
-- Both sub-applications have embeddable CLI applications and their own settings
-  context keys, TOML files, templates, and logging directories.
+- `EveLinkSettings` is a flattened, slotted runtime snapshot containing required
+  eve-auth and eve-sd settings. `ApplicationConfig` remains the internal TOML
+  input model; settings are exported from `settings.py`.
+- `get_settings()` resolves all three applications without creating files.
+  `initialize_settings()` initializes eve-link, eve-auth, then eve-sd through
+  their own APIs and returns a fresh composed snapshot without opening databases.
+- The public asynchronous `create_eve_link(settings)` factory composes the
+  standard backends. Factory-created resources close in reverse order, with
+  asynchronous rollback on partial construction failure; directly injected
+  backends remain caller-owned by default.
+- CLI `run` and `validate` share the factory composition path while retaining
+  CLI-specific schema selection. The reusable eve-sd CLI is mounted under
+  `eve-link eve-sd`; all three package versions are reported by eager `--version`.
+- `config reset` resets only eve-link unless `--eve-auth` and/or `--eve-sd` are
+  explicitly selected. Eve-sd database creation remains an explicit child command.
+- The released eve-auth 0.5.1 and eve-sd 0.6.1 settings-driven APIs are used
+  directly; no parallel eve-link mappings replace child-owned factories.
 
 These are implementation facts, not requirements to preserve the current
 construction code.
@@ -594,9 +584,8 @@ clean up partial construction.
 
 ## Scope boundary
 
-This prompt records a plan only. Do not edit application code until the user
-explicitly authorizes implementation. Keep changes scoped to the settings module
-and model, sub-application dependency/composition, default factory, related
-lifecycle, CLI composition, tests, and directly related documentation. Do not
-edit `dev/docs/` or files under `src/pfmsoft/eve_link/snippets/` without
-separate explicit permission.
+Implementation was explicitly authorized by the user. Keep changes scoped to
+the settings module and model, sub-application dependency/composition, default
+factory, related lifecycle, CLI composition, tests, and directly related
+documentation. Do not edit `dev/docs/` or files under
+`src/pfmsoft/eve_link/snippets/` without separate explicit permission.

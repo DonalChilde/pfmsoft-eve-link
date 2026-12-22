@@ -1,4 +1,4 @@
-"""Tests for rewrite settings and configuration lifecycle."""
+"""Tests for eve-link settings and configuration lifecycle."""
 
 import multiprocessing
 import os
@@ -11,13 +11,10 @@ from threading import Event as ThreadEvent
 
 import pytest
 
-from pfmsoft.eve_link import configuration
-from pfmsoft.eve_link.configuration import (
-    LoggingSettings,
-    SchedulerSettings,
-    get_settings,
-)
+from pfmsoft.eve_link import settings as settings_module
+from pfmsoft.eve_link.settings import EveLinkSettings, get_settings
 from pfmsoft.eve_link.snippets import toml_config
+from tests.pfmsoft.eve_link.settings_helpers import make_settings
 
 ENV_NAME = "PFMSOFT_EVE_LINK_APPLICATION_DIRECTORY"
 
@@ -31,9 +28,10 @@ def test_missing_config_resolves_defaults_without_creating_files(
     settings = get_settings(app_dir)
 
     assert settings.application_directory == app_dir
-    assert settings.scheduler.max_in_flight == 10
-    assert settings.scheduler.starts_per_minute == 600
-    assert settings.logging.level == "INFO"
+    assert settings.max_in_flight == 10
+    assert settings.starts_per_minute == 600
+    assert settings.log_level == "INFO"
+    assert isinstance(settings, EveLinkSettings)
     assert not app_dir.exists()
 
 
@@ -47,9 +45,9 @@ def test_loads_typed_toml_with_normalized_logging_level(tmp_path: Path) -> None:
 
     settings = get_settings(tmp_path)
 
-    assert settings.scheduler.max_in_flight == 3
-    assert settings.scheduler.starts_per_minute == 42
-    assert settings.logging.level == "DEBUG"
+    assert settings.max_in_flight == 3
+    assert settings.starts_per_minute == 42
+    assert settings.log_level == "DEBUG"
 
 
 @pytest.mark.parametrize(
@@ -149,13 +147,16 @@ def test_unreadable_config_does_not_fall_back(tmp_path: Path) -> None:
         get_settings(tmp_path)
 
 
-def test_explicit_settings_validate_their_values() -> None:
+def test_explicit_settings_validate_their_values(tmp_path: Path) -> None:
     """Settings constructed by an embedder validate like decoded settings."""
     with pytest.raises(ValueError, match="max_in_flight"):
-        SchedulerSettings(max_in_flight=0)
+        make_settings(application_directory=tmp_path, max_in_flight=0)
     with pytest.raises(ValueError, match="logging level"):
-        LoggingSettings(level="trace")
-    assert LoggingSettings(level="warning").level == "WARNING"
+        make_settings(application_directory=tmp_path, log_level="trace")
+    assert (
+        make_settings(application_directory=tmp_path, log_level="warning").log_level
+        == "WARNING"
+    )
 
 
 def test_existing_non_directory_is_rejected(tmp_path: Path) -> None:
@@ -174,7 +175,7 @@ def test_initialize_configuration_creates_valid_packaged_default(
     app_dir = tmp_path / "application"
     defaults = get_settings(app_dir)
 
-    initialized = configuration.initialize_configuration(app_dir)
+    initialized = settings_module.initialize_configuration(app_dir)
 
     content = (app_dir / "config.toml").read_text(encoding="utf-8")
     assert content == (
@@ -191,9 +192,9 @@ def test_initialize_configuration_preserves_existing_config(tmp_path: Path) -> N
     content = '# existing\n[logging]\nlevel = "warning"\n'
     path.write_text(content, encoding="utf-8")
 
-    settings = configuration.initialize_configuration(tmp_path)
+    settings = settings_module.initialize_configuration(tmp_path)
 
-    assert settings.logging.level == "WARNING"
+    assert settings.log_level == "WARNING"
     assert path.read_text(encoding="utf-8") == content
 
 
@@ -216,13 +217,13 @@ def test_initialize_configuration_preserves_and_validates_race_winner(
         destination.write_text(winner, encoding="utf-8")
         raise FileExistsError("another initializer won")
 
-    monkeypatch.setattr(configuration.os, "link", competing_link)
+    monkeypatch.setattr(settings_module.os, "link", competing_link)
     if expected_level is None:
         with pytest.raises(ValueError):
-            configuration.initialize_configuration(tmp_path)
+            settings_module.initialize_configuration(tmp_path)
     else:
         assert (
-            configuration.initialize_configuration(tmp_path).logging.level
+            settings_module.initialize_configuration(tmp_path).log_level
             == expected_level
         )
     assert destination.read_text(encoding="utf-8") == winner
@@ -237,9 +238,9 @@ def test_initialize_configuration_reports_publication_failure(
     def fail_link(_source: str | Path, _target: str | Path) -> None:
         raise OSError("publication failed")
 
-    monkeypatch.setattr(configuration.os, "link", fail_link)
+    monkeypatch.setattr(settings_module.os, "link", fail_link)
     with pytest.raises(OSError, match="publication failed"):
-        configuration.initialize_configuration(tmp_path)
+        settings_module.initialize_configuration(tmp_path)
 
     assert list(tmp_path.iterdir()) == []
 
@@ -257,11 +258,11 @@ def test_initialize_configuration_requires_valid_matching_packaged_default(
     def resource_files(_package: str) -> Path:
         return resources
 
-    monkeypatch.setattr(configuration, "files", resource_files)
+    monkeypatch.setattr(settings_module, "files", resource_files)
     app_dir = tmp_path / "app"
 
     with pytest.raises(ValueError, match="default configuration"):
-        configuration.initialize_configuration(app_dir)
+        settings_module.initialize_configuration(app_dir)
 
     assert not app_dir.exists()
 
@@ -274,20 +275,20 @@ def test_initialize_configuration_reports_disappearing_race_winner(
     def vanished_winner(_source: str | Path, _target: str | Path) -> None:
         raise FileExistsError("another initializer won")
 
-    monkeypatch.setattr(configuration.os, "link", vanished_winner)
+    monkeypatch.setattr(settings_module.os, "link", vanished_winner)
     with pytest.raises(FileNotFoundError):
-        configuration.initialize_configuration(tmp_path)
+        settings_module.initialize_configuration(tmp_path)
     assert list(tmp_path.iterdir()) == []
 
 
 def test_concurrent_initialization_publishes_one_complete_config(
     tmp_path: Path,
 ) -> None:
-    """Concurrent initializers all observe the same complete configuration."""
+    """Concurrent initializers all observe the same complete settings_module."""
     app_dir = tmp_path / "app"
     with ThreadPoolExecutor(max_workers=8) as executor:
         results = list(
-            executor.map(configuration.initialize_configuration, [app_dir] * 8)
+            executor.map(settings_module.initialize_configuration, [app_dir] * 8)
         )
 
     assert all(result == results[0] for result in results)
@@ -305,7 +306,7 @@ def test_reset_backs_up_invalid_config_without_touching_other_state(
     nested.mkdir()
     (nested / "config.toml").write_text("keep", encoding="utf-8")
 
-    backup = configuration.reset_configuration(tmp_path)
+    backup = settings_module.reset_configuration(tmp_path)
 
     assert backup is not None
     assert re.fullmatch(
@@ -313,7 +314,7 @@ def test_reset_backs_up_invalid_config_without_touching_other_state(
         backup.name,
     )
     assert backup.read_bytes() == b"invalid = ["
-    assert get_settings(tmp_path).logging.level == "INFO"
+    assert get_settings(tmp_path).log_level == "INFO"
     assert (nested / "config.toml").read_text(encoding="utf-8") == "keep"
 
 
@@ -321,9 +322,9 @@ def test_reset_missing_configuration_initializes_without_backup(tmp_path: Path) 
     """An absent configuration is created without a fabricated backup."""
     app_dir = tmp_path / "app"
 
-    assert configuration.reset_configuration(app_dir) is None
+    assert settings_module.reset_configuration(app_dir) is None
 
-    assert get_settings(app_dir).scheduler.max_in_flight == 10
+    assert get_settings(app_dir).max_in_flight == 10
     assert not list(app_dir.glob("*.bak"))
 
 
@@ -339,7 +340,7 @@ def test_reset_backup_failure_preserves_original(
 
     monkeypatch.setattr(toml_config, "backup_config", fail_backup)
     with pytest.raises(OSError, match="backup failed"):
-        configuration.reset_configuration(tmp_path)
+        settings_module.reset_configuration(tmp_path)
     assert path.read_text(encoding="utf-8") == "original"
 
 
@@ -362,7 +363,7 @@ def test_reset_detects_external_edit_or_removal(
 
     monkeypatch.setattr(toml_config, "backup_config", backup_then_edit)
     with pytest.raises(OSError, match="changed|removed"):
-        configuration.reset_configuration(tmp_path)
+        settings_module.reset_configuration(tmp_path)
 
     backups = list(tmp_path.glob("*.bak"))
     assert len(backups) == 1
@@ -390,7 +391,7 @@ def test_reset_rejects_replacement_with_identical_bytes(
 
     monkeypatch.setattr(toml_config, "backup_config", replace_after_backup)
     with pytest.raises(OSError, match="changed"):
-        configuration.reset_configuration(tmp_path)
+        settings_module.reset_configuration(tmp_path)
     assert path.read_text(encoding="utf-8") == "original"
     assert len(list(tmp_path.glob("*.bak"))) == 1
 
@@ -406,7 +407,7 @@ def test_reset_backup_collision_does_not_overwrite(
     monkeypatch.setattr(toml_config, "filesystem_safe_iso_timestamp", lambda: "fixed")
 
     with pytest.raises(FileExistsError):
-        configuration.reset_configuration(tmp_path)
+        settings_module.reset_configuration(tmp_path)
 
     assert path.read_text(encoding="utf-8") == "original"
     assert backup.read_text(encoding="utf-8") == "earlier backup"
@@ -422,9 +423,9 @@ def test_reset_replace_failure_preserves_config_and_backup(
     def fail_replace(_source: str | Path, _target: str | Path) -> None:
         raise OSError("replacement failed")
 
-    monkeypatch.setattr(configuration.os, "replace", fail_replace)
+    monkeypatch.setattr(settings_module.os, "replace", fail_replace)
     with pytest.raises(OSError, match="replacement failed"):
-        configuration.reset_configuration(tmp_path)
+        settings_module.reset_configuration(tmp_path)
 
     assert path.read_text(encoding="utf-8") == "original"
     backups = list(tmp_path.glob("*.bak"))
@@ -452,7 +453,7 @@ def test_reset_reports_missing_backup_without_replacing_config(
 
     monkeypatch.setattr(toml_config, "backup_config", remove_backup)
     with pytest.raises(FileNotFoundError, match=r"\.bak"):
-        configuration.reset_configuration(tmp_path)
+        settings_module.reset_configuration(tmp_path)
     assert path.read_text(encoding="utf-8") == "original"
 
 
@@ -467,33 +468,16 @@ def test_reset_missing_config_refuses_competing_creation(
         return False
 
     monkeypatch.setattr(
-        configuration, "_publish_default_config", publish_after_competitor
+        settings_module, "_publish_default_config", publish_after_competitor
     )
     with pytest.raises(FileExistsError, match="appeared"):
-        configuration.reset_configuration(tmp_path)
+        settings_module.reset_configuration(tmp_path)
     assert path.read_text(encoding="utf-8") == "competing config"
-
-
-def test_initialize_nested_configuration_uses_eve_auth_own_api(
-    tmp_path: Path,
-) -> None:
-    """Nested eve-auth config and logging directories are initialized by eve-auth."""
-    app_dir = tmp_path / "app"
-
-    eve_link_settings, eve_auth_settings = (
-        configuration.initialize_nested_configuration(app_dir)
-    )
-
-    assert eve_link_settings.application_directory == app_dir
-    assert (app_dir / "config.toml").is_file()
-    assert eve_auth_settings.application_directory == app_dir / "eve_auth_manager"
-    assert (eve_auth_settings.application_directory / "config.toml").is_file()
-    assert eve_auth_settings.logging_directory.is_dir()
 
 
 def _reset_in_process(directory: Path, started: Event) -> None:
     started.set()
-    configuration.reset_configuration(directory)
+    settings_module.reset_configuration(directory)
 
 
 def test_reset_serializes_across_processes(
@@ -517,7 +501,7 @@ def test_reset_serializes_across_processes(
     monkeypatch.setattr(toml_config, "backup_config", wait_before_backup)
     try:
         with ThreadPoolExecutor(max_workers=1) as executor:
-            first_reset = executor.submit(configuration.reset_configuration, tmp_path)
+            first_reset = executor.submit(settings_module.reset_configuration, tmp_path)
             try:
                 assert backup_started.wait(timeout=10)
                 process.start()

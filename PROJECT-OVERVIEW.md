@@ -23,11 +23,16 @@ https://github.com/DonalChilde/pfmsoft-eve-link
 ## Architecture and Key Files
 
 - `src/pfmsoft/eve_link/`
-  - `__init__.py` exports the main library types and settings helpers.
-  - `configuration.py` provides side-effect-free, typed settings resolution,
-    explicit atomic initialization, and coordinated, backed-up reset. Reset
+  - `__init__.py` exports the main library types, settings helpers, and the
+    settings-driven `create_eve_link()` factory.
+  - `settings.py` resolves one typed eve-link/eve-auth/eve-sd snapshot without
+    creating files, initializes each application's configuration through its own
+    API, and provides coordinated, backed-up eve-link configuration reset. Reset
     retains `.config.toml.lock` for process coordination and cannot exclude an
     external editor between its final check and replacement.
+  - `factory.py` composes the standard transport, response cache, rate-limit
+    state, schema provider, pagination, and eve-auth adapter. It owns and closes
+    factory-created resources; direct backend injection remains caller-owned.
   - `api.py`, `protocols.py`, `progress.py`, and `errors.py` provide the public
     facade and job lifecycle, replaceable HTTP/cache/auth/rate-limit/pagination
     protocols, progress snapshots, and typed job errors.
@@ -42,8 +47,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     immutable operation indexes for repeated requests.
   - `schema_provider.py` initializes from cached schemas and refreshes advertised
     compatibility dates through the protocol HTTP transport.
-  - `auth.py` adapts eve-auth 0.5.0 payload lookup to the async authentication
-    protocol without exposing tokens in public results.
+  - `auth.py` adapts eve-auth settings-driven manager creation to the async
+    authentication protocol without exposing tokens in public results.
   - `blocking.py` keeps cache, rate-limit, and authentication worker calls alive
     through cancellation until their cleanup completes; worker failures during
     cancellation are surfaced without exposing backend error text.
@@ -77,14 +82,15 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     pagination, caching, authentication, and response metadata.
   - `schema/cache/schema_cache_disk.py` manages compatibility-date and schema JSON files
     in the local application data directory.
-  - `cli/main_typer.py` initializes nested configuration and logging for standalone
-    commands and registers the request, schema, cache, config, and auth-manager
-    command surfaces. `eve-link --version` bypasses normal settings initialization.
-  - `cli/config.py` registers `config init` for eve-link and nested eve-auth
-    configuration, plus `config reset` for eve-link configuration only.
+  - `cli/main_typer.py` initializes the composed settings and logging for standalone
+    commands and registers request, schema, cache, config, auth-manager, and
+    delegated eve-sd command surfaces. `eve-link --version` bypasses normal
+    settings initialization.
+  - `cli/config.py` registers `config init` for all owned application settings and
+    `config reset` for eve-link by default, with explicit child-reset options.
 - `src/pfmsoft/eve_link/cli/request/` contains request execution, validation, and
-  sample generation. `run` and `validate` accept one request, a JSON array, or
-  JSONL records and return correlated result envelopes. Stdin and unrecognized
+  sample generation.   `run` and `validate` use the default factory composition and accept one request,
+  a JSON array, or JSONL records, returning correlated result envelopes. Stdin and unrecognized
   filenames require `--input-format`. Results stream to stdout or privately staged
   files; output filenames without a `.json` or `.jsonl` extension require
   `--output-format`. Regular JSON files used with `run` are pre-counted for progress
@@ -105,12 +111,12 @@ https://github.com/DonalChilde/pfmsoft-eve-link
 
 ## Key Dependencies
 
-- `pfmsoft-eve-auth-manager` 0.5.1 or newer provides SQLite-backed EVE character credentials,
-  access-token refresh, and a settings-driven service factory; it is registered as the
-  `eve-link auth-manager` command group.
+- `pfmsoft-eve-auth-manager` 0.5.1 or newer provides SQLite-backed EVE character
+  credentials, access-token refresh, and a settings-driven service factory; its
+  reusable CLI is registered as `eve-link auth-manager`.
 - `pfmsoft-eve-sd` 0.6.1 or newer provides EVE static data client/storage APIs and
-  settings-driven constructors. Eve-link declares it as a dependency; composing its
-  settings and mounting its CLI remain planned integration work.
+  settings-driven constructors; its settings and reusable CLI are composed under
+  eve-link without implicitly opening SDE storage.
 - `httpx2` supplies the HTTP client used by schema and request operations.
 - Pydantic and pydantic-settings are not direct eve-link dependencies. Pydantic may
   remain transitively available through the Typer dependency.
@@ -120,11 +126,13 @@ https://github.com/DonalChilde/pfmsoft-eve-link
 - `pytest`, `pytest-cov`, `ruff`, `mkdocstrings-python`, and `zensical` provide the
   development, test, lint, and documentation toolchain.
 
-Runtime data is rooted in the application directory: logs, schema cache, HTTP
-response cache, and rate-limit state. The nested eve-auth configuration selects its
-authorization database. `get_settings()` only resolves settings; standalone CLI
-startup initializes missing configuration and command backends create their own
-runtime stores as needed.
+Runtime data is rooted in the application directory: eve-link logs, schema cache,
+HTTP response cache, rate-limit state, and dedicated `eve_auth_manager/` and
+`eve_sd/` child directories. `get_settings()` resolves settings without creating
+files; `initialize_settings()` initializes each application's configuration and
+logging through its owner without creating auth or SDE databases. Standalone CLI
+startup uses the same composed settings snapshot, while child commands remain
+responsible for opening or initializing their selected storage.
 
 ## Project-Specific Commands
 

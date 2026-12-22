@@ -1,10 +1,11 @@
-"""Tests for the rewrite's configuration reset command."""
+"""Tests for eve-link configuration reset commands."""
 
 from pathlib import Path
 from typing import Annotated
 
 import pytest
 import typer
+from pfmsoft.eve_auth_manager.settings import EveAuthManagerSettings
 from typer.testing import CliRunner
 
 from pfmsoft.eve_link.cli.config import app as config_app
@@ -32,6 +33,12 @@ def test_reset_force_backs_up_malformed_config(tmp_path: Path) -> None:
     app_dir.mkdir()
     config = app_dir / "config.toml"
     config.write_text("invalid = [", encoding="utf-8")
+    auth_config = app_dir / "eve_auth_manager" / "config.toml"
+    auth_config.parent.mkdir()
+    auth_config.write_text("auth config", encoding="utf-8")
+    sd_config = app_dir / "eve_sd" / "config.toml"
+    sd_config.parent.mkdir()
+    sd_config.write_text("sd config", encoding="utf-8")
 
     result = runner.invoke(
         app, ["--application-directory", str(app_dir), "config", "reset", "--force"]
@@ -47,7 +54,11 @@ def test_reset_force_backs_up_malformed_config(tmp_path: Path) -> None:
         "config.toml",
         ".config.toml.lock",
         backups[0].name,
+        "eve_auth_manager",
+        "eve_sd",
     }
+    assert auth_config.read_text(encoding="utf-8") == "auth config"
+    assert sd_config.read_text(encoding="utf-8") == "sd config"
 
 
 @pytest.mark.parametrize(("answer", "expected_code"), [("n\n", 1), ("y\n", 0)])
@@ -75,12 +86,12 @@ def test_reset_reports_failure_on_stderr(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A backup or reset failure is an error, not a success-shaped response."""
-    from pfmsoft.eve_link import configuration
+    from pfmsoft.eve_link.cli import config as config_module
 
     def fail_reset(_directory: str | Path | None = None) -> Path | None:
         raise OSError("backup failed")
 
-    monkeypatch.setattr(configuration, "reset_configuration", fail_reset)
+    monkeypatch.setattr(config_module, "reset_configuration", fail_reset)
     result = runner.invoke(
         app, ["--application-directory", str(tmp_path), "config", "reset", "--force"]
     )
@@ -124,8 +135,8 @@ def test_reset_rejects_empty_directory_without_fallback(
     assert not (tmp_path / "config.toml").exists()
 
 
-def test_init_creates_eve_link_and_nested_eve_auth_config(tmp_path: Path) -> None:
-    """Config init initializes both owned configuration locations."""
+def test_init_creates_all_owned_application_configs(tmp_path: Path) -> None:
+    """Config init delegates initialization to eve-auth and eve-sd."""
     app_dir = tmp_path / "app"
 
     result = runner.invoke(
@@ -136,8 +147,49 @@ def test_init_creates_eve_link_and_nested_eve_auth_config(tmp_path: Path) -> Non
     assert (app_dir / "config.toml").is_file()
     eve_auth_dir = app_dir / "eve_auth_manager"
     assert (eve_auth_dir / "config.toml").is_file()
+    eve_sd_dir = app_dir / "eve_sd"
+    assert (eve_sd_dir / "config.toml").is_file()
     assert str(app_dir / "config.toml") in result.stdout
     assert str(eve_auth_dir / "config.toml") in result.stdout
+    assert str(eve_sd_dir / "config.toml") in result.stdout
+
+
+def test_reset_delegates_only_explicit_child_resets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Child reset APIs run only when their respective options are supplied."""
+    from pfmsoft.eve_link.cli import config as config_module
+
+    app_dir = tmp_path / "app"
+    calls: list[tuple[str, Path]] = []
+
+    def reset_auth(settings: EveAuthManagerSettings) -> None:
+        calls.append(("auth", settings.application_directory))
+
+    def reset_sd(directory: Path) -> None:
+        calls.append(("sd", directory))
+
+    monkeypatch.setattr(config_module, "reset_eve_auth_config", reset_auth)
+    monkeypatch.setattr(config_module, "reset_eve_sd_config", reset_sd)
+
+    result = runner.invoke(
+        app,
+        [
+            "--application-directory",
+            str(app_dir),
+            "config",
+            "reset",
+            "--force",
+            "--eve-auth",
+            "--eve-sd",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert calls == [
+        ("auth", app_dir / "eve_auth_manager"),
+        ("sd", app_dir / "eve_sd"),
+    ]
 
 
 def test_standalone_reset_bypasses_legacy_initialization(
@@ -151,14 +203,10 @@ def test_standalone_reset_bypasses_legacy_initialization(
     config = app_dir / "config.toml"
     config.write_text("invalid = [", encoding="utf-8")
 
-    def unexpected_settings(_application_directory: str | Path | None = None) -> object:
+    def unexpected_settings(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("legacy settings initialization ran")
 
-    monkeypatch.setattr(
-        main_typer,
-        "initialize_nested_configuration",
-        unexpected_settings,
-    )
+    monkeypatch.setattr(main_typer, "initialize_settings", unexpected_settings)
     result = runner.invoke(
         standalone_app,
         ["--application-directory", str(app_dir), "config", "reset", "--force"],

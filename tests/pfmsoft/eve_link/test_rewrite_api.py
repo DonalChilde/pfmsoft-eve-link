@@ -13,11 +13,6 @@ import pytest
 
 from pfmsoft.eve_link import api
 from pfmsoft.eve_link.api import EveLink, RequestBatchInput
-from pfmsoft.eve_link.configuration import (
-    EveLinkSettings,
-    LoggingSettings,
-    SchedulerSettings,
-)
 from pfmsoft.eve_link.errors import EveLinkJobError
 from pfmsoft.eve_link.http import CachedHttpResponse, DiskCacheBackend, HttpBackendError
 from pfmsoft.eve_link.models import (
@@ -50,6 +45,7 @@ from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
 from pfmsoft.eve_link.schema.operation_index import build_operation_index
 from pfmsoft.eve_link.schema_provider import SchemaProvider
 from pfmsoft.eve_link.schema_selection import SchemaSelection
+from tests.pfmsoft.eve_link.settings_helpers import make_settings
 
 
 class _FakeTransport:
@@ -263,14 +259,14 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
 
     async def scenario() -> None:
         transport = _FakeTransport()
-        settings = EveLinkSettings(
+        settings = make_settings(
             application_directory=tmp_path,
-            scheduler=SchedulerSettings(max_in_flight=2, starts_per_minute=30),
-            logging=LoggingSettings(level="INFO"),
+            max_in_flight=2,
+            starts_per_minute=30,
+            log_level="INFO",
         )
         eve_link = EveLink(settings=settings, transport=transport)
 
-        settings.scheduler.max_in_flight = 99
         job = eve_link.run(EsiRequest(operation_id="GetStatus"))
         assert job.progress.state == "running"
         results = [result async for result in job.results()]
@@ -278,7 +274,8 @@ def test_run_accepts_request_and_records_effective_settings_snapshot(
         assert len(results) == 1
         assert results[0].input_index == 0
         assert isinstance(results[0].result, EsiSuccess)
-        assert eve_link.settings.scheduler.max_in_flight == 2
+        assert eve_link.settings.max_in_flight == 2
+        assert eve_link.settings is not settings
         assert transport.requests[0].url.endswith("/GetStatus")
         assert job.progress.accepted == 1
         assert job.progress.completed == 1
@@ -297,10 +294,11 @@ def test_job_progress_elapsed_time_stops_at_completion(
         now = 100.0
         monkeypatch.setattr(api, "monotonic", lambda: now)
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
         )
@@ -320,10 +318,11 @@ def test_job_progress_reports_known_totals(tmp_path: Path, method: str) -> None:
 
     async def scenario() -> None:
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
         )
@@ -362,10 +361,11 @@ def test_get_retries_once_after_transient_5xx(tmp_path: Path) -> None:
 
         transport = RecoveringTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
         )
@@ -407,10 +407,11 @@ def test_rate_limit_release_failure_does_not_retry_received_request(
 
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=FailingRelease(),
@@ -444,10 +445,11 @@ def test_rate_limit_reservation_failure_does_not_send(
 
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=FailingReserve(),
@@ -476,10 +478,11 @@ def test_redirect_processing_failure_is_not_retried(tmp_path: Path) -> None:
 
         transport = RedirectTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
         )
@@ -527,10 +530,11 @@ def test_rate_limit_cooldown_survives_reservation_release_failure(
         rate_limit = FailingRelease()
         transport = LimitedTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=rate_limit,
@@ -567,10 +571,11 @@ def test_malformed_rate_limited_response_still_persists_cooldown(
         transport = InvalidBodyTransport()
         rate_limit = _FakeRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=rate_limit,
@@ -608,10 +613,11 @@ def test_authenticated_malformed_429_uses_authenticated_cooldown_bucket(
         rate_limit = _FakeRateLimit()
         auth = _FakeAuth()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             auth=auth,
@@ -665,10 +671,11 @@ def test_generic_authenticated_429_preserves_character_bucket(tmp_path: Path) ->
         transport = LimitedTransport()
         rate_limit = _FakeRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             auth=GenericAuth(),
@@ -703,10 +710,11 @@ def test_420_and_429_never_retry(tmp_path: Path) -> None:
 
         transport = LimitedTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=_FakeRateLimit(),
@@ -746,10 +754,11 @@ def test_monolith_520_never_retries_and_persists_cooldown(tmp_path: Path) -> Non
         rate_limit = _FakeRateLimit()
         transport = LimitedTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=rate_limit,
@@ -781,10 +790,11 @@ def test_429_without_retry_after_uses_one_minute_fallback(tmp_path: Path) -> Non
 
         rate_limit = _FakeRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=LimitedTransport(),
             rate_limit=rate_limit,
@@ -819,10 +829,11 @@ def test_429_and_420_do_not_consume_retry_budget(tmp_path: Path) -> None:
 
         transport = LimitedTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=_FakeRateLimit(),
@@ -863,10 +874,11 @@ def test_first_429_result_has_warning_and_repeated_counts_aggregate(
                 )
 
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=RateLimitedTransport(),
             rate_limit=_FakeRateLimit(),
@@ -907,10 +919,11 @@ def test_run_429_sets_retry_cooldown(tmp_path: Path) -> None:
         transport = RateLimitedTransport()
         rate_limit = _FakeRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=rate_limit,
@@ -950,10 +963,11 @@ def test_429_applies_cooldown_to_learned_group_and_route(tmp_path: Path) -> None
 
         rate_limit = _FakeRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=LimitedTransport(),
             rate_limit=rate_limit,
@@ -989,10 +1003,11 @@ def test_run_420_requires_error_limit_reset(tmp_path: Path) -> None:
                 )
 
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=LimitedTransport(),
             rate_limit=_FakeRateLimit(),
@@ -1026,10 +1041,11 @@ def test_420_reset_blocks_other_routes_in_shared_state(tmp_path: Path) -> None:
                 )
 
         transport = LimitedTransport()
-        settings = EveLinkSettings(
+        settings = make_settings(
             application_directory=tmp_path,
-            scheduler=SchedulerSettings(),
-            logging=LoggingSettings(),
+            max_in_flight=10,
+            starts_per_minute=600,
+            log_level="INFO",
         )
         first_state = PersistentRateLimitState(directory=tmp_path / "rate")
         second_state = PersistentRateLimitState(directory=tmp_path / "rate")
@@ -1063,10 +1079,11 @@ def test_fresh_cache_hit_bypasses_global_error_cooldown(tmp_path: Path) -> None:
         transport = _FakeTransport()
         state = PersistentRateLimitState(directory=tmp_path / "rate")
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             cache=_MemoryCache(),
@@ -1111,10 +1128,11 @@ def test_job_progress_aggregates_429_and_420(tmp_path: Path) -> None:
 
         transport = StatusTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=_FakeRateLimit(),
@@ -1149,10 +1167,11 @@ def test_run_cooldown_blocks_network_send(tmp_path: Path) -> None:
 
         rate_limit.remaining_cooldown = cooldown
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=rate_limit,
@@ -1175,10 +1194,11 @@ def test_run_reserves_and_releases_rate_limit(tmp_path: Path) -> None:
         transport = _FakeTransport()
         rate_limit = _FakeRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=rate_limit,
@@ -1209,10 +1229,11 @@ def test_facade_paces_repeated_request_starts(tmp_path: Path) -> None:
 
         transport = RecordingTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(max_in_flight=1, starts_per_minute=600),
-                logging=LoggingSettings(),
+                max_in_flight=1,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
         )
@@ -1250,10 +1271,11 @@ def test_reservation_deadline_expires_before_send(tmp_path: Path) -> None:
         transport = _FakeTransport()
         rate_limit = ExpiringRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=rate_limit,
@@ -1294,10 +1316,11 @@ def test_network_deadline_keeps_uncertain_reservations(tmp_path: Path) -> None:
         transport = SlowTransport()
         rate_limit = ExpiringRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=rate_limit,
@@ -1337,10 +1360,11 @@ def test_facade_bounds_in_flight_requests_across_jobs(tmp_path: Path) -> None:
 
         transport = BlockingTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(max_in_flight=2, starts_per_minute=6000),
-                logging=LoggingSettings(),
+                max_in_flight=2,
+                starts_per_minute=6000,
+                log_level="INFO",
             ),
             transport=transport,
         )
@@ -1385,10 +1409,11 @@ def test_single_batch_executes_independent_requests_concurrently(
 
         transport = BlockingTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(max_in_flight=2, starts_per_minute=6000),
-                logging=LoggingSettings(),
+                max_in_flight=2,
+                starts_per_minute=6000,
+                log_level="INFO",
             ),
             transport=transport,
         )
@@ -1438,10 +1463,11 @@ def test_async_stream_uses_bounded_concurrent_lookahead(tmp_path: Path) -> None:
 
         transport = BlockingTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(max_in_flight=2, starts_per_minute=6000),
-                logging=LoggingSettings(),
+                max_in_flight=2,
+                starts_per_minute=6000,
+                log_level="INFO",
             ),
             transport=transport,
         )
@@ -1476,10 +1502,11 @@ def test_cancel_during_start_pacing_releases_unsent_reservation(
         transport = _FakeTransport()
         rate_limit = Reservations()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(max_in_flight=1, starts_per_minute=1),
-                logging=LoggingSettings(),
+                max_in_flight=1,
+                starts_per_minute=1,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=rate_limit,
@@ -1521,10 +1548,11 @@ def test_temporary_capacity_waits_until_next_available_deadline(tmp_path: Path) 
 
         rate_limit = CapacityRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             rate_limit=rate_limit,
@@ -1557,10 +1585,11 @@ def test_capacity_wait_is_cancellable_before_any_send(tmp_path: Path) -> None:
 
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=CapacityRateLimit(),
@@ -1609,10 +1638,11 @@ def test_schema_rate_limit_configures_group_admission(tmp_path: Path) -> None:
     async def scenario() -> None:
         rate_limit = _FakeRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             rate_limit=rate_limit,
@@ -1674,10 +1704,11 @@ def test_conflicting_schema_and_observed_groups_are_both_reserved(
 
         rate_limit = ConflictRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             rate_limit=rate_limit,
@@ -1743,10 +1774,11 @@ def test_response_remaining_only_updates_observed_group(tmp_path: Path) -> None:
 
         rate_limit = ConflictRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=ObservedTransport(),
             rate_limit=rate_limit,
@@ -1823,10 +1855,11 @@ def test_matching_response_retires_stale_route_group(tmp_path: Path) -> None:
 
         rate_limit = ConfirmingRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=MatchingTransport(),
             rate_limit=rate_limit,
@@ -1873,10 +1906,11 @@ def test_authenticated_rate_limit_identity_includes_credential(
     async def scenario() -> None:
         rate_limit = _FakeRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             auth=_FakeAuth(),
@@ -1920,10 +1954,11 @@ def test_response_rate_limit_headers_are_reconciled(tmp_path: Path) -> None:
 
         rate_limit = _FakeRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=HeaderTransport(),
             rate_limit=rate_limit,
@@ -1959,10 +1994,11 @@ def test_invalid_rate_limit_headers_are_reported(
                 )
 
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=HeaderTransport(),
             rate_limit=_FakeRateLimit(),
@@ -2001,10 +2037,11 @@ def test_response_headers_enable_group_for_later_requests(tmp_path: Path) -> Non
         state = PersistentRateLimitState(directory=tmp_path / "rate")
         transport = LearnedTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=state,
@@ -2046,10 +2083,11 @@ def test_evelink_schema_clear_accepts_exact_date(tmp_path: Path) -> None:
             }
         )
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_SchemaTransport(),
             schema_provider=provider,
@@ -2098,10 +2136,11 @@ def test_evelink_schema_export_formats(tmp_path: Path) -> None:
             }
         )
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             schema_provider=provider,
@@ -2164,10 +2203,11 @@ def test_evelink_schema_doc_and_changelog(tmp_path: Path) -> None:
         assert isinstance(manager, SchemaCacheManager)
         manager.save_changelog({})
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_SchemaTransport(),
             schema_provider=provider,
@@ -2188,10 +2228,11 @@ def test_close_preserves_undelivered_results_until_explicit_close(
 
     async def scenario() -> None:
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
         )
@@ -2218,10 +2259,11 @@ def test_cancel_progress_counts_unfinished_accepted_requests(tmp_path: Path) -> 
 
     async def scenario() -> None:
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
         )
@@ -2246,10 +2288,11 @@ def test_job_result_queue_is_bounded_and_resumes_after_drain(tmp_path: Path) -> 
     async def scenario() -> None:
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             result_queue_size=1,
@@ -2278,10 +2321,11 @@ def test_close_does_not_deadlock_when_result_queue_is_full(tmp_path: Path) -> No
 
     async def scenario() -> None:
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             result_queue_size=1,
@@ -2314,10 +2358,11 @@ def test_cancel_preserves_completed_results_under_backpressure(
     async def scenario() -> None:
         second_finished = asyncio.Event()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             result_queue_size=1,
@@ -2362,10 +2407,11 @@ def test_cancel_preserves_inflight_cancellation_result(
     async def scenario() -> None:
         started = asyncio.Event()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             result_queue_size=1,
@@ -2417,10 +2463,11 @@ def test_progress_preserves_failed_count_on_cancellation(
     async def scenario() -> None:
         started = asyncio.Event()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
         )
@@ -2496,10 +2543,11 @@ def test_cancel_after_send_retains_reservation_and_marks_mutation_unknown(
         transport = BlockingTransport()
         rate_limit = _FakeRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             rate_limit=rate_limit,
@@ -2555,10 +2603,11 @@ def test_cancel_before_send_does_not_inherit_prior_unknown_outcome(
             }
         )
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=FailingTransport(),
             rate_limit=RateLimit(),
@@ -2585,10 +2634,11 @@ def test_cancelled_result_redacts_submitted_authorization(
     async def scenario() -> None:
         started = asyncio.Event()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
         )
@@ -2628,10 +2678,11 @@ def test_close_wakes_waiting_result_consumer(
     async def scenario() -> None:
         started = asyncio.Event()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
         )
@@ -2665,10 +2716,11 @@ def test_cancel_before_job_starts_has_a_terminated_stream(
 
     async def scenario() -> None:
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
         )
@@ -2693,10 +2745,11 @@ def test_job_failure_is_visible_with_full_result_queue(
     async def scenario() -> None:
         failed = asyncio.Event()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             result_queue_size=1,
@@ -2738,10 +2791,11 @@ def test_facade_close_preserves_open_job_results(
         started = asyncio.Event()
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             transport_owned=True,
@@ -2800,10 +2854,11 @@ def test_evelink_schema_list_check_and_refresh(tmp_path: Path) -> None:
             }
         )
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_SchemaTransport(),
             schema_provider=provider,
@@ -2841,10 +2896,11 @@ def test_evelink_schema_export_rejects_missing_date(tmp_path: Path) -> None:
             }
         )
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_SchemaTransport(),
             schema_provider=provider,
@@ -2880,10 +2936,11 @@ def test_validate_streams_valid_and_invalid_results_without_transport(
         index = build_operation_index(schema)
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             schema_index=index,
@@ -2933,10 +2990,11 @@ def test_validate_accepts_async_stream_and_mixed_dates(tmp_path: Path) -> None:
         )
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             schema_selection=selection,
@@ -2979,10 +3037,11 @@ def test_jobs_accept_decoded_records_with_recoverable_errors(
         )
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             schema_index=index,
@@ -3037,10 +3096,11 @@ def test_authorized_run_adds_bearer_header_without_result_token(tmp_path: Path) 
         transport = _FakeTransport()
         auth = _FakeAuth("secret-token")
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             auth=auth,
@@ -3075,10 +3135,11 @@ def test_authorized_run_requires_backend(tmp_path: Path) -> None:
     async def scenario() -> None:
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
         )
@@ -3110,10 +3171,11 @@ def test_authorized_requests_do_not_share_public_or_other_character_cache(
         cache = _MemoryCache()
         auth = _FakeAuth()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             auth=auth,
@@ -3154,10 +3216,11 @@ def test_authorized_get_reuses_only_its_partitioned_cache_entry(tmp_path: Path) 
         cache = _MemoryCache()
         auth = _FakeAuth()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             auth=auth,
@@ -3205,10 +3268,11 @@ def test_revoked_authorization_does_not_receive_protected_cache_hit(
         cache = _MemoryCache()
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             auth=auth,
@@ -3276,10 +3340,11 @@ def test_authorized_backend_failures_do_not_expose_tokens(
             }
         )
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=FailingTransport(),
             auth=FailingAuth(),
@@ -3320,10 +3385,11 @@ def test_authorized_server_error_is_returned_after_token_redaction(
                 )
 
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=ErrorTransport(),
             auth=_FakeAuth("secret-token"),
@@ -3369,10 +3435,11 @@ def test_invalid_authorization_header_is_redacted_from_results(
         )
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             schema_index=index,
@@ -3412,10 +3479,11 @@ def test_state_changes_require_invalidation_capable_cache(tmp_path: Path) -> Non
             }
         )
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             cache=cache,
@@ -3468,10 +3536,11 @@ def test_invalidation_failure_preserves_success_status_and_unknown_outcome(
         )
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             schema_index=index,
@@ -3521,10 +3590,11 @@ def test_state_change_transport_failure_retains_outcome_information(
         )
         transport = FailingTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             schema_index=index,
@@ -3586,10 +3656,11 @@ def test_state_change_invalidates_cached_target_after_received_response(
         transport = MutatingTransport()
         cache = DiskCacheBackend(directory=tmp_path / "response-cache")
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             schema_index=index,
@@ -3661,10 +3732,11 @@ def test_concurrent_mutation_prevents_old_fetch_publication(tmp_path: Path) -> N
         transport = RacingTransport()
         cache = DiskCacheBackend(directory=tmp_path / "cache-race")
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             schema_index=index,
@@ -3724,10 +3796,11 @@ def test_mutation_invalidates_only_matching_query_target(tmp_path: Path) -> None
         transport = _FakeTransport()
         cache = DiskCacheBackend(directory=tmp_path / "query-cache")
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             schema_index=index,
@@ -3785,10 +3858,11 @@ def test_unsuccessful_http_responses_are_not_cached_as_success(
         transport = ErrorTransport()
         cache = _MemoryCache()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             cache=cache,
@@ -3823,10 +3897,11 @@ def test_bodyless_204_response_is_not_cached(tmp_path: Path) -> None:
         transport = NoContentTransport()
         cache = _MemoryCache()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             cache=cache,
@@ -3866,10 +3941,11 @@ def test_facade_does_not_cache_noncacheable_responses(
         transport = NoCacheTransport()
         cache = _MemoryCache()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             cache=cache,
@@ -3907,10 +3983,11 @@ def test_vary_star_response_is_not_cached(tmp_path: Path) -> None:
         transport = VaryStarTransport()
         cache = DiskCacheBackend(directory=tmp_path / "vary-star")
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             cache=cache,
@@ -3957,10 +4034,11 @@ def test_facade_does_not_reuse_stale_cached_response(
 
         transport = StaleTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             cache=_MemoryCache(),
@@ -4012,10 +4090,11 @@ def test_facade_revalidates_stale_response_without_losing_body(tmp_path: Path) -
         cache = DiskCacheBackend(directory=tmp_path / "conditional")
         transport = ConditionalTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             cache=cache,
@@ -4073,10 +4152,11 @@ def test_authenticated_revalidation_preserves_conditional_headers(
 
         transport = ConditionalTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             cache=DiskCacheBackend(directory=tmp_path / "authenticated-conditional"),
@@ -4119,10 +4199,11 @@ def test_unexpected_304_is_retried_without_validators(tmp_path: Path) -> None:
         cache = DiskCacheBackend(directory=tmp_path / "unexpected-304")
         transport = Unexpected304()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             cache=cache,
@@ -4176,10 +4257,11 @@ def test_conditional_response_cannot_replace_newer_cache_version(
         cache = DiskCacheBackend(directory=tmp_path / "conditional-race")
         transport = ConditionalRace()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             cache=cache,
@@ -4229,10 +4311,11 @@ def test_revalidation_no_store_discards_old_entry(tmp_path: Path) -> None:
         cache = DiskCacheBackend(directory=tmp_path / "no-store-304")
         transport = NoStore304()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             cache=cache,
@@ -4273,10 +4356,11 @@ def test_paginated_cache_refresh_does_not_use_page_one_validator(
         paginator = ChangingPaginator()
         cache = DiskCacheBackend(directory=tmp_path / "paged")
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             paginator=paginator,
@@ -4319,10 +4403,11 @@ def test_paginated_esi_vary_headers_are_cacheable(tmp_path: Path) -> None:
         paginator = MarketTypesPaginator()
         cache = DiskCacheBackend(directory=tmp_path / "market-types")
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             paginator=paginator,
@@ -4368,10 +4453,11 @@ def test_facade_discards_stale_entry_after_uncacheable_replacement(
         transport = ReplacementTransport()
         cache = _MemoryCache()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             cache=cache,
@@ -4407,10 +4493,11 @@ def test_authorized_http_failure_does_not_expose_token_in_server_body(
                 )
 
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=ErrorTransport(),
             auth=_FakeAuth("secret-token"),
@@ -4434,10 +4521,11 @@ def test_cancelled_job_has_cancelled_progress_and_failure(tmp_path: Path) -> Non
     async def scenario() -> None:
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
         )
@@ -4460,10 +4548,11 @@ def test_job_rejects_concurrent_result_consumers(tmp_path: Path) -> None:
 
     async def scenario() -> None:
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
         )
@@ -4485,10 +4574,11 @@ def test_job_close_discards_remaining_results(tmp_path: Path) -> None:
 
     async def scenario() -> None:
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
         )
@@ -4507,10 +4597,11 @@ def test_facade_does_not_retain_finished_jobs(tmp_path: Path, operation: str) ->
 
     async def scenario() -> None:
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
         )
@@ -4544,10 +4635,11 @@ def test_cancel_waits_for_failed_cache_write_and_reports_failure(
             directory=tmp_path / "cache", serializer=fail_serialization
         )
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             cache=cache,
@@ -4594,10 +4686,11 @@ def test_mixed_schema_selectors_pin_each_request(tmp_path: Path) -> None:
             loader=schema,
         )
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             schema_selection=selection,
@@ -4652,10 +4745,11 @@ def test_job_pins_latest_schema_before_reading_input(
         new_selection = SchemaSelection(available_dates=("2026-12-10",), loader=schema)
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             schema_selection=old_selection,
@@ -4707,10 +4801,11 @@ def test_job_initializes_configured_schema_provider(
         )
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             schema_provider=provider,
@@ -4748,10 +4843,11 @@ def test_facade_initializes_schemas_from_provider(tmp_path: Path) -> None:
             }
         )
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             schema_provider=provider,
@@ -4785,10 +4881,11 @@ def test_facade_does_not_refresh_after_schema_storage_failure(
         monkeypatch.setattr(provider, "initialize", fail_initialize)
         monkeypatch.setattr(provider, "refresh", unexpected_refresh)
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             schema_provider=provider,
@@ -4824,10 +4921,11 @@ def test_schema_initialization_is_shared_between_waiters(
 
         monkeypatch.setattr(provider, "initialize", initialize)
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             schema_provider=provider,
@@ -4883,10 +4981,11 @@ def test_schema_refresh_uses_facade_request_scheduler(tmp_path: Path) -> None:
 
         transport = RecordingTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(max_in_flight=2, starts_per_minute=600),
-                logging=LoggingSettings(),
+                max_in_flight=2,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             schema_provider=Provider(),
@@ -4923,10 +5022,11 @@ def test_schema_refresh_uses_shared_rate_state(tmp_path: Path) -> None:
 
         rate_limit = _FakeRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             schema_provider=Provider(),
@@ -4971,10 +5071,11 @@ def test_schema_initialization_restarts_after_last_waiter_leaves(
 
         monkeypatch.setattr(provider, "initialize", initialize)
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             schema_provider=provider,
@@ -5021,10 +5122,11 @@ def test_failed_shared_schema_initialization_can_be_retried(
 
         monkeypatch.setattr(provider, "initialize", initialize)
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             schema_provider=provider,
@@ -5066,10 +5168,11 @@ def test_abandoned_initialization_cannot_publish_after_suppressed_cancellation(
 
         monkeypatch.setattr(provider, "initialize", initialize)
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             schema_provider=provider,
@@ -5103,10 +5206,11 @@ def test_schema_initialization_does_not_replace_newer_selection(
 
         monkeypatch.setattr(provider, "initialize", initialize)
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             schema_provider=provider,
@@ -5128,10 +5232,11 @@ def test_run_stream_accepts_async_iterable(tmp_path: Path) -> None:
     async def scenario() -> None:
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
         )
@@ -5157,10 +5262,11 @@ def test_close_rejects_new_jobs_and_closes_created_transport(
     async def scenario() -> None:
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             transport_owned=True,
@@ -5183,10 +5289,11 @@ def test_run_uses_supplied_paginator_and_cache(tmp_path: Path) -> None:
         paginator = _FakePaginator()
         cache = _MemoryCache()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             paginator=paginator,
@@ -5249,10 +5356,11 @@ def test_cache_check_reports_fresh_and_expired_entries(
         )
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             cache=cache,
@@ -5317,10 +5425,11 @@ def test_cache_check_reports_structurally_uncacheable_requests(
         transport = _FakeTransport()
         cache = _MemoryCache()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             cache=cache,
@@ -5359,10 +5468,11 @@ def test_cache_check_reports_not_cached(tmp_path: Path) -> None:
     async def scenario() -> None:
         result = await anext(
             EveLink(
-                settings=EveLinkSettings(
+                settings=make_settings(
                     application_directory=tmp_path,
-                    scheduler=SchedulerSettings(),
-                    logging=LoggingSettings(),
+                    max_in_flight=10,
+                    starts_per_minute=600,
+                    log_level="INFO",
                 ),
                 transport=_FakeTransport(),
                 cache=_MemoryCache(),
@@ -5402,10 +5512,11 @@ def test_cache_check_returns_validation_failures_without_inspecting_cache(
         cache = _MemoryCache()
         result = await anext(
             EveLink(
-                settings=EveLinkSettings(
+                settings=make_settings(
                     application_directory=tmp_path,
-                    scheduler=SchedulerSettings(),
-                    logging=LoggingSettings(),
+                    max_in_flight=10,
+                    starts_per_minute=600,
+                    log_level="INFO",
                 ),
                 transport=transport,
                 cache=cache,
@@ -5465,10 +5576,11 @@ def test_cache_check_uses_authenticated_partition_without_refreshing_token(
         )
         result = await anext(
             EveLink(
-                settings=EveLinkSettings(
+                settings=make_settings(
                     application_directory=tmp_path,
-                    scheduler=SchedulerSettings(),
-                    logging=LoggingSettings(),
+                    max_in_flight=10,
+                    starts_per_minute=600,
+                    log_level="INFO",
                 ),
                 transport=_FakeTransport(),
                 cache=cache,
@@ -5523,10 +5635,11 @@ def test_facade_dispatches_only_declared_paginated_operations(
         transport = _FakeTransport()
         paginator = _FakePaginator()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             schema_index=index,
@@ -5614,10 +5727,11 @@ def test_facade_runs_single_cursor_and_from_id_requests_without_cache(
         transport = _FakeTransport()
         cache = _MemoryCache()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             cache=cache,
@@ -5656,10 +5770,11 @@ def test_pagination_failure_is_request_failure(tmp_path: Path) -> None:
 
         rate_limit = _FakeRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=_FakeTransport(),
             paginator=FailingPaginator(),
@@ -5725,10 +5840,11 @@ def test_paginated_page_reservations_preserve_transport_and_cancellation(
         page_transport = PageTransport()
         rate_limit = _FakeRateLimit()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             schema_index=index,
@@ -5789,10 +5905,11 @@ def test_run_validates_against_schema_index_and_uses_runtime_url(
         index = build_operation_index(schema)
         transport = _FakeTransport()
         eve_link = EveLink(
-            settings=EveLinkSettings(
+            settings=make_settings(
                 application_directory=tmp_path,
-                scheduler=SchedulerSettings(),
-                logging=LoggingSettings(),
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
             ),
             transport=transport,
             schema_index=index,

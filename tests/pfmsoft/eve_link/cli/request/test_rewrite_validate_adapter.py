@@ -1,4 +1,4 @@
-"""Tests for rewrite validate CLI adapter."""
+"""Tests for the EveLink validate command adapter."""
 
 import asyncio
 import json
@@ -9,13 +9,8 @@ import pytest
 from typer.testing import CliRunner
 
 import pfmsoft.eve_link.cli.request.validate as validate_command
+from pfmsoft.eve_link import factory
 from pfmsoft.eve_link.cli.request.validate import app
-from pfmsoft.eve_link.configuration import (
-    SETTINGS_KEY,
-    EveLinkSettings,
-    LoggingSettings,
-    SchedulerSettings,
-)
 from pfmsoft.eve_link.json_input import JsonDocumentEvent, JsonDocumentStart
 from pfmsoft.eve_link.models import EsiResult
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
@@ -25,6 +20,8 @@ from pfmsoft.eve_link.request_decoding import (
     decode_request_record,
 )
 from pfmsoft.eve_link.schema_provider import SchemaProvider
+from pfmsoft.eve_link.settings import SETTINGS_KEY, EveLinkSettings
+from tests.pfmsoft.eve_link.settings_helpers import make_settings
 
 runner = CliRunner()
 
@@ -49,11 +46,7 @@ def test_validate_uses_supplied_schema_and_public_facade(tmp_path: Path) -> None
         ),
         encoding="utf-8",
     )
-    settings = EveLinkSettings(
-        application_directory=tmp_path,
-        scheduler=SchedulerSettings(),
-        logging=LoggingSettings(),
-    )
+    settings = make_settings(application_directory=tmp_path)
     result = runner.invoke(
         app,
         ["--quiet", "--input-format", "json", "--schema", str(schema)],
@@ -155,10 +148,11 @@ def test_validate_initializes_missing_schema_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """First use fetches schema metadata before validating any requests."""
-    settings = EveLinkSettings(
+    settings = make_settings(
         application_directory=tmp_path,
-        scheduler=SchedulerSettings(),
-        logging=LoggingSettings(),
+        max_in_flight=10,
+        starts_per_minute=600,
+        log_level="INFO",
     )
     calls: list[str] = []
     closed = False
@@ -193,7 +187,7 @@ def test_validate_initializes_missing_schema_cache(
     def transport_factory(**kwargs: object) -> Transport:
         return Transport()
 
-    monkeypatch.setattr(validate_command, "HttpTransportAdapter", transport_factory)
+    monkeypatch.setattr(factory, "HttpTransportAdapter", transport_factory)
     result = runner.invoke(
         app,
         ["--quiet", "--input-format", "json"],

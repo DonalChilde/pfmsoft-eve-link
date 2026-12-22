@@ -10,7 +10,7 @@ from typing import TextIO, cast
 
 import typer
 
-from pfmsoft.eve_link.configuration import SETTINGS_KEY, EveLinkSettings
+from pfmsoft.eve_link.settings import SETTINGS_KEY, EveLinkSettings
 
 
 def check_output_destination(

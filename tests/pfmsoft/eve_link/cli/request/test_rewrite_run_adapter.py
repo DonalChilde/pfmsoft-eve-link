@@ -1,4 +1,4 @@
-"""Tests for legacy run command adapted to the EveLink public facade."""
+"""Tests for the EveLink run command adapter."""
 
 import asyncio
 import importlib
@@ -8,6 +8,7 @@ import subprocess
 import sys
 import textwrap
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -15,15 +16,13 @@ from typing import Protocol, cast
 
 import pytest
 import typer
-from pfmsoft.eve_auth_manager.settings import (
-    SETTINGS_KEY as AUTH_MANAGER_SETTINGS_KEY,
-)
 from pfmsoft.eve_auth_manager.settings import EveAuthManagerSettings
 from rich.console import Console
 from rich.progress import Progress, TaskID
 from typer.testing import CliRunner
 
 import pfmsoft.eve_link.cli.request.run as run_command
+from pfmsoft.eve_link import factory
 from pfmsoft.eve_link.api import (
     EveLink,
     EveLinkJob,
@@ -32,7 +31,6 @@ from pfmsoft.eve_link.api import (
 )
 from pfmsoft.eve_link.cli.request.run import app
 from pfmsoft.eve_link.cli.request.validate import app as validate_app
-from pfmsoft.eve_link.configuration import SETTINGS_KEY, EveLinkSettings
 from pfmsoft.eve_link.http import CacheBackendError
 from pfmsoft.eve_link.json_input import JsonDocumentEvent, JsonDocumentStart
 from pfmsoft.eve_link.models import EsiResult, EsiWarning
@@ -44,6 +42,7 @@ from pfmsoft.eve_link.request_decoding import (
     InvalidRequestRecord,
     decode_request_record,
 )
+from pfmsoft.eve_link.settings import SETTINGS_KEY, EveLinkSettings
 
 runner = CliRunner()
 
@@ -85,9 +84,7 @@ def request_services(
     monkeypatch.setattr(
         runner, "invoke", partial(runner.invoke, obj={SETTINGS_KEY: cli_settings})
     )
-    monkeypatch.setattr(
-        run_command, "HttpTransportAdapter", transport_factory, raising=False
-    )
+    monkeypatch.setattr(factory, "HttpTransportAdapter", transport_factory)
     return transport
 
 
@@ -179,7 +176,7 @@ def test_run_reports_response_cache_open_failure(
     def fail_cache(**kwargs: object) -> None:
         raise OSError("cache unavailable")
 
-    monkeypatch.setattr(run_command, "DiskCacheBackend", fail_cache, raising=False)
+    monkeypatch.setattr(factory, "DiskCacheBackend", fail_cache)
     result = runner.invoke(
         app,
         ["--quiet", "--input-format", "json"],
@@ -192,12 +189,12 @@ def test_run_reports_response_cache_open_failure(
     assert request_services.closed
 
 
-def test_fresh_cli_cache_hit_survives_unavailable_rate_state(
+def test_cli_reports_unavailable_rate_state_during_factory_construction(
     paged_schema: Path,
     request_services: _NetworkTransport,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Cache hits do not require rate-state storage, but new sends do."""
+    """CLI composition requires its configured rate-state backend."""
 
     async def send(request: HttpRequest) -> HttpResponse:
         request_services.requests.append(request)
@@ -215,17 +212,17 @@ def test_fresh_cli_cache_hit_survives_unavailable_rate_state(
     def fail_state(**kwargs: object) -> None:
         raise RateLimitStateError("rate state unavailable")
 
-    monkeypatch.setattr(run_command, "PersistentRateLimitState", fail_state)
+    monkeypatch.setattr(factory, "PersistentRateLimitState", fail_state)
     cached = runner.invoke(app, options, input='{"operation_id":"GetStatus"}')
     uncached = runner.invoke(
         app,
         [*options, "--schema", str(paged_schema)],
         input='{"operation_id":"GetOrders"}',
     )
-    assert cached.exit_code == 0, cached.stderr
-    assert json.loads(cached.stdout)["result"]["cache_status"] == "hit"
+    assert cached.exit_code == 1
+    assert "rate state unavailable" in cached.stdout + cached.stderr
     assert uncached.exit_code == 1
-    assert "rate state unavailable" in uncached.stdout
+    assert "rate state unavailable" in uncached.stdout + uncached.stderr
     assert len(request_services.requests) == 1
 
 
@@ -234,9 +231,9 @@ def test_run_reports_cache_write_failure_and_closes_cache(
 ) -> None:
     """A failed cache publication is surfaced and the cache is still closed."""
     closed: list[bool] = []
-    original_close = run_command.DiskCacheBackend.close
+    original_close = factory.DiskCacheBackend.close
 
-    async def close(cache: run_command.DiskCacheBackend) -> None:
+    async def close(cache: factory.DiskCacheBackend) -> None:
         await original_close(cache)
         closed.append(True)
 
@@ -251,8 +248,8 @@ def test_run_reports_cache_write_failure_and_closes_cache(
             headers={"cache-control": "max-age=60"},
         )
 
-    monkeypatch.setattr(run_command.DiskCacheBackend, "close", close)
-    monkeypatch.setattr(run_command.DiskCacheBackend, "set_if_version", fail_write)
+    monkeypatch.setattr(factory.DiskCacheBackend, "close", close)
+    monkeypatch.setattr(factory.DiskCacheBackend, "set_if_version", fail_write)
     monkeypatch.setattr(request_services, "send", send)
     result = runner.invoke(
         app,
@@ -322,11 +319,12 @@ def test_run_uses_auth_manager_settings_without_exposing_token(
         authorization_database_path=tmp_path / "auth" / "credentials.sqlite",
         logging_directory=tmp_path / "auth" / "logs",
     )
+    cli_settings = replace(cli_settings, eve_auth_settings=auth_settings)
     paths: list[Path] = []
 
     class Auth:
-        def __init__(self, *, database_path: Path) -> None:
-            paths.append(database_path)
+        def __init__(self, *, settings: EveAuthManagerSettings) -> None:
+            paths.append(settings.authorization_database_path)
 
         async def lookup_token(
             self, *, credential_name: str, character_id: int
@@ -347,7 +345,7 @@ def test_run_uses_auth_manager_settings_without_exposing_token(
         ) -> bool:
             return True
 
-    monkeypatch.setattr(run_command, "EveAuthManagerAdapter", Auth, raising=False)
+    monkeypatch.setattr(factory, "EveAuthManagerAdapter", Auth)
     result = runner.invoke(
         app,
         ["--quiet", "--input-format", "json"],
@@ -355,7 +353,7 @@ def test_run_uses_auth_manager_settings_without_exposing_token(
             '{"operation_id":"GetStatus","authorization":'
             '{"credential_name":"app","character_id":42}}'
         ),
-        obj={SETTINGS_KEY: cli_settings, AUTH_MANAGER_SETTINGS_KEY: auth_settings},
+        obj={SETTINGS_KEY: cli_settings},
     )
 
     assert result.exit_code == 0, result.stderr
@@ -367,10 +365,10 @@ def test_run_uses_auth_manager_settings_without_exposing_token(
     assert "secret-token" not in result.stderr
 
 
-def test_run_reports_missing_auth_manager_settings(
+def test_run_reports_missing_auth_storage_as_structured_failure(
     request_services: _NetworkTransport,
 ) -> None:
-    """Embedded applications must supply nested settings for authorized requests."""
+    """Missing authorization storage is reported without sending a request."""
     result = runner.invoke(
         app,
         ["--quiet", "--input-format", "json"],
@@ -381,7 +379,9 @@ def test_run_reports_missing_auth_manager_settings(
     )
 
     assert result.exit_code != 0
-    assert "auth" in result.stderr.lower()
+    record = json.loads(result.stdout)
+    assert record["result"]["status"] == "error"
+    assert record["result"]["error"]["code"] == "auth_error"
     assert not request_services.requests
 
 
@@ -466,10 +466,10 @@ def test_paginated_requests_reserve_each_page_attempt(
 ) -> None:
     """Every page, retry, and consistency recheck has its own reservation."""
     reservations: list[str] = []
-    original = run_command.PersistentRateLimitState.reserve
+    original = factory.PersistentRateLimitState.reserve
 
     async def reserve(
-        state: run_command.PersistentRateLimitState, *, bucket: str, cost: int
+        state: factory.PersistentRateLimitState, *, bucket: str, cost: int
     ) -> object:
         reservation = await original(state, bucket=bucket, cost=cost)
         reservations.append(reservation.reservation_id)
@@ -488,7 +488,7 @@ def test_paginated_requests_reserve_each_page_attempt(
             },
         )
 
-    monkeypatch.setattr(run_command.PersistentRateLimitState, "reserve", reserve)
+    monkeypatch.setattr(factory.PersistentRateLimitState, "reserve", reserve)
     monkeypatch.setattr(request_services, "send", send)
 
     def no_delay(start: float, end: float) -> float:
@@ -515,11 +515,11 @@ def test_paginated_request_honors_cooldown_between_pages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A newly published global cooldown prevents the next page from sending."""
-    states: list[run_command.PersistentRateLimitState] = []
-    original = run_command.PersistentRateLimitState.reserve
+    states: list[factory.PersistentRateLimitState] = []
+    original = factory.PersistentRateLimitState.reserve
 
     async def reserve(
-        state: run_command.PersistentRateLimitState, *, bucket: str, cost: int
+        state: factory.PersistentRateLimitState, *, bucket: str, cost: int
     ) -> object:
         reservation = await original(state, bucket=bucket, cost=cost)
         states.append(state)
@@ -540,7 +540,7 @@ def test_paginated_request_honors_cooldown_between_pages(
             },
         )
 
-    monkeypatch.setattr(run_command.PersistentRateLimitState, "reserve", reserve)
+    monkeypatch.setattr(factory.PersistentRateLimitState, "reserve", reserve)
     monkeypatch.setattr(request_services, "send", send)
     result = runner.invoke(
         app,
@@ -736,10 +736,10 @@ def test_run_publishes_completed_results_after_malformed_json(
     assert records_out[0]["result"]["status"] == "success"
 
 
-def test_streamed_json_initializes_authentication_per_record(
+def test_streamed_json_reports_authentication_failure_per_record(
     tmp_path: Path, request_services: _NetworkTransport
 ) -> None:
-    """A later authorization setup failure preserves the preceding result."""
+    """A later authorization failure is preserved as a structured result."""
     destination = tmp_path / "results.json"
     result = runner.invoke(
         app,
@@ -752,9 +752,11 @@ def test_streamed_json_initializes_authentication_per_record(
     )
 
     assert result.exit_code == 1
-    assert "authentication" in result.stderr.lower()
+    records = json.loads(destination.read_text(encoding="utf-8"))
+    assert len(records) == 2
+    auth_record = next(record for record in records if record["input_index"] == 1)
+    assert auth_record["result"]["error"]["code"] == "auth_error"
     assert len(request_services.requests) == 1
-    assert len(json.loads(destination.read_text(encoding="utf-8"))) == 1
 
 
 def test_streamed_authorization_is_initialized_when_needed(
@@ -769,12 +771,15 @@ def test_streamed_authorization_is_initialized_when_needed(
         authorization_database_path=tmp_path / "auth" / "credentials.sqlite",
         logging_directory=tmp_path / "auth" / "logs",
     )
+    cli_settings = replace(cli_settings, eve_auth_settings=auth_settings)
     initialized: list[int] = []
 
     class Auth:
-        def __init__(self, *, database_path: Path) -> None:
+        def __init__(self, *, settings: EveAuthManagerSettings) -> None:
             initialized.append(len(request_services.requests))
-            assert database_path == auth_settings.authorization_database_path
+            assert settings.authorization_database_path == (
+                auth_settings.authorization_database_path
+            )
 
         async def lookup_token(
             self, *, credential_name: str, character_id: int
@@ -794,7 +799,7 @@ def test_streamed_authorization_is_initialized_when_needed(
         ) -> bool:
             return True
 
-    monkeypatch.setattr(run_command, "EveAuthManagerAdapter", Auth)
+    monkeypatch.setattr(factory, "EveAuthManagerAdapter", Auth)
     result = runner.invoke(
         app,
         ["--quiet", "--input-format", "jsonl"],
@@ -803,7 +808,7 @@ def test_streamed_authorization_is_initialized_when_needed(
             '{"operation_id":"GetStatus","authorization":'
             '{"credential_name":"app","character_id":42}}\n'
         ),
-        obj={SETTINGS_KEY: cli_settings, AUTH_MANAGER_SETTINGS_KEY: auth_settings},
+        obj={SETTINGS_KEY: cli_settings},
     )
 
     assert result.exit_code == 0, result.stderr
@@ -817,7 +822,7 @@ def test_streamed_authorization_is_initialized_when_needed(
 def test_streamed_auth_failure_preserves_completed_file(
     tmp_path: Path, request_services: _NetworkTransport
 ) -> None:
-    """Missing authentication settings after a success retain that result."""
+    """Missing authentication storage is preserved as a structured result."""
     destination = tmp_path / "results.json"
     result = runner.invoke(
         app,
@@ -830,9 +835,11 @@ def test_streamed_auth_failure_preserves_completed_file(
     )
 
     assert result.exit_code == 1
-    assert "authentication" in result.stderr.lower()
+    records = json.loads(destination.read_text(encoding="utf-8"))
+    assert len(records) == 2
+    auth_record = next(record for record in records if record["input_index"] == 1)
+    assert auth_record["result"]["error"]["code"] == "auth_error"
     assert len(request_services.requests) == 1
-    assert len(json.loads(destination.read_text(encoding="utf-8"))) == 1
 
 
 @pytest.mark.parametrize("command", [app, validate_app], ids=["run", "validate"])
@@ -1076,7 +1083,7 @@ def test_cli_reports_result_warnings_even_when_quiet(
 ) -> None:
     """Warnings remain in result envelopes and are also reported on stderr."""
     method = "_execute_one" if command is app else "_validate_one"
-    original = cast(_Processor, vars(run_command.EveLink)[method])
+    original = cast(_Processor, vars(EveLink)[method])
 
     async def with_warning(
         eve_link: EveLink,
@@ -1089,7 +1096,7 @@ def test_cli_reports_result_warnings_even_when_quiet(
         result.warnings = [EsiWarning(code="example", message="warning detail")]
         return result
 
-    monkeypatch.setattr(run_command.EveLink, method, with_warning)
+    monkeypatch.setattr(EveLink, method, with_warning)
     result = runner.invoke(
         command,
         ["--quiet", "--input-format", "json"],
@@ -1477,9 +1484,7 @@ def test_sigint_finalizes_cli_output(tmp_path: Path, command: str) -> None:
         from typer.testing import CliRunner
         from pfmsoft.eve_link.api import EveLink
         from pfmsoft.eve_link.cli.request import run, validate
-        from pfmsoft.eve_link.configuration import (
-            SETTINGS_KEY, EveLinkSettings, LoggingSettings, SchedulerSettings,
-        )
+        from pfmsoft.eve_link.settings import SETTINGS_KEY, get_settings
         from pfmsoft.eve_link.protocols import HttpResponse
 
         async def pause():
@@ -1507,14 +1512,12 @@ def test_sigint_finalizes_cli_output(tmp_path: Path, command: str) -> None:
                 await pause()
             return await original_validate(self, submitted, index, job=job)
 
-        run.HttpTransportAdapter = Transport
+        import pfmsoft.eve_link.factory as factory
+
+        factory.HttpTransportAdapter = Transport
         validate.HttpTransportAdapter = Transport
         EveLink._validate_one = validate_one
-        settings = EveLinkSettings(
-            application_directory=Path(sys.argv[2]),
-            logging=LoggingSettings(),
-            scheduler=SchedulerSettings(),
-        )
+        settings = get_settings(Path(sys.argv[2]))
         app = run.app if sys.argv[1] == "run" else validate.app
         result = CliRunner().invoke(
             app,

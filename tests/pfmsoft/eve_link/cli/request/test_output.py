@@ -10,14 +10,10 @@ import pytest
 from pfmsoft.eve_link.api import EveLink
 from pfmsoft.eve_link.blocking import BlockingOperationCancelled
 from pfmsoft.eve_link.cli.request import output
-from pfmsoft.eve_link.configuration import (
-    EveLinkSettings,
-    LoggingSettings,
-    SchedulerSettings,
-)
 from pfmsoft.eve_link.models import EsiRequest, EsiResult
 from pfmsoft.eve_link.progress import ProgressSnapshot
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
+from tests.pfmsoft.eve_link.settings_helpers import make_settings
 
 
 def test_result_progress_uses_job_snapshot(tmp_path: Path) -> None:
@@ -38,11 +34,7 @@ def test_result_progress_uses_job_snapshot(tmp_path: Path) -> None:
             async def close(self) -> None:
                 pass
 
-        settings = EveLinkSettings(
-            application_directory=tmp_path,
-            scheduler=SchedulerSettings(),
-            logging=LoggingSettings(),
-        )
+        settings = make_settings(application_directory=tmp_path)
         async with EveLink(settings=settings, transport=Transport()) as eve_link:
             job = eve_link.run(
                 [EsiRequest(operation_id="a"), EsiRequest(operation_id="b")]
@@ -90,10 +82,11 @@ def test_cancelled_consumer_drains_completed_and_cancelled_results(
             async def close(self) -> None:
                 pass
 
-        settings = EveLinkSettings(
+        settings = make_settings(
             application_directory=tmp_path,
-            scheduler=SchedulerSettings(),
-            logging=LoggingSettings(),
+            max_in_flight=10,
+            starts_per_minute=600,
+            log_level="INFO",
         )
         async with EveLink(settings=settings, transport=Transport()) as eve_link:
             job = eve_link.run(
@@ -161,10 +154,11 @@ def test_cancelled_consumer_reports_failures_during_drain(
                     raise OSError("output failed")
                 super().write(result)
 
-        settings = EveLinkSettings(
+        settings = make_settings(
             application_directory=tmp_path,
-            scheduler=SchedulerSettings(),
-            logging=LoggingSettings(),
+            max_in_flight=10,
+            starts_per_minute=600,
+            log_level="INFO",
         )
         async with EveLink(settings=settings, transport=Transport()) as eve_link:
             job = eve_link.run(

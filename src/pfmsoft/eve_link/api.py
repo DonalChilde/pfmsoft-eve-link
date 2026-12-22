@@ -13,6 +13,7 @@ from collections.abc import (
     Mapping,
     Sized,
 )
+from contextlib import AsyncExitStack
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from time import monotonic
@@ -22,7 +23,6 @@ from typing import Any, Protocol, Self, cast
 import msgspec
 
 from pfmsoft.eve_link.blocking import BlockingOperationCancelled
-from pfmsoft.eve_link.configuration import EveLinkSettings
 from pfmsoft.eve_link.errors import EveLinkError, EveLinkJobError
 from pfmsoft.eve_link.http import (
     CacheBackendError,
@@ -84,6 +84,7 @@ from pfmsoft.eve_link.schema.operation_index import (
 from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
 from pfmsoft.eve_link.schema_provider import SchemaCacheEmptyError, SchemaProvider
 from pfmsoft.eve_link.schema_selection import SchemaSelection, SchemaSelectionError
+from pfmsoft.eve_link.settings import EveLinkSettings
 
 _END = object()
 _LOGGER = logging.getLogger(__name__)
@@ -660,16 +661,17 @@ class EveLink:
         self._schema_init_waiters = 0
         self._transport_owned = transport_owned
         self._cache_owned = cache_owned
+        self._owned_resource_stack: AsyncExitStack | None = None
         if type(result_queue_size) is not int or result_queue_size <= 0:
             raise ValueError("result_queue_size must be a positive integer")
         self._result_queue_size = result_queue_size
         self._loop: asyncio.AbstractEventLoop | None = None
         self._closed = False
         self._jobs: set[EveLinkJob] = set()
-        self._request_slots = asyncio.Semaphore(settings.scheduler.max_in_flight)
+        self._request_slots = asyncio.Semaphore(settings.max_in_flight)
         self._start_lock = asyncio.Lock()
         self._next_start_at = monotonic()
-        self._start_interval = 60.0 / settings.scheduler.starts_per_minute
+        self._start_interval = 60.0 / settings.starts_per_minute
         self._schema_transport = _ScheduledTransport(
             send=self._send_schema_request,
         )
@@ -689,6 +691,12 @@ class EveLink:
     def bind_loop(self) -> asyncio.AbstractEventLoop:
         """Bind or verify the facade event loop for owned operation groups."""
         return self._bind_loop()
+
+    def _adopt_owned_resources(self, resources: AsyncExitStack) -> None:
+        """Transfer a factory's rollback stack to the facade."""
+        if self._owned_resource_stack is not None:
+            raise RuntimeError("EveLink already owns a resource stack")
+        self._owned_resource_stack = resources
 
     @property
     def schema_provider(self) -> SchemaProvider | None:
@@ -1349,9 +1357,7 @@ class EveLink:
                 task = asyncio.create_task(execute(submitted, input_index))
                 active[task] = (submitted, input_index)
                 result_limit = max(1, queue.maxsize - 2)
-                submission_limit = min(
-                    self.settings.scheduler.max_in_flight, result_limit + 1
-                )
+                submission_limit = min(self.settings.max_in_flight, result_limit + 1)
                 if len(active) >= submission_limit:
                     await drain_one()
             while active:
@@ -2655,19 +2661,26 @@ class EveLink:
         if self._closed:
             return
         self._closed = True
-        await asyncio.gather(*(job.cancel() for job in self._jobs))
-        if self._schema_init_task is not None:
-            if not self._schema_init_task.cancelling():
-                self._schema_init_task.cancel()
-            await asyncio.gather(self._schema_init_task, return_exceptions=True)
-        if self._transport_owned:
-            await self._transport.close()
-        if self._cache_owned and self._cache is not None:
-            close_method = getattr(self._cache, "close", None)
-            if callable(close_method):
-                close_result = close_method()
-                if inspect.isawaitable(close_result):
-                    await close_result
+        try:
+            await asyncio.gather(*(job.cancel() for job in self._jobs))
+            if self._schema_init_task is not None:
+                if not self._schema_init_task.cancelling():
+                    self._schema_init_task.cancel()
+                await asyncio.gather(self._schema_init_task, return_exceptions=True)
+        finally:
+            resources = self._owned_resource_stack
+            self._owned_resource_stack = None
+            if resources is not None:
+                await resources.aclose()
+            else:
+                if self._transport_owned:
+                    await self._transport.close()
+                if self._cache_owned and self._cache is not None:
+                    close_method = getattr(self._cache, "close", None)
+                    if callable(close_method):
+                        close_result = close_method()
+                        if inspect.isawaitable(close_result):
+                            await close_result
 
     async def __aenter__(self) -> Self:
         """Enter the facade context."""

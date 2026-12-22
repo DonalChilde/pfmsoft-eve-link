@@ -5,22 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from pfmsoft.eve_link.configuration import (
-    EveLinkSettings,
-    LoggingSettings,
-    SchedulerSettings,
-)
 from pfmsoft.eve_link.schema_provider import SchemaProvider
+from pfmsoft.eve_link.settings import EveLinkSettings
+from tests.pfmsoft.eve_link.settings_helpers import make_settings
 
 
 @pytest.fixture
 def cli_settings(tmp_path: Path) -> EveLinkSettings:
     """Provide an isolated application directory with one cached schema."""
-    settings = EveLinkSettings(
-        application_directory=tmp_path / "app",
-        scheduler=SchedulerSettings(),
-        logging=LoggingSettings(),
-    )
+    settings = make_settings(application_directory=tmp_path / "app")
     SchemaProvider(
         cache_directory=settings.application_directory / "schema_cache"
     ).save_raw_schema(

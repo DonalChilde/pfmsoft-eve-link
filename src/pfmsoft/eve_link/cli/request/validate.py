@@ -7,8 +7,6 @@ from typing import Annotated, Literal, TextIO
 
 import typer
 
-from pfmsoft.eve_link import build_eve_link_user_agent
-from pfmsoft.eve_link.api import EveLink
 from pfmsoft.eve_link.cli.helpers import (
     check_output_destination,
     get_eve_link_settings_from_context,
@@ -27,7 +25,10 @@ from pfmsoft.eve_link.cli.request.output import (
     select_output_format,
 )
 from pfmsoft.eve_link.cli.request.services import select_cli_schemas
-from pfmsoft.eve_link.http import HttpTransportAdapter
+from pfmsoft.eve_link.factory import _create_eve_link
+from pfmsoft.eve_link.protocols import HttpTransport
+from pfmsoft.eve_link.schema_provider import SchemaProvider
+from pfmsoft.eve_link.schema_selection import SchemaSelection
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -138,24 +139,26 @@ def validate_requests(
                 indent=indent,
             )
             settings = get_eve_link_settings_from_context(ctx)
-            transport = HttpTransportAdapter(user_agent=build_eve_link_user_agent())
-            try:
-                selection = await select_cli_schemas(
-                    settings=settings,
+
+            async def select_schemas(
+                transport: HttpTransport,
+                schema_provider: SchemaProvider,
+            ) -> SchemaSelection:
+                return await select_cli_schemas(
                     transport=transport,
+                    schema_provider=schema_provider,
                     schema_file=schema_file,
                     compatibility_date=compatibility_date,
                 )
-                async with EveLink(
-                    settings=settings,
-                    transport=transport,
-                    schema_selection=selection,
-                ) as eve_link:
-                    job = eve_link.validate(source)
-                    async with job:
-                        summary = await consume_results(job, writer=writer)
-            finally:
-                await transport.close()
+
+            eve_link = await _create_eve_link(
+                settings,
+                schema_selection_factory=select_schemas,
+            )
+            async with eve_link:
+                job = eve_link.validate(source)
+                async with job:
+                    summary = await consume_results(job, writer=writer)
             if summary.cancelled and summary.error is not None:
                 typer.echo(f"Unable to validate requests: {summary.error}", err=True)
             if (

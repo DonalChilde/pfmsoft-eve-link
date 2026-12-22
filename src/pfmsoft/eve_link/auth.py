@@ -1,15 +1,18 @@
-"""eve-auth 0.5.0 adapter behind eve-link authentication protocols."""
+"""Adapt eve-auth settings-driven manager operations to eve-link protocols."""
 
-from pathlib import Path
-from typing import Any
+from collections.abc import Sequence
+from copy import deepcopy
 from uuid import UUID
 
+from pfmsoft.eve_auth_manager import create_eve_auth_manager
 from pfmsoft.eve_auth_manager.models import (
     AuthCredential,
     AuthorizedCharacter,
     AuthorizedDict,
 )
 from pfmsoft.eve_auth_manager.service import EveAuthManager
+from pfmsoft.eve_auth_manager.settings import EveAuthManagerSettings
+from pfmsoft.eve_auth_manager.snippets.user_agent import HostIdentity
 
 from pfmsoft.eve_link.blocking import run_blocking
 from pfmsoft.eve_link.errors import EveLinkError
@@ -25,17 +28,17 @@ class EveAuthManagerAdapter:
     def __init__(
         self,
         *,
-        database_path: str | Path,
-        host_identity: Any = None,
+        settings: EveAuthManagerSettings,
+        host_identity: Sequence[HostIdentity] | None = None,
     ) -> None:
-        """Create eve-auth 0.5.0 service from an application-owned database."""
-        self._database_path = Path(database_path)
+        """Create an adapter from a resolved eve-auth settings snapshot."""
+        self._settings = deepcopy(settings)
         self._host_identity = host_identity
 
     def _open_manager(self) -> EveAuthManager:
         """Create one independently owned eve-auth manager context."""
-        return EveAuthManager(
-            self._database_path,
+        return create_eve_auth_manager(
+            self._settings,
             host_identity=self._host_identity,
         )
 

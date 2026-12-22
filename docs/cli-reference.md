@@ -18,14 +18,17 @@ eve-link [OPTIONS] COMMAND
 | Option                         | Description                                                  |
 | ------------------------------ | ------------------------------------------------------------ |
 | `--application-directory PATH` | Use a specific application data and configuration directory. |
-| `--version`                    | Print eve-link and eve-auth versions and exit.               |
+| `--version`                    | Print eve-link, eve-auth, and eve-sd versions and exit.      |
 | `--help`                       | Show help.                                                   |
 
 The application directory can also be selected with
-`PFMSOFT_EVE_LINK_APPLICATION_DIRECTORY`. Normal commands initialize the
-application configuration on startup. The eager root `--version` option prints
-the installed eve-link and eve-auth versions and exits without initializing
-application settings.
+`PFMSOFT_EVE_LINK_APPLICATION_DIRECTORY`. Commands other than `config` and
+eager `--version` initialize the composed application settings on startup,
+including eve-auth and eve-sd under the selected directory. Startup creates their
+configuration and logging directories but does not initialize authorization or
+SDE databases.
+The eager root `--version` option prints all three package versions and exits
+without initializing application settings.
 
 ## Request commands
 
@@ -83,19 +86,22 @@ intentionally invalid requests.
 
 ### `config init`
 
-Create missing eve-link and nested eve-auth configuration files under the selected
-application directory. Existing files are not replaced.
+Create missing eve-link, eve-auth, and eve-sd configuration files under the
+selected application directory through each application's own settings API.
+Existing files are not replaced.
 
 ### `config reset`
 
 Restore eve-link configuration defaults after saving a backup. The command asks
 for confirmation unless `--force` is supplied; `--force` skips confirmation but
-does not skip the backup. This command resets eve-link configuration only, not the
-nested eve-auth configuration.
+does not skip the backup. By default, this resets eve-link configuration only.
+Pass `--eve-auth` and/or `--eve-sd` to also delegate a separately backed-up reset
+to the selected child application's settings API.
 
 ```bash
 eve-link config init
 eve-link config reset
+eve-link config reset --eve-auth --eve-sd
 ```
 
 ## Runtime cache commands
@@ -180,6 +186,24 @@ eve-link auth-manager characters --help
 ```
 
 See [Authentication](./authentication.md) for the setup flow used by eve-link.
+
+## Static data
+
+The reusable eve-sd command application is mounted at `eve-link eve-sd`.
+Eve-link initializes and passes the composed eve-sd settings snapshot; the
+delegated commands remain responsible for opening or initializing the selected
+SDE storage.
+
+```bash
+eve-link eve-sd --help
+eve-link eve-sd remote --help
+eve-link eve-sd db --help
+```
+
+For example, `eve-link eve-sd db init` explicitly creates the managed local
+database. Merely starting eve-link or running another command does not create
+that database. See the eve-sd documentation for download, storage, and database
+operations.
 
 ## Output safety and exit status
 

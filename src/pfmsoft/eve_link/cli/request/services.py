@@ -4,17 +4,19 @@ from pathlib import Path
 
 import msgspec
 
-from pfmsoft.eve_link.configuration import EveLinkSettings
 from pfmsoft.eve_link.protocols import HttpTransport
 from pfmsoft.eve_link.schema.operation_index import build_operation_index
-from pfmsoft.eve_link.schema_provider import SchemaCacheEmptyError, SchemaProvider
+from pfmsoft.eve_link.schema_provider import (
+    SchemaCacheEmptyError,
+    SchemaProvider,
+)
 from pfmsoft.eve_link.schema_selection import SchemaSelection
 
 
 async def select_cli_schemas(
     *,
-    settings: EveLinkSettings,
     transport: HttpTransport,
+    schema_provider: SchemaProvider,
     schema_file: Path | None,
     compatibility_date: str | None,
 ) -> SchemaSelection:
@@ -27,14 +29,11 @@ async def select_cli_schemas(
             loader=lambda _: document,
         )
     else:
-        provider = SchemaProvider(
-            cache_directory=settings.application_directory / "schema_cache"
-        )
         try:
-            selection = await provider.initialize()
+            selection = await schema_provider.initialize()
         except SchemaCacheEmptyError:
-            await provider.refresh(transport)
-            selection = await provider.initialize()
+            await schema_provider.refresh(transport)
+            selection = await schema_provider.initialize()
 
     if compatibility_date is None:
         return selection

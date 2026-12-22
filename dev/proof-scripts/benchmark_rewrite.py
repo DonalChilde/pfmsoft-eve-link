@@ -3,22 +3,21 @@
 import argparse
 import asyncio
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
 from pfmsoft.eve_link.api import EveLink
-from pfmsoft.eve_link.configuration import (
-    EveLinkSettings,
-    LoggingSettings,
-    SchedulerSettings,
-)
 from pfmsoft.eve_link.http import DiskCacheBackend
 from pfmsoft.eve_link.models import EsiRequest
 from pfmsoft.eve_link.pagination import XPagesCollector
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
-from pfmsoft.eve_link.schema.operation_index import build_operation_index
+from pfmsoft.eve_link.schema.operation_index import (
+    OperationIndex,
+    build_operation_index,
+)
+from pfmsoft.eve_link.settings import EveLinkSettings, get_settings
 
 
 @dataclass(slots=True, kw_only=True)
@@ -41,7 +40,8 @@ class BenchmarkTransport:
     async def send(self, request: HttpRequest) -> HttpResponse:
         """Return one synthetic ESI response."""
         self.requests += 1
-        page = int(request.query.get("page", 1))
+        page_value = request.query.get("page", 1)
+        page = page_value if isinstance(page_value, int) else int(str(page_value))
         return HttpResponse(
             status=200,
             data=[{"page": page}],
@@ -57,7 +57,7 @@ class BenchmarkTransport:
         return
 
 
-def operation_index() -> object:
+def operation_index() -> OperationIndex:
     """Return one indexed status operation and one X-Pages operation."""
     return build_operation_index(
         {
@@ -103,10 +103,10 @@ def operation_index() -> object:
 
 def settings(directory: Path) -> EveLinkSettings:
     """Use non-network-limited scheduler settings for local timing."""
-    return EveLinkSettings(
-        application_directory=directory,
-        scheduler=SchedulerSettings(max_in_flight=20, starts_per_minute=60_000),
-        logging=LoggingSettings(),
+    return replace(
+        get_settings(directory),
+        max_in_flight=20,
+        starts_per_minute=60_000,
     )
 
 

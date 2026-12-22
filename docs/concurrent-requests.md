@@ -16,6 +16,7 @@ or start-rate limits. Persistent rate-limit state still coordinates applicable
 ESI bucket usage and cooldowns among processes sharing the same compatible local
 state directory.
 
-Configure local behavior through `scheduler.max_in_flight` and
-`scheduler.starts_per_minute` in `config.toml`. Large collections can still require
-substantial memory because the complete aggregate is held before publication.
+Configure local behavior in the `[scheduler]` section of `config.toml` with
+`max_in_flight` and `starts_per_minute`; the resolved `EveLinkSettings` exposes
+these as top-level fields. Large collections can still require substantial
+memory because the complete aggregate is held before publication.

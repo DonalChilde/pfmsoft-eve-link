@@ -27,6 +27,11 @@ uv run eve-link --help
 development dependencies. The repository's supported Python version is declared
 in `pyproject.toml`.
 
+The package installs eve-auth and eve-sd as runtime dependencies. Their reusable
+command applications are available under `eve-link auth-manager` and
+`eve-link eve-sd`; each child application keeps ownership of its configuration
+and storage lifecycle.
+
 ## Run directly from GitHub with uv (no clone)
 
 Run once:

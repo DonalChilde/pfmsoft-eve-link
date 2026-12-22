@@ -30,7 +30,8 @@ The Python API can use other protocol-compatible backends. Processes coordinate
 only when they share compatible persistent rate-limit state; coordination does
 not extend to other machines or incompatible diskcache-oxide storage formats.
 
-Scheduler concurrency and pacing are configured by `scheduler.max_in_flight` and
-`scheduler.starts_per_minute` in `config.toml`. These are local per-facade limits,
-not claims about ESI capacity. Schema and metadata requests share them with
-ordinary operation requests.
+Scheduler concurrency and pacing are configured in the `[scheduler]` section of
+`config.toml` with `max_in_flight` and `starts_per_minute`. These are local
+per-facade limits, not claims about ESI capacity. The resolved `EveLinkSettings`
+exposes both values as top-level fields. Schema and metadata requests share them
+with ordinary operation requests.

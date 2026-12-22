@@ -14,23 +14,16 @@ from typer.testing import CliRunner
 from pfmsoft.eve_link.cli import schema as schema_command
 from pfmsoft.eve_link.cli.schema.cache import clear as clear_command
 from pfmsoft.eve_link.cli.schema.cache import list as list_command
-from pfmsoft.eve_link.configuration import (
-    EveLinkSettings,
-    LoggingSettings,
-    SchedulerSettings,
-)
 from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
 from pfmsoft.eve_link.schema_provider import SchemaProvider
+from pfmsoft.eve_link.settings import EveLinkSettings
+from tests.pfmsoft.eve_link.settings_helpers import make_settings
 
 runner = CliRunner()
 
 
 def _settings(directory: Path) -> EveLinkSettings:
-    return EveLinkSettings(
-        application_directory=directory,
-        scheduler=SchedulerSettings(),
-        logging=LoggingSettings(),
-    )
+    return make_settings(application_directory=directory)
 
 
 def _settings_getter(directory: Path) -> Callable[[Context], EveLinkSettings]:

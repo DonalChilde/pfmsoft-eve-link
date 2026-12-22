@@ -10,21 +10,14 @@ from typer import Context
 from typer.testing import CliRunner
 
 from pfmsoft.eve_link.cli import cache as cache_command
-from pfmsoft.eve_link.configuration import (
-    EveLinkSettings,
-    LoggingSettings,
-    SchedulerSettings,
-)
+from pfmsoft.eve_link.settings import EveLinkSettings
+from tests.pfmsoft.eve_link.settings_helpers import make_settings
 
 runner = CliRunner()
 
 
 def _settings(directory: Path) -> EveLinkSettings:
-    return EveLinkSettings(
-        application_directory=directory,
-        scheduler=SchedulerSettings(),
-        logging=LoggingSettings(),
-    )
+    return make_settings(application_directory=directory)
 
 
 def _settings_getter(directory: Path) -> Callable[[Context], EveLinkSettings]:

@@ -1,19 +1,11 @@
 # Making Requests Via the API
 
-## Complete authenticated example
+## Settings-driven construction
 
-This example makes an authenticated request using persistent response caching,
-shared rate-limit state, the eve-auth adapter, schema discovery, and pagination
-support. Before running it, register an ESI application and authorize a character
-with the `esi-skills.read_skills.v1` scope required by this operation. See
-[Authentication](./authentication.md). Replace `credential_name` and
-`character_id` with the values stored by eve-auth; the script does not contain
-client secrets or access tokens.
-
-Save the script as `example.py` and run it with `uv run example.py`. It requires
-Python 3.15 or newer and network access to ESI. It initializes missing
-eve-link/eve-auth configuration, creates cache directories under the application
-directory, and fetches schemas on first use.
+The default factory composes the HTTP transport, response cache, persistent
+rate-limit state, schema provider, pagination, and eve-auth adapter from one
+resolved settings snapshot. It requires Python 3.15 or newer and network access
+when an operation fetches schemas or calls ESI.
 
 ```python
 # /// script
@@ -21,93 +13,42 @@ directory, and fetches schemas on first use.
 # dependencies = ["pfmsoft-eve-link"]
 # ///
 import asyncio
-from contextlib import AsyncExitStack
 
-from pfmsoft.eve_link import (
-    DiskCacheBackend,
-    EveAuthManagerAdapter,
-    EveLink,
-    HttpTransportAdapter,
-    PersistentRateLimitState,
-    SchemaProvider,
-    XPagesCollector,
-    build_eve_link_user_agent,
-)
-from pfmsoft.eve_link.configuration import initialize_nested_configuration
+from pfmsoft.eve_link import create_eve_link, get_settings
 
 
 async def main() -> None:
-    settings, auth_settings = initialize_nested_configuration()
-    credential_name = "My ESI App"
-    character_id = 123456789
+    settings = get_settings()
+    eve_link = await create_eve_link(settings)
 
-    async with AsyncExitStack() as stack:
-        transport = HttpTransportAdapter(
-            user_agent=build_eve_link_user_agent(
-                [
-                    {
-                        "product_name": "example-client",
-                        "version": "1.0",
-                        "contact": "https://example.com",
-                    }
-                ]
-            )
-        )
-        stack.push_async_callback(transport.close)
-        cache = DiskCacheBackend(
-            directory=settings.application_directory / "http_cache"
-        )
-        stack.push_async_callback(cache.close)
-        rate_limit = PersistentRateLimitState(
-            directory=settings.application_directory / "rate_limit"
-        )
-        stack.push_async_callback(rate_limit.close)
-        schema_provider = SchemaProvider(
-            cache_directory=settings.application_directory / "schema_cache"
-        )
-        auth = EveAuthManagerAdapter(
-            database_path=auth_settings.authorization_database_path
-        )
-        request: dict[str, object] = {
-            "operation_id": "GetCharactersCharacterIdAttributes",
-            "authorization": {
-                "credential_name": credential_name,
-                "character_id": character_id,
-            },
-            "path_parameters": {"character_id": character_id},
-        }
-
-        async with EveLink(
-            settings=settings,
-            transport=transport,
-            cache=cache,
-            auth=auth,
-            rate_limit=rate_limit,
-            paginator=XPagesCollector(
-                transport=transport,
-                max_in_flight=settings.scheduler.max_in_flight,
-            ),
-            schema_provider=schema_provider,
-        ) as eve_link:
-            job = eve_link.run(request)
-            async with job:
-                async for result in job.results():
-                    print(result)
+    async with eve_link:
+        job = eve_link.run({"operation_id": "GetStatus"})
+        async with job:
+            async for result in job.results():
+                print(result)
 
 
 asyncio.run(main())
 ```
 
-The host identity is followed by eve-link's product, version, and project URL in
-the transport's `User-Agent` header. Omit the identity list to identify eve-link
-alone. Invalid identity fields raise `ValueError`.
+`get_settings()` resolves eve-link, eve-auth, and eve-sd settings without
+creating files or directories. Call `initialize_settings(get_settings())` when
+the application should create each app's configuration and logging directories
+through its own settings API. Initialization does not create authorization or
+SDE databases.
 
-The cache stores only responses allowed by ESI's HTTP cache headers; a fresh
-authenticated cache hit still verifies the local authorization. The persistent
-rate-limit ledger coordinates processes that share this local state directory.
-The `AsyncExitStack` closes the transport, cache, and rate-limit state after the
-facade has stopped its jobs. Use a fenced cache backend when your application
-makes state-changing requests so cache invalidation remains atomic.
+The factory-created facade owns and closes its transport, response cache, and
+rate-limit state in reverse construction order. Factory construction may create
+local runtime cache and rate-limit storage, but schema discovery and
+authorization storage remain lazy; it does not fetch schemas or open the
+authorization database. An authenticated request requires a credential already
+stored by eve-auth. See [Authentication](./authentication.md) for setup.
+
+`EveLink(...)` remains available for applications that need custom backends.
+Directly injected backends are caller-owned by default and must be closed by the
+embedding application. Eve-sd settings are available as
+`settings.eve_sd_settings`; use eve-sd's public factories to create the desired
+client or database rather than opening SDE storage implicitly through EveLink.
 
 ## Jobs and resource ownership
 
@@ -128,4 +69,5 @@ active result-stream consumer per job. Use `async with job` to ensure the job is
 closed; call `await job.cancel()` to cancel it explicitly. Set `details=True` in
 `EveLink.run(..., details=True)` to include optional response timing and safe
 metadata in successful results. The facade closes only transports and caches
-marked as owned by it.
+marked as owned by it when constructed directly. A factory-created facade closes
+all of its factory-owned resources, including persistent rate-limit state.

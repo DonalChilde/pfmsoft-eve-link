@@ -1,22 +1,15 @@
 """eve-link request execution command."""
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterable, Callable, Sized
+from collections.abc import Callable, Sized
 from contextlib import AsyncExitStack, aclosing
 from pathlib import Path
-from typing import Annotated, Literal, TextIO, cast
+from typing import Annotated, Literal, TextIO
 
 import typer
-from pfmsoft.eve_auth_manager.settings import (
-    SETTINGS_KEY as AUTH_MANAGER_SETTINGS_KEY,
-)
-from pfmsoft.eve_auth_manager.settings import EveAuthManagerSettings
 from rich.console import Console
 from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn
 
-from pfmsoft.eve_link import build_eve_link_user_agent
-from pfmsoft.eve_link.api import EveLink
-from pfmsoft.eve_link.auth import EveAuthManagerAdapter
 from pfmsoft.eve_link.cli.helpers import (
     check_output_destination,
     get_eve_link_settings_from_context,
@@ -37,16 +30,11 @@ from pfmsoft.eve_link.cli.request.output import (
     select_output_format,
 )
 from pfmsoft.eve_link.cli.request.services import select_cli_schemas
-from pfmsoft.eve_link.http import DiskCacheBackend, HttpTransportAdapter
-from pfmsoft.eve_link.models import EsiAuthorization
-from pfmsoft.eve_link.pagination import XPagesCollector
+from pfmsoft.eve_link.factory import _create_eve_link
 from pfmsoft.eve_link.progress import ProgressSnapshot
-from pfmsoft.eve_link.protocols import IdentifiedAuthBackend
-from pfmsoft.eve_link.rate_limit import (
-    PersistentRateLimitState,
-    RateLimitReconciliation,
-)
-from pfmsoft.eve_link.request_decoding import DecodedRequest, InvalidRequestRecord
+from pfmsoft.eve_link.protocols import HttpTransport
+from pfmsoft.eve_link.schema_provider import SchemaProvider
+from pfmsoft.eve_link.schema_selection import SchemaSelection
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -77,143 +65,6 @@ def _progress_metrics(
         remaining = max(0, snapshot.total - snapshot.completed)
         eta = "0s" if remaining == 0 else _format_eta(remaining / rate)
     return rate, snapshot.cache_hits, eta
-
-
-class _LazyCliAuth:
-    """Initialize the authentication adapter only when a request requires it."""
-
-    def __init__(self, ctx: typer.Context) -> None:
-        self._ctx = ctx
-        self._adapter: IdentifiedAuthBackend | None = None
-
-    def prepare(self) -> None:
-        if self._adapter is not None:
-            return
-        context_data = cast(dict[object, object], self._ctx.obj)
-        nested_settings = context_data.get(AUTH_MANAGER_SETTINGS_KEY)
-        if not isinstance(nested_settings, EveAuthManagerSettings):
-            raise TypeError("Authentication manager settings are missing or invalid")
-        try:
-            self._adapter = EveAuthManagerAdapter(
-                database_path=nested_settings.authorization_database_path
-            )
-        except Exception as error:
-            raise RuntimeError("Unable to initialize authentication backend") from error
-
-    async def lookup_token(
-        self, *, credential_name: str, character_id: int
-    ) -> str | None:
-        if self._adapter is None:
-            raise RuntimeError("Authentication backend was not initialized")
-        return await self._adapter.lookup_token(
-            credential_name=credential_name, character_id=character_id
-        )
-
-    async def lookup_credential_id(self, *, credential_name: str) -> str | None:
-        self.prepare()
-        if self._adapter is None:
-            raise RuntimeError("Authentication backend was not initialized")
-        return await self._adapter.lookup_credential_id(credential_name=credential_name)
-
-    async def lookup_authorization(
-        self, *, credential_name: str, character_id: int
-    ) -> tuple[str, str] | None:
-        self.prepare()
-        if self._adapter is None:
-            raise RuntimeError("Authentication backend was not initialized")
-        return await self._adapter.lookup_authorization(
-            credential_name=credential_name, character_id=character_id
-        )
-
-    async def authorization_valid(
-        self, *, credential_id: str, character_id: int
-    ) -> bool:
-        self.prepare()
-        if self._adapter is None:
-            raise RuntimeError("Authentication backend was not initialized")
-        return await self._adapter.authorization_valid(
-            credential_id=credential_id, character_id=character_id
-        )
-
-
-class _LazyCliRateLimit:
-    """Open rate state only when a request needs network admission."""
-
-    def __init__(self, *, directory: Path) -> None:
-        self._directory = directory
-        self._state: PersistentRateLimitState | None = None
-
-    def _get_state(self) -> PersistentRateLimitState:
-        if self._state is None:
-            self._state = PersistentRateLimitState(directory=self._directory)
-        return self._state
-
-    async def configure_bucket(
-        self, *, bucket: str, max_tokens: int, window: object
-    ) -> None:
-        await self._get_state().configure_bucket(
-            bucket=bucket, max_tokens=max_tokens, window=window
-        )
-
-    async def reserve(self, *, bucket: str, cost: int) -> object:
-        return await self._get_state().reserve(bucket=bucket, cost=cost)
-
-    async def reserve_many(
-        self, *, buckets: tuple[str, ...], cost: int
-    ) -> tuple[object, ...]:
-        return await self._get_state().reserve_many(buckets=buckets, cost=cost)
-
-    async def resolve_bucket(self, route_bucket: str) -> tuple[str, int, float] | None:
-        return await self._get_state().resolve_bucket(route_bucket)
-
-    async def confirm_bucket(
-        self,
-        *,
-        route_bucket: str,
-        target_bucket: str,
-        max_tokens: int,
-        window: object,
-    ) -> None:
-        await self._get_state().confirm_bucket(
-            route_bucket=route_bucket,
-            target_bucket=target_bucket,
-            max_tokens=max_tokens,
-            window=window,
-        )
-
-    async def release(
-        self,
-        reservation: object,
-        *,
-        used: int | None = None,
-        remaining: object | None = None,
-        target_bucket: str | None = None,
-        max_tokens: object | None = None,
-        window: object | None = None,
-    ) -> bool:
-        return await self._get_state().release(
-            reservation,
-            used=used,
-            remaining=remaining,
-            target_bucket=target_bucket,
-            max_tokens=max_tokens,
-            window=window,
-        )
-
-    async def release_many(
-        self, reconciliations: tuple[RateLimitReconciliation, ...]
-    ) -> bool:
-        return await self._get_state().release_many(reconciliations)
-
-    async def set_cooldown(self, *, bucket: str, deadline: object) -> None:
-        await self._get_state().set_cooldown(bucket=bucket, deadline=deadline)
-
-    async def remaining_cooldown(self, *, bucket: str) -> object | None:
-        return await self._get_state().remaining_cooldown(bucket=bucket)
-
-    async def close(self) -> None:
-        if self._state is not None:
-            await self._state.close()
 
 
 @app.command(name="run")
@@ -337,70 +188,34 @@ def make_requests(
                 indent=indent,
             )
             settings = get_eve_link_settings_from_context(ctx)
-            auth = _LazyCliAuth(ctx)
+            if isinstance(source, SizedAsyncStream):
+                job_source = source
+            elif isinstance(source, Sized):
+                job_source = SizedAsyncStream(source, total=len(source))
+            else:
+                job_source = source
 
-            def prepare_auth(record: DecodedRequest | InvalidRequestRecord) -> None:
-                if isinstance(record, DecodedRequest) and isinstance(
-                    record.request.authorization, EsiAuthorization
-                ):
-                    auth.prepare()
-
-            async def streamed_requests(
-                records: AsyncIterable[DecodedRequest | InvalidRequestRecord],
-            ) -> AsyncGenerator[DecodedRequest | InvalidRequestRecord]:
-                async for record in records:
-                    prepare_auth(record)
-                    yield record
-
-            prepared_source = streamed_requests(source)
-            job_source = (
-                SizedAsyncStream(prepared_source, total=len(source))
-                if isinstance(source, Sized)
-                else prepared_source
-            )
-            await stack.enter_async_context(aclosing(job_source))
-
-            transport = HttpTransportAdapter(user_agent=build_eve_link_user_agent())
-            rate_limit = _LazyCliRateLimit(
-                directory=settings.application_directory / "rate_limit"
-            )
-            cache: DiskCacheBackend | None = None
-            try:
-                cache = DiskCacheBackend(
-                    directory=settings.application_directory / "http_cache"
-                )
-                selection = await select_cli_schemas(
-                    settings=settings,
+            async def select_schemas(
+                transport: HttpTransport,
+                schema_provider: SchemaProvider,
+            ) -> SchemaSelection:
+                return await select_cli_schemas(
                     transport=transport,
+                    schema_provider=schema_provider,
                     schema_file=schema_file,
                     compatibility_date=compatibility_date,
                 )
-                async with EveLink(
-                    settings=settings,
-                    transport=transport,
-                    cache=cache,
-                    auth=auth,
-                    rate_limit=rate_limit,
-                    schema_selection=selection,
-                    paginator=XPagesCollector(
-                        transport=transport,
-                        max_in_flight=settings.scheduler.max_in_flight,
-                    ),
-                ) as eve_link:
-                    job = eve_link.run(job_source, details=details)
-                    async with job:
-                        summary = await consume_results(
-                            job, writer=writer, update_progress=update_progress
-                        )
-            finally:
-                try:
-                    if cache is not None:
-                        await cache.close()
-                finally:
-                    try:
-                        await rate_limit.close()
-                    finally:
-                        await transport.close()
+
+            eve_link = await _create_eve_link(
+                settings,
+                schema_selection_factory=select_schemas,
+            )
+            async with eve_link:
+                job = eve_link.run(job_source, details=details)
+                async with job:
+                    summary = await consume_results(
+                        job, writer=writer, update_progress=update_progress
+                    )
             if summary.cancelled and summary.error is not None:
                 typer.echo(f"Unable to execute request: {summary.error}", err=True)
             if (

@@ -7,12 +7,11 @@ from typer import Context, Typer
 from typer.main import get_command
 
 from pfmsoft.eve_link.cli import helpers
-from pfmsoft.eve_link.configuration import (
+from pfmsoft.eve_link.settings import (
     SETTINGS_KEY,
     EveLinkSettings,
-    LoggingSettings,
-    SchedulerSettings,
 )
+from tests.pfmsoft.eve_link.settings_helpers import make_settings
 
 
 class _FakeStdin:
@@ -34,10 +33,11 @@ class _FakeStdin:
 @pytest.fixture
 def settings(tmp_path: Path) -> EveLinkSettings:
     """Build EveLink settings rooted in the pytest temp directory."""
-    return EveLinkSettings(
+    return make_settings(
         application_directory=tmp_path / "app",
-        scheduler=SchedulerSettings(),
-        logging=LoggingSettings(),
+        max_in_flight=10,
+        starts_per_minute=600,
+        log_level="INFO",
     )
 
 
