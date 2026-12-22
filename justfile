@@ -54,6 +54,10 @@ ty-check:
     @echo "Running type checks..."
     uv run ty check src/ tests/
 
+# Build documentation
+docs:
+    @echo "Building documentation..."
+    uv run --no-sync zensical build --clean --strict
 
 # Reproduce the GitHub CI checks
 ci:
@@ -61,6 +65,7 @@ ci:
     uv sync --locked
     just ruff
     just ty-check
+    just docs
     _TYPER_FORCE_DISABLE_TERMINAL=1 just test
     just build
     
