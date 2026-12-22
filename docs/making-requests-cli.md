@@ -147,6 +147,14 @@ throughput, cache hits, and an estimated time remaining when the input size is
 known. `--quiet` suppresses progress and informational messages; errors and
 warnings are still reported.
 
+For X-Pages requests, a second bar shows completed pages out of the pages
+discovered so far. Its total grows as page counts become known, including for
+later requests, so its percentage can decrease. Completed collections remain
+included. The bar also shows collections being verified, page retries, and
+consistency restarts; retries and verification fetches do not add pages. A
+restart replaces that collection's previous counts, and cached responses do
+not add page counts.
+
 Request-level failures are included in the output, and the command exits with a
 nonzero status if any request failed. Ctrl-C cancels accepted work, writes
 available completed and cancelled results, and exits with status 130.

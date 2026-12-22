@@ -133,17 +133,34 @@ async def consume_results(
             if update_progress is not None:
                 update_progress(job.progress)
 
+    async def monitor() -> None:
+        assert update_progress is not None
+        while True:
+            await asyncio.sleep(0.1)
+            update_progress(job.progress)
+
+    monitor_task = (
+        asyncio.create_task(monitor()) if update_progress is not None else None
+    )
     try:
-        await drain()
-    except asyncio.CancelledError:
-        summary.cancelled = True
-        await job.cancel()
         try:
             await drain()
+        except asyncio.CancelledError:
+            summary.cancelled = True
+            await job.cancel()
+            try:
+                await drain()
+            except EveLinkJobError as error:
+                summary.error = error
         except EveLinkJobError as error:
+            if not summary.count:
+                raise
             summary.error = error
-    except EveLinkJobError as error:
-        if not summary.count:
-            raise
-        summary.error = error
+    finally:
+        if monitor_task is not None:
+            monitor_task.cancel()
+            try:
+                await monitor_task
+            except asyncio.CancelledError:
+                pass
     return summary

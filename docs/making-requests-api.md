@@ -58,6 +58,13 @@ immutable snapshot with `state`, `total`, `accepted`, `completed`, `cache_hits`,
 wait time. Cache hits, failed results, and cancelled results are subsets of
 completed; a request-level failure does not by itself make the job fail.
 
+For progress-capable pagination backends, snapshots also expose `pages_total`,
+`pages_completed`, `paged_collections`, `pages_verifying`, `page_retries`, and
+`page_restarts`. Page totals are discovered during execution and include
+completed collections. A consistency restart replaces that collection's
+previous counts; retries and verification fetches do not add pages. Cached
+responses and backends without page-progress support do not contribute counts.
+
 Single requests have a total of one. Sized inputs report their size at
 submission; avoid modifying them while the job runs. Unsized and async inputs
 have an unknown total (`None`) until successfully exhausted. Cancellation or an

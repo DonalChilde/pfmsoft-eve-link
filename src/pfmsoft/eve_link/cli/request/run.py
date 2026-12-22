@@ -242,9 +242,7 @@ def make_requests(
                     TextColumn("{task.completed}/{task.total}"),
                     TextColumn("Elapsed"),
                     TimeElapsedColumn(),
-                    TextColumn("{task.fields[rate]:.1f} network req/s"),
-                    TextColumn("{task.fields[cache_hits]} cache hits"),
-                    TextColumn("ETA {task.fields[eta]}"),
+                    TextColumn("{task.fields[metrics]}"),
                     console=stderr_console,
                     redirect_stdout=False,
                     redirect_stderr=False,
@@ -252,21 +250,37 @@ def make_requests(
                     task = progress.add_task(
                         "Executing",
                         total=None,
-                        rate=0.0,
-                        cache_hits=0,
-                        eta="--",
+                        metrics="0.0 network req/s 0 cache hits ETA --",
                     )
+                    page_task = None
 
                     def update_progress(snapshot: ProgressSnapshot) -> None:
+                        nonlocal page_task
                         rate, cache_hits, eta = _progress_metrics(snapshot)
                         progress.update(
                             task,
                             completed=snapshot.completed,
                             total=snapshot.total,
-                            rate=rate,
-                            cache_hits=cache_hits,
-                            eta=eta,
+                            metrics=(
+                                f"{rate:.1f} network req/s "
+                                f"{cache_hits} cache hits ETA {eta}"
+                            ),
                         )
+                        if snapshot.paged_collections:
+                            if page_task is None:
+                                page_task = progress.add_task(
+                                    "Pages", total=snapshot.pages_total, metrics=""
+                                )
+                            progress.update(
+                                page_task,
+                                completed=snapshot.pages_completed,
+                                total=snapshot.pages_total,
+                                metrics=(
+                                    f"{snapshot.pages_verifying} verifying "
+                                    f"{snapshot.page_retries} retries "
+                                    f"{snapshot.page_restarts} restarts"
+                                ),
+                            )
 
                     summary = asyncio.run(
                         execute(

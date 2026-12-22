@@ -96,10 +96,15 @@ def test_cancelled_consumer_drains_completed_and_cancelled_results(
             writer = output.ResultWriter(
                 stream=stream, output_format="jsonl", is_batch=True, indent=None
             )
+
+            def on_progress(snapshot: ProgressSnapshot) -> None:
+                if snapshot.completed:
+                    written.set()
+
             async with job:
                 consumer = asyncio.create_task(
                     output.consume_results(
-                        job, writer=writer, update_progress=lambda _: written.set()
+                        job, writer=writer, update_progress=on_progress
                     )
                 )
                 await asyncio.wait_for(started.wait(), timeout=1)
@@ -167,10 +172,15 @@ def test_cancelled_consumer_reports_failures_during_drain(
             writer = Writer(
                 stream=io.StringIO(), output_format="jsonl", is_batch=True, indent=None
             )
+
+            def on_progress(snapshot: ProgressSnapshot) -> None:
+                if snapshot.completed:
+                    written.set()
+
             async with job:
                 consumer = asyncio.create_task(
                     output.consume_results(
-                        job, writer=writer, update_progress=lambda _: written.set()
+                        job, writer=writer, update_progress=on_progress
                     )
                 )
                 await asyncio.wait_for(started.wait(), timeout=1)

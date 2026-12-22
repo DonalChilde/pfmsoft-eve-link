@@ -27,6 +27,7 @@ from pfmsoft.eve_link.models import (
     EsiValid,
 )
 from pfmsoft.eve_link.pagination import PaginationError, XPagesCollector
+from pfmsoft.eve_link.progress import ProgressSnapshot
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse, HttpTransport
 from pfmsoft.eve_link.rate_limit import (
     GLOBAL_ERROR_LIMIT_BUCKET,
@@ -5866,6 +5867,247 @@ def test_paginated_page_reservations_preserve_transport_and_cancellation(
         else:
             assert isinstance(results[0].result, EsiSuccess)
             assert results[0].result.data == [1, 2]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("use_rate_limit", [False, True])
+def test_job_progress_aggregates_concurrent_discovered_pages(
+    tmp_path: Path, use_rate_limit: bool
+) -> None:
+    """Concurrent collections contribute their discovered pages before finishing."""
+
+    async def scenario() -> None:
+        started = asyncio.Event()
+
+        class PageTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                total = 40 if request.url.endswith("/first/") else 30
+                if request.query["page"] != 1:
+                    started.set()
+                    await asyncio.Event().wait()
+                return HttpResponse(
+                    status=200,
+                    data=[request.query["page"]],
+                    headers={
+                        "x-pages": str(total),
+                        "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                    },
+                )
+
+        def operation(name: str) -> dict[str, object]:
+            return {
+                "get": {
+                    "operationId": name,
+                    "parameters": [
+                        {
+                            "name": "page",
+                            "in": "query",
+                            "schema": {"type": "integer"},
+                        }
+                    ],
+                    "responses": {"200": {"headers": {"X-Pages": {}}}},
+                }
+            }
+
+        schema: dict[str, object] = {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/first/": operation("GetFirst"),
+                "/second/": operation("GetSecond"),
+            },
+        }
+        transport = PageTransport()
+        eve_link = EveLink(
+            settings=make_settings(
+                application_directory=tmp_path,
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
+            ),
+            transport=transport,
+            schema_index=build_operation_index(schema),
+            paginator=XPagesCollector(transport=transport),
+            rate_limit=_FakeRateLimit() if use_rate_limit else None,
+        )
+        job = eve_link.run(
+            [EsiRequest(operation_id="GetFirst"), EsiRequest(operation_id="GetSecond")]
+        )
+        try:
+            async with asyncio.timeout(3):
+                await asyncio.wait_for(started.wait(), timeout=3)
+                while job.progress.paged_collections < 2:
+                    await asyncio.sleep(0.01)
+            assert job.progress.completed == 0
+            assert job.progress.pages_total == 70
+            assert job.progress.pages_completed == 2
+        finally:
+            await job.cancel()
+            await eve_link.close()
+
+    asyncio.run(scenario())
+
+
+def test_page_progress_replaces_restarted_counts_and_excludes_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rechecking, restarting and retrying do not inflate page counts."""
+
+    async def scenario() -> None:
+        snapshots: list[ProgressSnapshot] = []
+
+        class ChangingTransport(_FakeTransport):
+            first_calls = 0
+            retried = False
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                page = request.query["page"]
+                if page == 1:
+                    self.first_calls += 1
+                    if self.first_calls in (2, 3):
+                        snapshots.append(job.progress)
+                elif page == 2 and self.first_calls >= 3 and not self.retried:
+                    self.retried = True
+                    return HttpResponse(status=503, data=None)
+                changed = self.first_calls >= 2
+                return HttpResponse(
+                    status=200,
+                    data=[page],
+                    headers={
+                        "x-pages": "3" if changed else "2",
+                        "last-modified": (
+                            "Wed, 21 Oct 2015 07:29:00 GMT"
+                            if changed
+                            else "Wed, 21 Oct 2015 07:28:00 GMT"
+                        ),
+                    },
+                )
+
+        schema: dict[str, object] = {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/orders/": {
+                    "get": {
+                        "operationId": "GetOrders",
+                        "parameters": [
+                            {
+                                "name": "page",
+                                "in": "query",
+                                "schema": {"type": "integer"},
+                            }
+                        ],
+                        "responses": {"200": {"headers": {"X-Pages": {}}}},
+                    }
+                }
+            },
+        }
+        transport = ChangingTransport()
+        eve_link = EveLink(
+            settings=make_settings(
+                application_directory=tmp_path,
+                max_in_flight=2,
+                starts_per_minute=600,
+                log_level="INFO",
+            ),
+            transport=transport,
+            schema_index=build_operation_index(schema),
+            paginator=XPagesCollector(transport=transport),
+            rate_limit=_FakeRateLimit(),
+        )
+        job = eve_link.run(EsiRequest(operation_id="GetOrders"))
+        results = [result async for result in job.results()]
+
+        assert isinstance(results[0].result, EsiSuccess)
+        assert results[0].result.data == [1, 2, 3]
+        assert snapshots[0].pages_completed == 2
+        assert snapshots[0].pages_total == 2
+        assert snapshots[0].pages_verifying == 1
+        assert snapshots[1].page_restarts == 1
+        assert job.progress.pages_completed == 3
+        assert job.progress.pages_total == 3
+        assert job.progress.paged_collections == 1
+        assert job.progress.pages_verifying == 0
+        assert job.progress.page_retries == 1
+        assert job.progress.page_restarts == 1
+        await eve_link.close()
+
+    monkeypatch.setattr(api, "retry_delay", lambda _: 0.0)
+    monkeypatch.setattr("pfmsoft.eve_link.pagination.retry_delay", lambda _: 0.0)
+    asyncio.run(scenario())
+
+
+def test_page_progress_keeps_completed_collections_when_total_grows(
+    tmp_path: Path,
+) -> None:
+    """Later discoveries add to, rather than replace, completed collections."""
+
+    async def scenario() -> None:
+        second_started = asyncio.Event()
+
+        class PageTransport(_FakeTransport):
+            first_calls = 0
+
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                page = request.query["page"]
+                if page == 1:
+                    self.first_calls += 1
+                elif self.first_calls == 3:
+                    second_started.set()
+                    await asyncio.Event().wait()
+                return HttpResponse(
+                    status=200,
+                    data=[page],
+                    headers={
+                        "x-pages": "2" if self.first_calls <= 2 else "3",
+                        "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                    },
+                )
+
+        schema: dict[str, object] = {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/orders/": {
+                    "get": {
+                        "operationId": "GetOrders",
+                        "parameters": [
+                            {
+                                "name": "page",
+                                "in": "query",
+                                "schema": {"type": "integer"},
+                            }
+                        ],
+                        "responses": {"200": {"headers": {"X-Pages": {}}}},
+                    }
+                }
+            },
+        }
+        transport = PageTransport()
+        eve_link = EveLink(
+            settings=make_settings(
+                application_directory=tmp_path,
+                max_in_flight=1,
+                starts_per_minute=600,
+                log_level="INFO",
+            ),
+            transport=transport,
+            schema_index=build_operation_index(schema),
+            paginator=XPagesCollector(transport=transport, max_in_flight=1),
+        )
+        job = eve_link.run(
+            [EsiRequest(operation_id="GetOrders"), EsiRequest(operation_id="GetOrders")]
+        )
+        try:
+            await asyncio.wait_for(second_started.wait(), timeout=2)
+            assert job.progress.completed == 1
+            assert job.progress.pages_completed == 3
+            assert job.progress.pages_total == 5
+            assert job.progress.paged_collections == 2
+        finally:
+            await job.cancel()
+            await eve_link.close()
 
     asyncio.run(scenario())
 

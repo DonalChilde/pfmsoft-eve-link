@@ -1167,6 +1167,69 @@ def test_run_adapter_progress_is_not_structured_stdout(
     assert "ETA" in result.stderr
 
 
+def test_run_displays_page_progress_before_paginated_result(
+    paged_schema: Path,
+    request_services: _NetworkTransport,
+    monkeypatch: pytest.MonkeyPatch,
+    terminal_stderr: None,
+) -> None:
+    """The page bar advances while the logical result is still pending."""
+    page_visible = asyncio.Event()
+    updates: list[tuple[float | None, float | None]] = []
+    original_update = run_command.Progress.update
+
+    def observe_update(
+        progress: Progress,
+        task_id: TaskID,
+        *,
+        completed: float | None = None,
+        total: float | None = None,
+        metrics: str = "",
+        **_fields: object,
+    ) -> None:
+        if progress.tasks[task_id].description == "Pages":
+            updates.append((completed, total))
+            if completed == 1 and total == 2:
+                page_visible.set()
+        original_update(
+            progress, task_id, completed=completed, total=total, metrics=metrics
+        )
+
+    async def send(request: HttpRequest) -> HttpResponse:
+        page = request.query["page"]
+        if page == 2:
+            await asyncio.wait_for(page_visible.wait(), timeout=2)
+        return HttpResponse(
+            status=200,
+            data=[page],
+            headers={
+                "x-pages": "2",
+                "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+            },
+        )
+
+    monkeypatch.setattr(run_command.Progress, "update", observe_update)
+    monkeypatch.setattr(request_services, "send", send)
+    result = runner.invoke(
+        app,
+        ["--input-format", "json", "--schema", str(paged_schema)],
+        input='{"operation_id":"GetOrders"}',
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert (1, 2) in updates
+    assert (2, 2) in updates
+    assert json.loads(result.stdout)["result"]["status"] == "success"
+    assert "Pages" in result.stderr
+    quiet = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "json", "--schema", str(paged_schema)],
+        input='{"operation_id":"GetOrders"}',
+    )
+    assert quiet.exit_code == 0, quiet.stderr
+    assert "Pages" not in quiet.stderr
+
+
 def test_progress_metrics_exclude_cache_hits_from_network_rate() -> None:
     """Cache hits remain visible without inflating network throughput."""
     rate, cache_hits, eta = run_command._progress_metrics(

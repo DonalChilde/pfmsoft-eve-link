@@ -6,10 +6,12 @@ from email.utils import parsedate_to_datetime
 from typing import Protocol, cast
 
 from pfmsoft.eve_link.errors import EveLinkError
+from pfmsoft.eve_link.progress import PageProgress
 from pfmsoft.eve_link.protocols import (
     HttpRequest,
     HttpResponse,
     ManagedPageSender,
+    PageProgressCallback,
     PageSender,
 )
 from pfmsoft.eve_link.retry import retry_delay
@@ -94,6 +96,27 @@ class XPagesCollector:
         self, request: HttpRequest, *, send_page: ManagedPageSender
     ) -> HttpResponse:
         """Collect pages, delegating each send to the provided coordinator."""
+        return await self._collect(request, send_page=send_page, on_progress=None)
+
+    async def collect_with_progress(
+        self,
+        request: HttpRequest,
+        *,
+        send_page: ManagedPageSender,
+        on_progress: PageProgressCallback,
+    ) -> HttpResponse:
+        """Collect pages while reporting per-attempt progress."""
+        return await self._collect(
+            request, send_page=send_page, on_progress=on_progress
+        )
+
+    async def _collect(
+        self,
+        request: HttpRequest,
+        *,
+        send_page: ManagedPageSender,
+        on_progress: PageProgressCallback | None,
+    ) -> HttpResponse:
 
         async def fetch(page: int) -> HttpResponse:
             response = await send_page(
@@ -124,6 +147,13 @@ class XPagesCollector:
             if not isinstance(first_data, list):
                 raise PaginationError("X-Pages page 1 did not contain a JSON array")
             combined = list(cast(list[object], first_data))
+            pages_completed = int(page_count > 0)
+            if on_progress is not None:
+                on_progress(
+                    PageProgress(
+                        total=page_count, completed=pages_completed, phase="collecting"
+                    )
+                )
             mismatch: str | None = None
 
             async def fetch_checked(
@@ -132,6 +162,7 @@ class XPagesCollector:
                 expected_count: int = page_count,
                 expected_modified: datetime = last_modified,
             ) -> tuple[list[object] | None, str | None]:
+                nonlocal pages_completed
                 page = await fetch(page_number)
                 other_count, other_modified = _page_metadata(page, page=page_number)
                 page_data: object = page.data
@@ -150,6 +181,15 @@ class XPagesCollector:
                             f"(X-Pages {other_count} vs {expected_count}; "
                             f"Last-Modified {other_modified} vs {expected_modified})"
                         ),
+                    )
+                pages_completed += 1
+                if on_progress is not None:
+                    on_progress(
+                        PageProgress(
+                            total=expected_count,
+                            completed=pages_completed,
+                            phase="collecting",
+                        )
                     )
                 return cast(list[object], page_data), None
 
@@ -192,6 +232,14 @@ class XPagesCollector:
                     combined.extend(completed[page_number])
 
             if mismatch is None:
+                if on_progress is not None:
+                    on_progress(
+                        PageProgress(
+                            total=page_count,
+                            completed=pages_completed,
+                            phase="verifying",
+                        )
+                    )
                 recheck = await fetch(1)
                 checked_count, checked_modified = _page_metadata(recheck, page=1)
                 if (checked_count, checked_modified) == (page_count, last_modified):
@@ -210,6 +258,14 @@ class XPagesCollector:
             if attempt == self._max_restarts:
                 raise PaginationError(
                     f"X-Pages collection reached restart limit: {mismatch}"
+                )
+            if on_progress is not None:
+                on_progress(
+                    PageProgress(
+                        total=page_count,
+                        completed=pages_completed,
+                        phase="restarting",
+                    )
                 )
             await asyncio.sleep(retry_delay(attempt))
         raise PaginationError("X-Pages collection ended without a complete result")

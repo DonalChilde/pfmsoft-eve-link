@@ -48,7 +48,7 @@ from pfmsoft.eve_link.models import (
     EsiWarning,
 )
 from pfmsoft.eve_link.pagination import PaginationError, PaginationRateLimit
-from pfmsoft.eve_link.progress import ProgressSnapshot
+from pfmsoft.eve_link.progress import PageProgress, ProgressSnapshot
 from pfmsoft.eve_link.protocols import (
     AuthBackend,
     CacheBackend,
@@ -60,6 +60,7 @@ from pfmsoft.eve_link.protocols import (
     ManagedPaginationBackend,
     PageSender,
     PaginationBackend,
+    ProgressPaginationBackend,
     RateLimitBackend,
 )
 from pfmsoft.eve_link.rate_limit import (
@@ -2260,7 +2261,88 @@ class EveLink:
                         "X-Pages operation requires a configured pagination backend"
                     )
                 if uses_paginator and self._paginator is not None:
-                    if self._rate_limit is not None and isinstance(
+                    if job is not None and isinstance(
+                        self._paginator, ProgressPaginationBackend
+                    ):
+                        previous_page_progress: PageProgress | None = None
+
+                        def report_page_progress(current: PageProgress) -> None:
+                            nonlocal previous_page_progress
+                            previous = previous_page_progress
+                            progress = job.progress_state
+                            job.progress_state = msgspec.structs.replace(
+                                progress,
+                                pages_total=progress.pages_total
+                                + current.total
+                                - (previous.total if previous is not None else 0),
+                                pages_completed=progress.pages_completed
+                                + current.completed
+                                - (previous.completed if previous is not None else 0),
+                                paged_collections=progress.paged_collections
+                                + int(previous is None),
+                                pages_verifying=progress.pages_verifying
+                                + int(current.phase == "verifying")
+                                - int(
+                                    previous is not None
+                                    and previous.phase == "verifying"
+                                ),
+                                page_restarts=progress.page_restarts
+                                + int(
+                                    current.phase == "restarting"
+                                    and (
+                                        previous is None
+                                        or previous.phase != "restarting"
+                                    )
+                                ),
+                            )
+                            previous_page_progress = current
+
+                        async def send_progress_page(
+                            page_request: HttpRequest, sender: PageSender
+                        ) -> HttpResponse:
+                            if self._rate_limit is None:
+                                return await sender(page_request)
+                            attempts = 0
+
+                            async def record_attempt(
+                                request: HttpRequest,
+                            ) -> HttpResponse:
+                                nonlocal attempts
+                                if attempts:
+                                    job.progress_state = msgspec.structs.replace(
+                                        job.progress_state,
+                                        page_retries=job.progress_state.page_retries
+                                        + 1,
+                                    )
+                                attempts += 1
+                                return await sender(request)
+
+                            return await self._send_with_retries(
+                                http_request=page_request,
+                                operation_id=operation_id,
+                                bucket=bucket,
+                                additional_buckets=additional_buckets,
+                                job=job,
+                                sender=record_attempt,
+                            )
+
+                        try:
+                            response = await self._paginator.collect_with_progress(
+                                http_request,
+                                send_page=send_progress_page,
+                                on_progress=report_page_progress,
+                            )
+                        finally:
+                            if (
+                                previous_page_progress is not None
+                                and previous_page_progress.phase == "verifying"
+                            ):
+                                job.progress_state = msgspec.structs.replace(
+                                    job.progress_state,
+                                    pages_verifying=job.progress_state.pages_verifying
+                                    - 1,
+                                )
+                    elif self._rate_limit is not None and isinstance(
                         self._paginator, ManagedPaginationBackend
                     ):
 

@@ -7,6 +7,8 @@ from typing import Protocol, runtime_checkable
 
 import msgspec
 
+from pfmsoft.eve_link.progress import PageProgress
+
 
 def _empty_headers() -> dict[str, str]:
     return {}
@@ -152,6 +154,7 @@ class PaginationBackend(Protocol):
 
 type PageSender = Callable[[HttpRequest], Awaitable[HttpResponse]]
 type ManagedPageSender = Callable[[HttpRequest, PageSender], Awaitable[HttpResponse]]
+type PageProgressCallback = Callable[[PageProgress], None]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -174,6 +177,21 @@ class ManagedPaginationBackend(PaginationBackend, Protocol):
         self, request: HttpRequest, *, send_page: ManagedPageSender
     ) -> HttpResponse:
         """Collect pages while allowing the coordinator to wrap each send."""
+        ...
+
+
+@runtime_checkable
+class ProgressPaginationBackend(ManagedPaginationBackend, Protocol):
+    """Managed pagination backend that reports per-collection page progress."""
+
+    async def collect_with_progress(
+        self,
+        request: HttpRequest,
+        *,
+        send_page: ManagedPageSender,
+        on_progress: PageProgressCallback,
+    ) -> HttpResponse:
+        """Collect pages and report current attempt counts and phase."""
         ...
 
 
