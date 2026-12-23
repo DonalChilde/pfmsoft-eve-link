@@ -10,11 +10,27 @@
 
 <!-- changelog-begin -->
 
-## [Unreleased](https://github.com/DonalChilde/pfmsoft-eve-link/compare/v0.4.10...dev)
+## [Unreleased](https://github.com/DonalChilde/pfmsoft-eve-link/compare/v0.5.0...dev)
 
 ### What's Changed
 
-The unreleased rewrite provides a protocol-based Python API and command-line
+### Added
+
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+## [0.5.0](https://github.com/DonalChilde/pfmsoft-eve-link/compare/v0.4.10...v0.5.0) - 2026-12-22
+
+### What's Changed
+
+This release provides a protocol-based Python API and command-line
 workflow for validated, cached, paginated, authenticated, and rate-limited ESI
 requests.
 
