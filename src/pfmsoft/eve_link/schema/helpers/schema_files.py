@@ -7,10 +7,10 @@ Accepted top-level shapes:
 - Timestamped schema envelope ({"schema", "timestamp"})
 """
 
+import json
 from pathlib import Path
 from typing import Any
 
-from pfmsoft.eve_snippets import json_io
 from whenever import Instant
 
 from pfmsoft.eve_link.schema.helpers.schema_check import (
@@ -19,7 +19,7 @@ from pfmsoft.eve_link.schema.helpers.schema_check import (
     is_raw_schema,
     is_timestamped_schema,
 )
-from pfmsoft.eve_link.schema.models import EsiSchema, EsiSchemaRoot
+from pfmsoft.eve_link.schema.models import EsiSchema
 
 
 def load_esi_schema(
@@ -54,13 +54,17 @@ def load_esi_schema(
                 timestamp=timestamp_value,
             )
         else:
-            return EsiSchemaRoot.model_validate({
-                "dereferenced_schema": schema_dict,
-                "timestamp": timestamp_value,
-            }).root
+            return EsiSchema(
+                dereferenced_schema=schema_dict,
+                timestamp=timestamp_value,
+            )
     if is_esi_schema_td(schema_dict):
         # EsiSchemaTD is expected to be dereferenced, so we can just pass it through.
-        return EsiSchemaRoot.model_validate(schema_dict).root
+        return EsiSchema(
+            raw_schema=schema_dict.get("raw_schema"),
+            dereferenced_schema=schema_dict["dereferenced_schema"],
+            timestamp=schema_dict["timestamp"],
+        )
     if is_timestamped_schema(schema_dict):
         # TimestampedSchema is expected not to be dereferenced.
         return EsiSchema.from_raw_schema(
@@ -87,7 +91,8 @@ def load_esi_schema_from_file(
     Returns:
         An instance of EsiSchema containing the loaded schema and its associated timestamp.
     """
-    loaded_schema = json_io.json_load_path(file_path)
+    with file_path.open("r", encoding="utf-8") as file:
+        loaded_schema = json.load(file)
 
     return load_esi_schema(loaded_schema, timestamp=timestamp)
 
@@ -103,6 +108,8 @@ def default_file_name_for_cached_schema(schema: EsiSchema) -> str:
         ``schema_<compatibility_date>_<timestamp_nanos>_esi_schema.json``.
     """
     timestamp_nanos = (
-        schema.timestamp_instant.timestamp_nanos() if schema.timestamp_instant else None
+        schema.timestamp_instant.timestamp(unit="nanosecond")
+        if schema.timestamp_instant
+        else None
     )
     return f"schema_{schema.compatibility_date}_{timestamp_nanos}_esi_schema.json"

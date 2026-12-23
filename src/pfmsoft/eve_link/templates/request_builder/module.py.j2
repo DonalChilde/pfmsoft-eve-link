@@ -1,9 +1,7 @@
 """Generated request builders for {{ module_name }}."""
 
 from typing import Any
-from uuid import UUID, uuid4
-
-from pfmsoft.eve_link.esi_request.models import EsiRequest
+from pfmsoft.eve_link.models import EsiAuthorization, EsiRequest
 from pfmsoft.eve_link.language import LangType
 
 X_COMPATIBILITY_DATE: str = "{{ compatibility_date }}"
@@ -20,7 +18,7 @@ def {{ operation.function_name }}(
     *,
     {% if operation.requires_authentication %}
     auth_character_id: int,
-    auth_credential_id: UUID,
+    credential_name: str,
     {% endif %}
     {% if operation.has_request_body %}
     request_body: Any,
@@ -46,13 +44,14 @@ def {{ operation.function_name }}(
     {% endif -%}
     {% endfor %}
     request = EsiRequest(
-        request_id=uuid4(),
         operation_id="{{ operation.operation_id }}",
         header_parameters=header_parameters,
         path_parameters=path_parameters,
         query_parameters=query_parameters,
-        {% if operation.requires_authentication %}auth_character_id=auth_character_id,
-        auth_credential_id=auth_credential_id,
+        {% if operation.requires_authentication %}authorization=EsiAuthorization(
+            credential_name=credential_name,
+            character_id=auth_character_id,
+        ),
         {% endif %}{% if operation.has_request_body %}request_body=request_body,{% endif %}
     )
     return request

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import cast
 
 import pytest
 from whenever import Instant
@@ -56,9 +57,17 @@ def _raw_openapi_schema() -> dict[str, object]:
 def _dereferenced_openapi_schema() -> dict[str, object]:
     """Build a minimal dereferenced OpenAPI schema."""
     schema = _raw_openapi_schema()
-    schema["paths"]["/status/"]["get"]["responses"]["200"]["content"][
-        "application/json"
-    ]["schema"] = {"type": "object", "properties": {"status": {"type": "string"}}}
+    paths = cast(dict[str, object], schema["paths"])
+    status = cast(dict[str, object], paths["/status/"])
+    operation = cast(dict[str, object], status["get"])
+    responses = cast(dict[str, object], operation["responses"])
+    response = cast(dict[str, object], responses["200"])
+    content = cast(dict[str, object], response["content"])
+    json_content = cast(dict[str, object], content["application/json"])
+    json_content["schema"] = {
+        "type": "object",
+        "properties": {"status": {"type": "string"}},
+    }
     return schema
 
 
@@ -69,12 +78,22 @@ def test_schema_shape_helpers_identify_supported_payloads() -> None:
     assert is_open_api_schema(raw) is True
     assert is_raw_schema(raw) is True
     assert is_esi_schema_td({"dereferenced_schema": {}, "timestamp": None}) is True
+    assert (
+        is_esi_schema_td(
+            {
+                "raw_schema": {},
+                "dereferenced_schema": {},
+                "timestamp": None,
+            }
+        )
+        is True
+    )
     assert is_timestamped_schema({"schema": {}, "timestamp": 1}) is True
 
 
 def test_schema_shape_helpers_reject_non_matching_shapes() -> None:
     """Return false when required top-level keys are missing."""
-    incomplete = {"openapi": "3.0.0", "info": {}, "paths": {}}
+    incomplete: dict[str, object] = {"openapi": "3.0.0", "info": {}, "paths": {}}
 
     assert is_open_api_schema(incomplete) is False
     assert is_raw_schema(_dereferenced_openapi_schema()) is False
@@ -93,6 +112,19 @@ def test_load_esi_schema_dereferences_raw_openapi_and_applies_timestamp() -> Non
         "type": "object",
         "properties": {"status": {"type": "string"}},
     }
+    assert schema.raw_schema == _raw_openapi_schema()
+
+
+def test_esi_schema_serialization_preserves_raw_document() -> None:
+    """Cached envelopes retain the original raw OpenAPI document."""
+    schema = load_esi_schema(_raw_openapi_schema())
+
+    restored = type(schema).deserialize(schema.serialize())
+
+    assert restored.raw_schema == _raw_openapi_schema()
+    assert restored.raw_schema is not restored.dereferenced_schema
+    reloaded = load_esi_schema(json.loads(schema.serialize()))
+    assert reloaded.raw_schema == _raw_openapi_schema()
 
 
 def test_load_esi_schema_accepts_dereferenced_openapi_without_timestamp() -> None:
@@ -109,10 +141,12 @@ def test_load_esi_schema_accepts_dereferenced_openapi_without_timestamp() -> Non
 
 def test_load_esi_schema_accepts_esi_schema_td_envelope() -> None:
     """Load a pre-dereferenced EsiSchemaTD envelope directly."""
-    schema = load_esi_schema({
-        "dereferenced_schema": _dereferenced_openapi_schema(),
-        "timestamp": "1970-01-01T00:00:00.000000123Z",
-    })
+    schema = load_esi_schema(
+        {
+            "dereferenced_schema": _dereferenced_openapi_schema(),
+            "timestamp": "1970-01-01T00:00:00.000000123Z",
+        }
+    )
 
     assert schema.timestamp == "1970-01-01T00:00:00.000000123Z"
     assert schema.compatibility_date == "2026-06-09"
@@ -120,10 +154,12 @@ def test_load_esi_schema_accepts_esi_schema_td_envelope() -> None:
 
 def test_load_esi_schema_accepts_timestamped_schema_envelope() -> None:
     """Load a timestamped raw schema envelope through the raw-schema path."""
-    schema = load_esi_schema({
-        "schema": _raw_openapi_schema(),
-        "timestamp": "1970-01-01T00:00:00.000000456Z",
-    })
+    schema = load_esi_schema(
+        {
+            "schema": _raw_openapi_schema(),
+            "timestamp": "1970-01-01T00:00:00.000000456Z",
+        }
+    )
 
     assert schema.timestamp == "1970-01-01T00:00:00.000000456Z"
     assert schema.operations["GetStatus"].path == "/status/"
@@ -133,10 +169,12 @@ def test_load_esi_schema_from_file_loads_json_file(tmp_path: Path) -> None:
     """Read the JSON payload from disk before delegating to the loader."""
     file_path = tmp_path / "schema.json"
     file_path.write_text(
-        json.dumps({
-            "schema": _raw_openapi_schema(),
-            "timestamp": "1970-01-01T00:00:00.000000789Z",
-        }),
+        json.dumps(
+            {
+                "schema": _raw_openapi_schema(),
+                "timestamp": "1970-01-01T00:00:00.000000789Z",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -154,10 +192,12 @@ def test_load_esi_schema_rejects_unknown_top_level_shape() -> None:
 
 def test_default_file_name_for_cached_schema_uses_date_and_timestamp() -> None:
     """Generate cache filenames from compatibility date and timestamp."""
-    schema = load_esi_schema({
-        "schema": _raw_openapi_schema(),
-        "timestamp": "1970-01-01T00:00:00.000123456Z",
-    })
+    schema = load_esi_schema(
+        {
+            "schema": _raw_openapi_schema(),
+            "timestamp": "1970-01-01T00:00:00.000123456Z",
+        }
+    )
 
     assert (
         default_file_name_for_cached_schema(schema)

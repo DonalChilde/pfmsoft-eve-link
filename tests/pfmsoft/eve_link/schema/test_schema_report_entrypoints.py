@@ -10,7 +10,7 @@ from pfmsoft.eve_link.schema.models import EsiSchema
 
 def _write_schema_json(path: Path) -> None:
     """Write a serialized EsiSchema payload for entrypoint tests."""
-    raw_schema = {
+    raw_schema: dict[str, object] = {
         "openapi": "3.0.0",
         "info": {"version": "2026-08-10", "title": "test-schema"},
         "servers": [{"url": "https://esi.evetech.net"}],
@@ -47,12 +47,14 @@ def test_schema_report_main_writes_file(tmp_path: Path) -> None:
     file_out = tmp_path / "schema_report.md"
     _write_schema_json(file_in)
 
-    code = schema_report.main([
-        "--from",
-        str(file_in),
-        "--to",
-        str(file_out),
-    ])
+    code = schema_report.main(
+        [
+            "--from",
+            str(file_in),
+            "--to",
+            str(file_out),
+        ]
+    )
 
     assert code == 0
     assert file_out.exists()

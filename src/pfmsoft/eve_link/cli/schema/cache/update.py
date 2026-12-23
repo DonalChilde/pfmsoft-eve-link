@@ -3,18 +3,16 @@
 from typing import Annotated
 
 import typer
-from pfmsoft.eve_snippets import markdown_table
-from pfmsoft.eve_snippets.httpx2.http_session_factory import client_manager
-from rich.console import Console
-from rich.markdown import Markdown
-from whenever import Instant
 
+from pfmsoft.eve_link import build_eve_link_user_agent
 from pfmsoft.eve_link.cli.helpers import get_eve_link_settings_from_context
+from pfmsoft.eve_link.http import HttpTransportAdapter
 from pfmsoft.eve_link.schema.cache.schema_cache_disk import (
     SchemaCacheEntry,
     SchemaCacheManager,
 )
-from pfmsoft.eve_link.settings import USER_AGENT
+from pfmsoft.eve_link.schema_provider import SchemaProvider
+from pfmsoft.eve_link.snippets.markdown_tables import MarkdownTable
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -44,32 +42,39 @@ def update_cache(
     With --all, fetches schemas for every available compatibility date from ESI.
     Existing entries for a date are replaced.
 
-    Examples:
-        Cache schema for a specific date:
-            eve-link schema cache update --date 2026-06-09
-
-        Cache all available schemas:
-            eve-link schema cache update --all
+    Example:
+        eve-link schema refresh
     """
     # ctx is an invisible typer context parameter — not documented in help.
-    if quiet:
-        messenger = Console(stderr=True, quiet=True)
-    else:
-        messenger = Console(stderr=True)
-
     settings = get_eve_link_settings_from_context(ctx)
-    manager = SchemaCacheManager(cache_directory=settings.schema_cache_directory)
+    cache_directory = settings.application_directory / "schema_cache"
+    manager = SchemaCacheManager(cache_directory=cache_directory)
+    current_entries = manager.list_entries()
+    provider = SchemaProvider(cache_directory=cache_directory)
 
-    with client_manager(user_agent=USER_AGENT) as session:
-        current_entries = manager.list_entries()
-        manager.fetch_updates(session=session)
-        updated_entries = manager.list_entries()
+    import asyncio
 
+    transport = HttpTransportAdapter(
+        timeout_seconds=60,
+        user_agent=build_eve_link_user_agent(),
+    )
+
+    async def refresh() -> tuple[str, ...]:
+        try:
+            return await provider.refresh(transport)
+        finally:
+            await transport.close()
+
+    try:
+        asyncio.run(refresh())
+    except Exception as error:
+        typer.echo(f"Unable to refresh schema cache: {error}", err=True)
+        raise typer.Exit(code=1) from error
+
+    updated_entries = manager.list_entries()
     report = _build_update_report(current_entries, updated_entries)
-    if plain:
-        print(report)
-    else:
-        messenger.print(Markdown(report))
+    if not quiet:
+        typer.echo(report)
 
 
 def _build_update_report(
@@ -87,17 +92,7 @@ def _build_update_report(
 
 def _build_cache_entries(entries: list[SchemaCacheEntry]) -> str:
     """Build a markdown table of cache entries."""
-    table = markdown_table.MarkdownTable(
-        headers=["Compatibility Date", "Timestamp (ns)", "UTC"],
-        rows=[
-            [
-                entry.compatibility_date,
-                Instant.parse_iso(entry.timestamp).timestamp_nanos()
-                if entry.timestamp
-                else "None",
-                entry.timestamp if entry.timestamp else "None",
-            ]
-            for entry in entries
-        ],
-    )
+    table = MarkdownTable(headers=["Compatibility Date", "Fetched At"])
+    for entry in entries:
+        table.add_row([entry.compatibility_date, entry.timestamp or "None"])
     return table.render()

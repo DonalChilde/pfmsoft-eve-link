@@ -1,28 +1,26 @@
 """Module for fetching the ESI OpenAPI schema and compatibility dates."""
 
+import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, TypedDict
+from typing import TypedDict, cast
 
+import msgspec
 from httpx2 import Client
-from pydantic import RootModel
 from whenever import Instant
 
-from pfmsoft.eve_link.settings import (
-    COMPATIBILITY_DATES_URL,
-    ESI_SCHEMA_CHANGELOG_URL,
-    ESI_SCHEMA_URL,
-)
-
 logger = logging.getLogger(__name__)
+COMPATIBILITY_DATES_URL = "https://esi.evetech.net/meta/compatibility-dates"
+ESI_SCHEMA_URL = "https://esi.evetech.net/meta/openapi.json"
+ESI_SCHEMA_CHANGELOG_URL = "https://esi.evetech.net/meta/changelog"
 
 
 @dataclass(slots=True, kw_only=True, frozen=True)
 class TimestampedSchema:
     """Represents a schema with an associated timestamp."""
 
-    schema: dict[str, Any]
+    schema: dict[str, object]
     """The downloaded schema data as a dictionary, typically representing the OpenAPI 
         schema fetched from the ESI API."""
     timestamp: str
@@ -32,20 +30,32 @@ class TimestampedSchema:
     @classmethod
     def deserialize(cls, json_string: str) -> TimestampedSchema:
         """Deserialize a JSON string into a TimestampedSchema instance."""
-        value = TimestampedSchemaRoot.model_validate_json(json_string).root
-        return value
+        value: object = json.loads(json_string)
+        try:
+            envelope = msgspec.convert(value, type=dict[str, object], strict=True)
+        except msgspec.ValidationError as error:
+            raise TypeError("Invalid timestamped schema JSON") from error
+        schema_value = envelope.get("schema")
+        timestamp = envelope.get("timestamp")
+        try:
+            schema = msgspec.convert(schema_value, type=dict[str, object], strict=True)
+        except msgspec.ValidationError as error:
+            raise TypeError("Invalid timestamped schema JSON") from error
+        if not isinstance(timestamp, str):
+            raise TypeError("Invalid timestamped schema JSON")
+        return cls(schema=schema, timestamp=timestamp)
 
     def serialize(self, indent: int | None = None) -> str:
         """Serialize the TimestampedSchema instance into a JSON string."""
-        return TimestampedSchemaRoot(root=self).model_dump_json(indent=indent)
+        return json.dumps(
+            {"schema": self.schema, "timestamp": self.timestamp},
+            indent=indent,
+        )
 
     @property
     def timestamp_instant(self) -> Instant:
         """Return the timestamp as an Instant object."""
         return Instant.parse_iso(self.timestamp)
-
-
-TimestampedSchemaRoot = RootModel[TimestampedSchema]
 
 
 @dataclass(slots=True, kw_only=True, frozen=True)
@@ -61,22 +71,39 @@ class TimestampedCompatibilityDates:
     @classmethod
     def deserialize(cls, json_string: str) -> TimestampedCompatibilityDates:
         """Deserialize a JSON string into a TimestampedCompatibilityDates instance."""
-        value = TimestampedCompatibilityDatesRoot.model_validate_json(json_string).root
-        return value
+        value: object = json.loads(json_string)
+        try:
+            envelope = msgspec.convert(value, type=dict[str, object], strict=True)
+        except msgspec.ValidationError as error:
+            raise TypeError("Invalid compatibility-dates JSON") from error
+        compatibility_dates = envelope.get("compatibility_dates")
+        timestamp = envelope.get("timestamp")
+        if not isinstance(compatibility_dates, list) or not isinstance(timestamp, str):
+            raise TypeError("Invalid compatibility-dates JSON")
+        dates: list[str] = []
+        for item in cast(list[object], compatibility_dates):
+            if not isinstance(item, str):
+                raise TypeError("Invalid compatibility-dates JSON")
+            dates.append(item)
+        return cls(
+            compatibility_dates=tuple(dates),
+            timestamp=timestamp,
+        )
 
     def serialize(self, indent: int | None = None) -> str:
         """Serialize the TimestampedCompatibilityDates instance into a JSON string."""
-        return TimestampedCompatibilityDatesRoot(root=self).model_dump_json(
-            indent=indent
+        return json.dumps(
+            {
+                "compatibility_dates": list(self.compatibility_dates),
+                "timestamp": self.timestamp,
+            },
+            indent=indent,
         )
 
     @property
     def timestamp_instant(self) -> Instant:
         """Return the timestamp as an Instant object."""
         return Instant.parse_iso(self.timestamp)
-
-
-TimestampedCompatibilityDatesRoot = RootModel[TimestampedCompatibilityDates]
 
 
 def fetch_schema(
@@ -127,6 +154,8 @@ def fetch_schema(
 
 
 class CompatibilityDatesResponse(TypedDict):
+    """Typed HTTP compatibility-date response."""
+
     compatibility_dates: list[str]
 
 

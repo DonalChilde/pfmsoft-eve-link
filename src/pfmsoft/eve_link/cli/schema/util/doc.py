@@ -1,14 +1,11 @@
 """Generate markdown documentation from a serialized EsiSchema JSON payload."""
 
+import tempfile
 from pathlib import Path
 from typing import Annotated
 
 import typer
-from pfmsoft.eve_snippets import save_text_file
-from rich.console import Console
-from rich.markdown import Markdown
 
-from pfmsoft.eve_link.cli.helpers import get_stdin
 from pfmsoft.eve_link.schema.models import EsiSchema
 from pfmsoft.eve_link.schema.schema_report import generate_esi_schema_markdown_report
 
@@ -71,38 +68,32 @@ def generate_schema_doc(
     per-operation section that covers summary, parameters, request body, response schema,
     and extension fields.
     """
-    if quiet:
-        messenger = Console(stderr=True, quiet=True)
-    else:
-        messenger = Console(stderr=True)
     if file_in is None:
-        messenger.print(
-            "[red]Error: A schema source is required. Use --from <path> or --from - for stdin.[/red]"
+        typer.echo(
+            "A schema source is required. Use --from <path> or --from - for stdin.",
+            err=True,
         )
         raise typer.Exit(code=1)
 
     if file_in == Path("-"):
         try:
-            input_data = get_stdin()
+            import sys
+
+            input_data = sys.stdin.read()
             esi_schema = EsiSchema.deserialize(input_data)
         except Exception as e:
-            messenger.print(
-                f"[red]Error: Failed to load schema from JSON input - {e}[/red]"
-            )
+            typer.echo(f"Failed to load schema from JSON input - {e}", err=True)
             raise typer.Exit(code=1) from e
     else:
         try:
             esi_schema = EsiSchema.deserialize(file_in.read_text(encoding="utf-8"))
         except Exception as e:
-            messenger.print(f"[red]Error: Failed to read input file - {e}[/red]")
+            typer.echo(f"Failed to read input file - {e}", err=True)
             raise typer.Exit(code=1) from e
 
     markdown_doc = generate_esi_schema_markdown_report(schema=esi_schema)
     if file_out == Path("-"):
-        if plain:
-            print(markdown_doc)
-        else:
-            messenger.print(Markdown(markdown_doc))
+        typer.echo(markdown_doc)
         raise typer.Exit()
 
     if file_out.suffix == ".md":
@@ -111,14 +102,28 @@ def generate_schema_doc(
         schema_compat_date = esi_schema.compatibility_date
         default_file_name = f"schema_docs_{schema_compat_date}.md"
         file_path = file_out / default_file_name
+    if file_path.exists() and not overwrite:
+        typer.echo(f"Refusing to overwrite existing output: {file_path}", err=True)
+        raise typer.Exit(code=1)
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
     try:
-        output_path = save_text_file(
-            text=markdown_doc,
-            directory=file_path.parent,
-            filename=file_path.name,
-            overwrite=overwrite,
-        )
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=file_path.parent,
+            prefix=f".{file_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            temporary_file.write(markdown_doc)
+        temporary_path.replace(file_path)
     except Exception as e:
-        messenger.print(f"[red]Error: Failed to save output file - {e}[/red]")
+        typer.echo(f"Failed to save output file - {e}", err=True)
         raise typer.Exit(code=1) from e
-    messenger.print(f"[green]Markdown documentation saved to {output_path}[/green]")
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+    if not quiet:
+        typer.echo(f"Markdown documentation saved to {file_path}", err=True)
