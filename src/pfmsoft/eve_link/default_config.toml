@@ -1,0 +1,8 @@
+# Maximum simultaneous ESI requests and request starts per minute.
+[scheduler]
+max_in_flight = 10
+starts_per_minute = 600
+
+# Minimum level for standalone file logging.
+[logging]
+level = "INFO"

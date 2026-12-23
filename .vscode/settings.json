@@ -1,9 +1,5 @@
 {
-  // "python.defaultInterpreterPath": ".venv/bin/python",
-  
-  "python.autoComplete.extraPaths": [
-    "./src"
-  ],
+  "python.autoComplete.extraPaths": ["./src"],
   "python.testing.unittestEnabled": false,
   "python.testing.pytestEnabled": true,
   "python.testing.cwd": "${workspaceFolder}",
@@ -14,41 +10,33 @@
     "--cov-report=xml:coverage.xml"
   ],
   "[git-commit]": {
-    "editor.rulers": [
-      50
-    ]
+    "editor.rulers": [50]
   },
   "[toml]": {
     "editor.defaultFormatter": "tamasfe.even-better-toml",
     "editor.formatOnSave": true
-},
+  },
   "[python]": {
-    "editor.rulers": [
-      88,
-      120
-    ],
+    "editor.rulers": [88, 120],
     "editor.formatOnSave": true,
     "editor.codeActionsOnSave": {
       "source.organizeImports.ruff": "always"
     },
-    "editor.defaultFormatter": "charliermarsh.ruff",
+    "editor.defaultFormatter": "charliermarsh.ruff"
   },
-  "[markdown]": {
-    "editor.defaultFormatter": "charliermarsh.ruff",
-    "editor.formatOnSave": true,
-    "editor.formatOnSaveMode": "file"
-  },
-  "insertDateString.format": "iso",
-  "python.analysis.extraPaths": [
-    "./src"
-  ],
-  "liveServer.settings.port": 5501,
-  "esbonio.server.enabled": true,
-  "esbonio.sphinx.confDir": "${workspaceFolder}/docs/source",
-  "esbonio.sphinx.buildDir": "${workspaceFolder}/docs/build",
+  "python.analysis.extraPaths": ["./src"],
   "editor.quickSuggestions": {
     "comments": "on"
   },
   "python.analysis.typeCheckingMode": "strict",
-  "ruff.format.preview": true
+  "ruff.format.preview": true,
+  "[markdown]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.formatOnSave": true
+  },
+  "github.copilot.chat.commitMessageGeneration.instructions": [
+    {
+      "file": "COMMIT.md"
+    }
+  ]
 }

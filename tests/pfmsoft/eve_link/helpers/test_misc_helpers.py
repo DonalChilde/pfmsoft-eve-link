@@ -25,7 +25,7 @@ def test_is_alphanum_or_dash_checks_strings_and_characters() -> None:
 
 def test_resolve_internal_refs_recursively_resolves_nested_objects() -> None:
     """Resolve referenced objects inside dict and list structures."""
-    parent = {
+    parent: dict[str, object] = {
         "components": {
             "schemas": {
                 "Address": {

@@ -1,24 +1,24 @@
 [project]
 name = "pfmsoft-eve-link"
-version = "0.4.10"
+version = "0.5.0"
 description = "A command line first interface to the Eve Online ESI API"
 readme = "README.md"
 authors = [{ name = "Chad Lowe", email = "pfmsoft.dev@gmail.com" }]
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
-    "httpx2>=2.12.0",
+    "diskcache-oxide>=0.5.8",
+    "httpx2>=2.17.0",
     "jinja2>=3.1.6",
     "mdformat>=1.0.0",
     "mdformat-gfm>=1.0.0",
-    "pfmsoft-api-request>=0.1.9",
-    "pfmsoft-eve-auth-manager>=0.4.6",
-    "pfmsoft-eve-snippets>=0.1.8",
-    "pydantic>=2.13.5",
-    "pydantic-settings>=2.15.0",
+    "msgspec>=0.23.0",
+    "pfmsoft-eve-auth-manager>=0.5.1",
+    "pfmsoft-eve-sd>=0.6.1",
+    "python-dotenv>=1.2.4",
     "pyyaml>=6.0.3",
     "rich>=15.0.0",
-    "typer>=0.27.2",
-    "whenever>=0.10.5",
+    "typer>=0.29.3",
+    "whenever>=0.11.0",
 ]
 # https://packaging.python.org/en/latest/specifications/license-expression/#specification
 license = "MIT"
@@ -35,7 +35,7 @@ Source = "https://github.com/DonalChilde/pfmsoft-eve-link"
 eve-link = "pfmsoft.eve_link.cli.main_typer:app"
 
 [build-system]
-requires = ["uv_build>=0.11.21,<0.12.0"]
+requires = ["uv_build>=0.13.12,<0.14.0"]
 build-backend = "uv_build"
 
 # For a namespaced project
@@ -47,9 +47,8 @@ exclude-newer = "1 week"
 
 # Don't wait for internal package updates.
 [tool.uv.exclude-newer-package]
-pfmsoft-eve-snippets = false
-pfmsoft-api-request = false
 pfmsoft-eve-auth-manager = false
+pfmsoft-eve-sd = false
 
 [tool.pytest.ini_options]
 pythonpath = "src"
@@ -63,10 +62,7 @@ branch = true
 parallel = true
 
 [tool.ruff.lint]
-select = ["B", "UP", "D", "FIX", "I", "F401"]
-# non-imperative-mood (D401)
-ignore = ["D401", "D101", "D421"]
-# extend-select = ["I"]
+extend-select = ["D"]
 
 
 [tool.ruff.lint.pydocstyle]
@@ -78,9 +74,10 @@ docstring-code-line-length = 88
 
 [dependency-groups]
 dev = [
-    "mkdocstrings-python>=2.0.7",
-    "pytest>=9.1.1",
+    "mkdocstrings-python>=2.0.11",
+    "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
-    "ruff>=0.16.5",
-    "zensical>=0.0.57",
+    "ruff>=0.17.6",
+    "ty>=1.4.0",
+    "zensical>=0.1.5",
 ]

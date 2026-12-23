@@ -4,9 +4,6 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-from pfmsoft.eve_snippets import save_text_file
-from rich.console import Console
-from rich.markdown import Markdown
 
 from pfmsoft.eve_link.cli.helpers import get_eve_link_settings_from_context
 from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
@@ -68,50 +65,43 @@ def doc_cache(
 
     Examples:
         Print docs to stdout:
-            eve-link schema cache doc --date 2026-06-09
+            eve-link schema doc --date 2026-06-09
 
-        Save docs to a directory (auto-named):
-            eve-link schema cache doc --date 2026-06-09 --to ./docs/
-
-        Save docs to a specific file:
-            eve-link schema cache doc --date 2026-06-09 --to ./docs/esi.md
+        Save docs to a file:
+            eve-link schema doc --date 2026-06-09 --to ./docs/esi.md
     """
     # ctx is an invisible typer context parameter — not documented in help.
-    if quiet:
-        messenger = Console(stderr=True, quiet=True)
-    else:
-        messenger = Console(stderr=True)
-
     settings = get_eve_link_settings_from_context(ctx)
-    manager = SchemaCacheManager(cache_directory=settings.schema_cache_directory)
+    manager = SchemaCacheManager(
+        cache_directory=settings.application_directory / "schema_cache"
+    )
 
     try:
         available_dates = [entry.compatibility_date for entry in manager.list_entries()]
         if compatibility_date not in available_dates:
-            messenger.print(
-                f"[red]Error: No cached schema found for {compatibility_date}. Available "
-                f"dates are {available_dates}[/red]"
+            typer.echo(
+                f"No cached schema found for {compatibility_date}. "
+                f"Available dates are {available_dates}",
+                err=True,
             )
             raise typer.Exit(code=1)
         esi_schema = manager.load(compatibility_date=compatibility_date)
     except typer.Exit:
         raise
     except FileNotFoundError as e:
-        messenger.print(
-            f"[red]Error: No cached schema found for {compatibility_date}.[/red]"
+        typer.echo(
+            f"No cached schema found for {compatibility_date}.",
+            err=True,
         )
         raise typer.Exit(code=1) from e
     except Exception as e:
-        messenger.print(f"[red]Error: Failed to load cached schema - {e}[/red]")
+        typer.echo(f"Failed to load cached schema - {e}", err=True)
         raise typer.Exit(code=1) from e
 
     markdown_doc = generate_esi_schema_markdown_report(schema=esi_schema)
 
     if file_out == Path("-"):
-        if plain:
-            print(markdown_doc)
-        else:
-            messenger.print(Markdown(markdown_doc))
+        typer.echo(markdown_doc)
         raise typer.Exit()
 
     if file_out.suffix == ".md":
@@ -121,14 +111,30 @@ def doc_cache(
         file_path = file_out / default_file_name
 
     try:
-        output_path = save_text_file(
-            text=markdown_doc,
-            directory=file_path.parent,
-            filename=file_path.name,
-            overwrite=overwrite,
-        )
+        if file_path.exists() and not overwrite:
+            raise typer.Exit(code=1)
+        import tempfile
+
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=file_path.parent,
+                prefix=f".{file_path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as temporary_file:
+                temporary_path = Path(temporary_file.name)
+                temporary_file.write(markdown_doc)
+            temporary_path.replace(file_path)
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
     except Exception as e:
-        messenger.print(f"[red]Error: Failed to save output file - {e}[/red]")
+        typer.echo(f"Failed to save output file - {e}", err=True)
         raise typer.Exit(code=1) from e
 
-    messenger.print(f"[green]Markdown documentation saved to {output_path}[/green]")
+    if not quiet:
+        typer.echo(f"Markdown documentation saved to {file_path}", err=True)

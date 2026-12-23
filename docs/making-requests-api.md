@@ -1,139 +1,109 @@
 # Making Requests Via the API
 
-An example of using the API to make a request. This script can be found in the /examples directory, market_orders_env.py
+## Settings-driven construction
+
+The default factory composes the HTTP transport, response cache, persistent
+rate-limit state, schema provider, pagination, and eve-auth adapter from one
+resolved settings snapshot. It requires Python 3.15 or newer and network access
+when an operation fetches schemas or calls ESI.
 
 ```python
 # /// script
-# requires-python = ">=3.14"
-# dependencies = [
-#     "pfmsoft-eve-link>=0.4.1",
-#     "typer>=0.26.8",
-# ]
+# requires-python = ">=3.15"
+# dependencies = ["pfmsoft-eve-link"]
 # ///
-"""This script fetches market orders for a given region ID from the EVE Online API and saves them to a file or prints them to stdout.
-
-This is not the most efficient way to make repeated requests via the API, but it is fine
-for a single request, and offers an example of populating settings from environment variables.
-"""
-
 import asyncio
-from pathlib import Path
-from typing import Annotated
-from uuid import uuid4
 
-import typer
-from pfmsoft.eve_snippets import save_text_file
-from pfmsoft.eve_snippets.httpx2.http_session_factory import client_manager
-
-from pfmsoft.eve_link import EsiRequest, make_request
-from pfmsoft.eve_link.esi_request.models import FailedEsiResponse
-from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
-from pfmsoft.eve_link.settings import USER_AGENT, get_settings
-
-app = typer.Typer(no_args_is_help=True)
-
-# This command can be run with the following command line:
-# The --active flag tells uv to use the active virtual environment, a convenience for development.
-# The flag can be removed if you are not doing active development on pfmsoft-eve-link.
-# uv run --active ./examples/market_orders_env.py 10000002 --filepath ./dev/tmp/scratch/market_orders.json --overwrite
+from pfmsoft.eve_link import create_eve_link, get_settings
 
 
-@app.command()
-def main(
-    region_id: Annotated[
-        int, typer.Argument(help="The region ID to fetch market orders for")
-    ],
-    filepath: Annotated[
-        Path,
-        typer.Option(
-            "--filepath",
-            help="Path to the file where the market orders will be saved. Use '-' to print to stdout.",
-            exists=False,
-            file_okay=True,
-            dir_okay=False,
-            show_default=True,
-        ),
-    ] = Path("-"),
-    indent: Annotated[
-        int,
-        typer.Option(
-            "--indent",
-            help="Number of spaces to use for indentation in the output JSON",
-            show_default=True,
-        ),
-    ] = 2,
-    overwrite: Annotated[
-        bool,
-        typer.Option(
-            "--overwrite",
-            help="Whether to overwrite the output file if it already exists",
-            show_default=True,
-        ),
-    ] = False,
-):
-    """Fetch market orders for a given region ID from the EVE Online API and save them to a file or print to stdout."""
-    # This script get its settings from get_settings(), which allows some default settings
-    # to be overridden by environment variables. You can set these variables in a .env
-    # file or directly in the shell. See the documentation for pfmsoft-eve-link for more
-    # information on the available environment variables.
+async def main() -> None:
     settings = get_settings()
+    eve_link = await create_eve_link(settings)
 
-    # Use the latest schema from the schema cache. If the cache is empty, or new schemas
-    # are available, fetch them from the ESI API and cache them.
-    schema_manager = SchemaCacheManager(cache_directory=settings.schema_cache_directory)
-    with client_manager(USER_AGENT) as session:
-        schema_manager.fetch_updates(session=session)
-    esi_schema = schema_manager.latest_schema()
-    if esi_schema is None:
-        typer.echo(
-            f"Failed to fetch the latest schema. Please check your cache and try again."
-        )
-        raise typer.Exit(code=1)
-
-    # Define the ESI request for fetching market orders in the specified region. The
-    # request is constructed with a unique request ID, the operation ID for fetching
-    # market orders, and the necessary path and query parameters.
-    market_orders_request = EsiRequest(
-        request_id=uuid4(),
-        operation_id="GetMarketsRegionIdOrders",
-        path_parameters={"region_id": region_id},
-        query_parameters={"order_type": "all"},
-    )
-    # Make the request to the ESI API using the defined request and the latest schema.
-    # This is fine for one-off requests, but for production use, you may want keep the
-    # EsiLink object around and reuse it for multiple requests, top avoid the overhead
-    # of reinitializing it for each request.
-    response = asyncio.run(
-        make_request(
-            request=market_orders_request, settings=settings, schema=esi_schema
-        )
-    )
-    if isinstance(response, FailedEsiResponse):
-        # Prints a failure message to the console if the request fails, including any
-        # error messages returned by the API. You could also log this error or handle
-        # it in other ways as needed. The FailedEsiResponse object contains more detailed
-        # information about the failure, which can be accessed through its attributes.
-        typer.echo(
-            f"Failed to fetch market orders for region {region_id}: {response.failed_response.error_messages}"
-        )
-        raise typer.Exit(code=1)
-
-    # If the request is successful, the response is serialized to JSON and either saved
-    # to the specified file or printed to stdout, depending on the value of the filepath
-    # argument. The --overwrite flag controls whether an existing file will be overwritten.
-    if filepath != Path("-"):
-        output_path = save_text_file(
-            text=response.serialize(indent=indent),
-            directory=filepath.parent,
-            filename=filepath.name,
-            overwrite=overwrite,
-        )
-        typer.echo(f"Market orders saved to {output_path}")
-        raise typer.Exit()
-    print(response)
+    async with eve_link:
+        job = eve_link.run({"operation_id": "GetStatus"})
+        async with job:
+            async for result in job.results():
+                print(result)
 
 
-if __name__ == "__main__":
-    app()
-
+asyncio.run(main())
 ```
+
+`get_settings()` resolves eve-link, eve-auth, and eve-sd settings without
+creating files or directories. Call `initialize_settings(get_settings())` when
+the application should create each app's configuration and logging directories
+through its own settings API. Initialization does not create authorization or
+SDE databases.
+
+The factory-created facade owns and closes its transport, response cache, and
+rate-limit state in reverse construction order. Factory construction may create
+local runtime cache and rate-limit storage, but schema discovery and
+authorization storage remain lazy; it does not fetch schemas or open the
+authorization database. An authenticated request requires a credential already
+stored by eve-auth. See [Authentication](./authentication.md) for setup.
+
+`EveLink(...)` remains available for applications that need custom backends.
+Directly injected backends are caller-owned by default and must be closed by the
+embedding application. Eve-sd settings are available as
+`settings.eve_sd_settings`; use eve-sd's public factories to create the desired
+client or database rather than opening SDE storage implicitly through EveLink.
+
+## Jobs and resource ownership
+
+`EveLink.run()` and `EveLink.validate()` return a job. Read `job.progress` for an
+immutable snapshot with `state`, `total`, `accepted`, `completed`, `cache_hits`,
+`failed`, `cancelled`, and `elapsed_seconds`, as well as rate-limit counts and
+wait time. `rate_limit_420_count` and `rate_limit_429_count` count published
+`EsiFailure` results whose final HTTP status is 420 or 429; intermediate
+rate-limit responses recovered by retry are not counted.
+`cumulative_rate_limit_wait_seconds` sums reservation-wait delays. Concurrent
+waits can overlap, so this value is not total wall-clock time spent waiting.
+Cache hits, failed results, and cancelled results are subsets of completed; a
+request-level failure does not by itself make the job fail.
+
+For progress-capable pagination backends, snapshots also expose `pages_total`,
+`pages_completed`, `paged_collections`, `pages_verifying`, `page_retries`, and
+`page_restarts`. Page totals are discovered during execution and include
+completed collections. A consistency restart or cache-conflict refetch replaces
+that collection's previous counts; retries and verification fetches do not add
+pages. Cached responses and backends without page-progress support do not
+contribute counts.
+An `XPagesCollector` subclass overriding the collection method used by the
+facade must implement `collect_with_progress` to opt in to page-progress
+reporting.
+
+Single requests have a total of one. Sized inputs report their size at
+submission; avoid modifying them while the job runs. Unsized and async inputs
+have an unknown total (`None`) until successfully exhausted. Cancellation or an
+input failure may leave the total unknown. The final snapshot remains available
+after the job ends.
+
+Construct a facade once and reuse it on a single event loop. It permits one
+active result-stream consumer per job. Use `async with job` to ensure the job is
+closed; call `await job.cancel()` to cancel it explicitly. Set `details=True` in
+`EveLink.run(..., details=True)` to include optional response timing and safe
+metadata in successful results. The facade closes only transports and caches
+marked as owned by it when constructed directly. A factory-created facade closes
+all of its factory-owned resources, including persistent rate-limit state.
+
+Facade shutdown waits for resource cleanup even when its caller is repeatedly
+cancelled. Concurrent and repeated shutdown calls wait for the same cleanup;
+resource cleanup failures are surfaced rather than hidden by cancellation.
+
+`await job.cancel()` preserves queued results and waits for accepted work to
+finish cancellation cleanup. If its caller is cancelled, cleanup still finishes
+before `CancelledError` propagates, even with repeated cancellation. Closing a
+job also finishes cleanup but discards undelivered results.
+
+An input-stream failure stops new requests while accepted work is drained.
+Cancelling that drain still preserves cancellation results for accepted
+requests. The input failure is reported as a job-level error after queued
+results are yielded.
+
+`network_requests_completed` counts finished transport attempts attributed to a
+job, including failed or cancelled sends, retries, and X-Pages verification
+fetches. Cache hits and pre-send failures add no attempts. Schema discovery,
+authentication calls, and transport sends hidden inside unmanaged custom
+paginators are not included.

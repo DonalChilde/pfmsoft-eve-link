@@ -7,9 +7,8 @@ operation lookup by operationId and helper metadata used by validation and docs.
 from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Self, TypedDict, cast
+from typing import Any, Literal, Self, TypedDict, cast
 
-from pydantic import RootModel
 from whenever import Instant
 
 from pfmsoft.eve_link.helpers.resolve_json_ref import resolve_internal_refs
@@ -103,8 +102,7 @@ class SchemaOperation:
     def responses_200(self) -> dict[str, Any]:
         """Extract the response schema from the operation object, if present."""
         success_responses = (
-            self.operation_schema
-            .get("responses", {})
+            self.operation_schema.get("responses", {})
             .get("200", {})
             .get("content", {})
             .get("application/json", {})
@@ -125,19 +123,44 @@ class SchemaOperation:
         )
 
     @property
+    def pagination_scheme(self) -> Literal["x-pages", "cursor", "from_id", "none"]:
+        """Identify the documented pagination mechanism for the operation."""
+        explicit = self.operation_schema.get("x-pagination")
+        explicit_schemes: dict[str, Literal["x-pages", "cursor", "from_id", "none"]] = {
+            "cursor": "cursor",
+            "from-id": "from_id",
+            "from_id": "from_id",
+        }
+        if explicit is not None and explicit not in explicit_schemes:
+            raise ValueError(
+                f"Operation {self.operation_id} has unsupported x-pagination "
+                f"value {explicit!r}"
+            )
+
+        response = self.operation_schema.get("responses", {}).get("200", {})
+        headers = response.get("headers", {})
+        has_x_pages = any(str(name).casefold() == "x-pages" for name in headers)
+        if explicit is not None and has_x_pages:
+            raise ValueError(
+                f"Operation {self.operation_id} has conflicting pagination metadata"
+            )
+        if explicit is not None:
+            return explicit_schemes[cast(str, explicit)]
+        if has_x_pages:
+            return "x-pages"
+        if any(param.get("name") == "from_id" for param in self.query_parameters):
+            return "from_id"
+        return "none"
+
+    @property
     def is_paged(self) -> bool:
-        """Determine if the operation is paged based on the presence of pagination-related parameters."""
-        for param in self.query_parameters:
-            if param.get("name") in {"page"}:
-                return True
-        return False
+        """Determine whether the operation declares a supported pagination scheme."""
+        return self.pagination_scheme != "none"
 
     @property
     def is_cached(self) -> bool:
         """Determine if the operation is cacheable."""
-        if self.method in {"GET", "get"}:
-            return True
-        return False
+        return self.method in {"GET", "get"}
 
     @property
     def summary(self) -> str | None:
@@ -170,11 +193,11 @@ class SchemaOperation:
 
 
 class EsiSchemaTD(TypedDict):
+    """Serialized EsiSchema envelope."""
+
+    raw_schema: dict[str, Any] | None
     dereferenced_schema: dict[str, Any]
     timestamp: str | None
-
-
-EsiSchemaTDRoot = RootModel[EsiSchemaTD]
 
 
 @dataclass(slots=True, kw_only=True)
@@ -188,6 +211,7 @@ class EsiSchema:
     """
 
     dereferenced_schema: dict[str, Any]
+    raw_schema: dict[str, Any] | None = None
     timestamp: str | None = None
     """The timestamp associated with the schema, representing the timestamp when the
         schema was fetched as an ISO 8601 string. This field is optional and can be None 
@@ -221,13 +245,55 @@ class EsiSchema:
         - dereferenced_schema
         - timestamp
         """
-        return EsiSchemaRoot(root=self).model_dump_json(indent=indent)
+        import json
+
+        return json.dumps(
+            {
+                "raw_schema": self.raw_schema,
+                "dereferenced_schema": self.dereferenced_schema,
+                "timestamp": self.timestamp,
+            },
+            indent=indent,
+        )
 
     @classmethod
     def deserialize(cls, json_str: str) -> EsiSchema:
         """Deserialize an EsiSchema compatible JSON string into an EsiSchema instance."""
-        model = EsiSchemaRoot.model_validate_json(json_str).root
-        return model
+        import json
+
+        value: object = json.loads(json_str)
+        if not isinstance(value, dict):
+            raise TypeError("Invalid EsiSchema JSON envelope")
+        envelope = cast(dict[object, object], value)
+        if not all(isinstance(key, str) for key in envelope):
+            raise TypeError("Invalid EsiSchema JSON envelope")
+        typed_envelope = cast(dict[str, object], envelope)
+        dereferenced_schema = typed_envelope.get("dereferenced_schema")
+        raw_schema = typed_envelope.get("raw_schema")
+        timestamp = typed_envelope.get("timestamp")
+        if not isinstance(dereferenced_schema, dict):
+            raise TypeError("Invalid dereferenced schema")
+        if raw_schema is not None and not isinstance(raw_schema, dict):
+            raise TypeError("Invalid raw schema")
+        if timestamp is not None and not isinstance(timestamp, str):
+            raise ValueError("Invalid schema timestamp")
+        dereferenced_schema = cast(dict[object, object], dereferenced_schema)
+        if not all(isinstance(key, str) for key in dereferenced_schema):
+            raise TypeError("Invalid dereferenced schema")
+        raw_schema = (
+            None if raw_schema is None else cast(dict[object, object], raw_schema)
+        )
+        if raw_schema is not None and not all(
+            isinstance(key, str) for key in raw_schema
+        ):
+            raise TypeError("Invalid raw schema")
+        return cls(
+            raw_schema=(
+                cast(dict[str, Any], raw_schema) if raw_schema is not None else None
+            ),
+            dereferenced_schema=cast(dict[str, Any], dereferenced_schema),
+            timestamp=timestamp,
+        )
 
     def _build_schema_operations(self) -> None:
         """Build the schema operations dictionary from the dereferenced schema."""
@@ -278,7 +344,11 @@ class EsiSchema:
             An instance of EsiSchema with the dereferenced schema.
         """
         dereferenced_schema = resolve_internal_refs(raw_schema, raw_schema)
-        return cls(dereferenced_schema=dereferenced_schema, timestamp=timestamp)
+        return cls(
+            raw_schema=deepcopy(raw_schema),
+            dereferenced_schema=dereferenced_schema,
+            timestamp=timestamp,
+        )
 
     @property
     def operations(self) -> dict[str, SchemaOperation]:
@@ -321,13 +391,9 @@ class EsiSchema:
     def content_languages(self) -> set[str]:
         """Get the content languages supported by the ESI API from the schema."""
         return set(
-            self.dereferenced_schema
-            .get("components", {})
+            self.dereferenced_schema.get("components", {})
             .get("headers", {})
             .get("ContentLanguage", {})
             .get("schema", {})
             .get("enum", [])
         )
-
-
-EsiSchemaRoot = RootModel[EsiSchema]
