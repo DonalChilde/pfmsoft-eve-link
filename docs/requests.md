@@ -34,6 +34,13 @@ Simple path and header arrays are comma-separated; path array elements are
 percent-encoded individually so reserved characters do not become delimiters.
 Boolean path, query, and header values use lowercase `true` and `false`.
 
+Supported parameter styles are `simple` for paths and headers, `form` for queries,
+and `spaceDelimited` or `pipeDelimited` for non-exploded query arrays. Unimplemented
+`matrix`, `label`, and `deepObject` styles, object-valued parameters, and nested
+parameter arrays are rejected rather than converted to Python representations.
+JSON request bodies may still contain objects and nested arrays when the schema
+permits them.
+
 ## Examples
 
 A public request with no parameters:

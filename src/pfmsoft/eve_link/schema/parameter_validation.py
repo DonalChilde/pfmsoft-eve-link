@@ -9,6 +9,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, cast
 
+import msgspec
+
 from pfmsoft.eve_link.models import EsiError
 from pfmsoft.eve_link.schema.operation_index import (
     FrozenJson,
@@ -24,6 +26,49 @@ type _Dialect = Literal["3.0", "3.1"]
 
 class ParameterSchemaError(ValueError):
     """A parameter schema is invalid or uses an unsupported feature."""
+
+
+def _parameter_default(
+    parameter: ParameterMetadata, *, index: OperationIndex
+) -> object:
+    """Resolve a parameter's default against its pinned schema document."""
+    schema = parameter.schema
+    if "$ref" in schema:
+        reference = schema["$ref"]
+        if not isinstance(reference, str) or len(schema) != 1:
+            raise ParameterSchemaError(
+                "Invalid or ambiguous parameter schema reference"
+            )
+        try:
+            schema = index.resolve_schema_reference(reference=reference)
+        except SchemaReferenceError as error:
+            raise ParameterSchemaError("Invalid parameter schema reference") from error
+    return schema.get("default", msgspec.UNSET)
+
+
+def _parameter_serialization_error(
+    value: object, *, parameter: ParameterMetadata
+) -> str | None:
+    """Describe unsupported wire encodings without echoing parameter values."""
+    supported = (
+        {"form", "spaceDelimited", "pipeDelimited"}
+        if parameter.location == "query"
+        else {"simple"}
+    )
+    if parameter.style not in supported:
+        return f"Unsupported parameter serialization style '{parameter.style}'"
+    if parameter.style in {"spaceDelimited", "pipeDelimited"} and (
+        parameter.explode or not isinstance(value, (list, tuple))
+    ):
+        return "Unsupported delimited-array parameter serialization settings"
+    if isinstance(value, Mapping):
+        return "Object parameter serialization is unsupported"
+    if isinstance(value, (list, tuple)) and any(
+        isinstance(item, (Mapping, list, tuple))
+        for item in cast(Sequence[object], value)
+    ):
+        return "Nested array parameter serialization is unsupported"
+    return None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

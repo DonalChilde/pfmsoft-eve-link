@@ -17,6 +17,8 @@ from pfmsoft.eve_link.schema.operation_index import (
 )
 from pfmsoft.eve_link.schema.parameter_validation import (
     ParameterSchemaError,
+    _parameter_default,
+    _parameter_serialization_error,
     validate_parameter_value,
     validate_schema_value,
 )
@@ -90,6 +92,14 @@ def _validate_location(
         error = validate_parameter_value(value, parameter=parameter, index=index)
         if error is not None:
             errors.append(_error(f"Invalid {location} parameter: {error.message}"))
+        else:
+            serialization_error = _parameter_serialization_error(
+                value, parameter=parameter
+            )
+            if serialization_error is not None:
+                errors.append(
+                    _error(f"Invalid {location} parameter: {serialization_error}")
+                )
 
     for name, parameter in declared.items():
         if name in supplied:
@@ -105,6 +115,23 @@ def _validate_location(
                 continue
         if parameter.required:
             errors.append(_error(f"Missing required {location} parameter"))
+    for name, parameter in declared.items():
+        if name in supplied or (
+            location == "query" and name == "page" and managed_page
+        ):
+            continue
+        if location == "header" and is_runtime_managed_header(name):
+            continue
+        default = _parameter_default(parameter, index=index)
+        if isinstance(default, msgspec.UnsetType):
+            continue
+        serialization_error = _parameter_serialization_error(
+            default, parameter=parameter
+        )
+        if serialization_error is not None:
+            errors.append(
+                _error(f"Invalid {location} parameter default: {serialization_error}")
+            )
     return errors
 
 
@@ -153,8 +180,9 @@ def validate_request_parameters(
 ) -> list[EsiError]:
     """Validate parameter maps and JSON request bodies from the pinned snapshot.
 
-    Authorization and runtime pagination require separate validation. Unsupported
-    or malformed request schemas raise ParameterSchemaError.
+    Unsupported parameter wire encodings return validation errors. Authorization
+    and runtime pagination require separate validation. Unsupported or malformed
+    request schemas raise ParameterSchemaError.
     """
     operation_id = request.operation_id
     if type(operation_id) is not str:

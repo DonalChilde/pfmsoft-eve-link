@@ -8,9 +8,10 @@ character, and a fresh protected hit requires the local authorization to remain
 available.
 
 The HTTP response cache and shared rate-limit state use separate local-disk
-directories with no size-based eviction. Entries retain bounded expiry. A fresh
-cache hit does not require opening rate-limit state. Cache storage failures are
-reported rather than silently treated as misses.
+directories with no size-based eviction. Entries retain bounded expiry. Fresh
+cache hits bypass rate-limit reservations, but the standard factory opens the
+rate-limit backend during construction even when requests hit the response cache.
+Cache storage failures are reported rather than silently treated as misses.
 
 X-Pages responses are cached as one complete logical entry using page 1 freshness
 metadata. A failed or inconsistent collection is never published as a success.
@@ -68,8 +69,11 @@ entry can return a result like this:
 
 When `--from` is supplied, `cache check` inspects the request's logical cache entry
 instead of checking database integrity. It uses the same schema selection, request
-validation, and parameter normalization as `run`, but never sends an HTTP request or
-mutates the cache. Results retain the standard correlated envelope.
+validation, and parameter normalization as `run`, but does not execute ESI
+operations or refresh cached responses. Schema discovery may download metadata
+when the schema cache is empty. Use `--schema` with a local OpenAPI document or
+prepopulate the schema cache for offline checks. Results retain the standard
+correlated envelope.
 
 `cache_status` is one of:
 
@@ -88,3 +92,7 @@ The request-check mode supports the same stream controls as request commands:
 and `--quiet`. Use `--date` for a cached compatibility date or `--schema` for a
 local OpenAPI document. JSONL remains one complete result per line. The cache check
 returns metadata only and never exposes the cached response body.
+
+Cancellation exits with status 130. If a single JSON input is cancelled before
+its first result, no output document is emitted or published; an existing output
+file remains unchanged.

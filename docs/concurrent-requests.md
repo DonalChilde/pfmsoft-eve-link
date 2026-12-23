@@ -10,6 +10,9 @@ in bounded batches. Results are combined in ascending page order. A failed,
 cancelled, or inconsistent page cancels outstanding work for that collection and
 does not publish a partial aggregate.
 
+Built-in page attempts share the facade's local concurrency, start pacing, and GET
+retry handling even when no persistent rate-limit backend is configured.
+
 Schema and metadata fetches share the same scheduler as operation requests.
 Different `EveLink` instances and processes do not coordinate the local in-flight
 or start-rate limits. Persistent rate-limit state still coordinates applicable

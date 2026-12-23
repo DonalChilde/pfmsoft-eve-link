@@ -6,6 +6,7 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import cast
 
@@ -6420,6 +6421,90 @@ def test_job_progress_aggregates_concurrent_discovered_pages(
         finally:
             await job.cancel()
             await eve_link.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("retry_page", [False, True])
+def test_page_sends_without_rate_state_use_local_scheduler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, retry_page: bool
+) -> None:
+    """Each page attempt shares facade concurrency, pacing and GET retry handling."""
+    monkeypatch.setattr(api, "retry_delay", lambda _: 0.0)
+
+    async def scenario() -> None:
+        starts: list[float] = []
+        active = 0
+        peak = 0
+        page_two_attempts = 0
+
+        class PageTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                nonlocal active, peak, page_two_attempts
+                self.requests.append(request)
+                starts.append(asyncio.get_running_loop().time())
+                active += 1
+                peak = max(peak, active)
+                try:
+                    await asyncio.sleep(0)
+                    if request.query["page"] == 2:
+                        page_two_attempts += 1
+                        if retry_page and page_two_attempts == 1:
+                            return HttpResponse(status=500, data=None)
+                    return HttpResponse(
+                        status=200,
+                        data=[request.query["page"]],
+                        headers={
+                            "x-pages": "3",
+                            "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                        },
+                    )
+                finally:
+                    active -= 1
+
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/items/": {
+                        "get": {
+                            "operationId": "GetItems",
+                            "parameters": [
+                                {
+                                    "name": "page",
+                                    "in": "query",
+                                    "schema": {"type": "integer"},
+                                }
+                            ],
+                            "responses": {"200": {"headers": {"X-Pages": {}}}},
+                        }
+                    }
+                },
+            }
+        )
+        transport = PageTransport()
+        async with (
+            EveLink(
+                settings=make_settings(
+                    application_directory=tmp_path,
+                    max_in_flight=1,
+                    starts_per_minute=600,
+                ),
+                transport=transport,
+                schema_index=index,
+                paginator=XPagesCollector(transport=transport, max_in_flight=10),
+            ) as eve_link,
+            eve_link.run(EsiRequest(operation_id="GetItems")) as job,
+        ):
+            results = [result async for result in job.results()]
+            assert isinstance(results[0].result, EsiSuccess)
+            assert results[0].result.data == [1, 2, 3]
+            assert peak == 1
+            assert len(starts) == 4 + int(retry_page)
+            assert all(later - earlier >= 0.09 for earlier, later in pairwise(starts))
+            assert job.progress.network_requests_completed == len(starts)
+            assert job.progress.page_retries == int(retry_page)
 
     asyncio.run(scenario())
 

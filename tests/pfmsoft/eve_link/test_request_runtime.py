@@ -316,6 +316,124 @@ def test_runtime_applies_referenced_defaults_to_requests_and_cache_keys(
     assert runtime.cache_key == default.cache_key
 
 
+@pytest.mark.parametrize(
+    ("location", "style", "value", "schema", "use_default"),
+    [
+        ("path", "matrix", "abc", {"type": "string"}, False),
+        ("path", "label", "abc", {"type": "string"}, False),
+        ("query", "deepObject", {"id": 3}, {"type": "object"}, False),
+        ("query", "form", {"id": 3}, {"type": "object"}, False),
+        ("query", "form", {"id": 3}, {"type": "object"}, True),
+        ("path", "simple", {"id": 3}, {"type": "object"}, False),
+        ("header", "simple", {"id": 3}, {"type": "object"}, False),
+        (
+            "query",
+            "form",
+            [["abc"]],
+            {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+            False,
+        ),
+    ],
+)
+def test_unsupported_parameter_serialization_is_rejected(
+    location: str,
+    style: str,
+    value: object,
+    schema: dict[str, object],
+    use_default: bool,
+) -> None:
+    """Unsupported encodings fail validation and construction instead of sending repr."""
+    parameter_schema = {**schema, **({"default": value} if use_default else {})}
+    path = "/items/{value}" if location == "path" else "/items"
+    index = _operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                path: {
+                    "get": {
+                        "operationId": "GetItems",
+                        "parameters": [
+                            {
+                                "name": "value",
+                                "in": location,
+                                "required": location == "path",
+                                "style": style,
+                                "schema": parameter_schema,
+                            }
+                        ],
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+    supplied = {} if use_default else {"value": value}
+    request = EsiRequest(
+        operation_id="GetItems",
+        path_parameters=supplied if location == "path" else {},
+        query_parameters=supplied if location == "query" else {},
+        header_parameters=supplied if location == "header" else {},
+    )
+
+    errors = validate_request_parameters(request, index=index)
+
+    assert len(errors) == 1
+    assert errors[0].code == "validation_error"
+    assert "serialization" in errors[0].message
+    with pytest.raises(ValueError, match="serialization"):
+        build_runtime_http_request(request, index=index)
+
+
+@pytest.mark.parametrize(
+    ("style", "explode", "value"),
+    [
+        ("spaceDelimited", True, [1, 2]),
+        ("pipeDelimited", True, [1, 2]),
+        ("spaceDelimited", False, 1),
+    ],
+)
+def test_delimited_query_serialization_rejects_unsupported_settings(
+    style: str, explode: bool, value: object
+) -> None:
+    """Delimited queries support non-exploded arrays, not undefined combinations."""
+    schema = (
+        {"type": "array", "items": {"type": "integer"}}
+        if isinstance(value, list)
+        else {"type": "integer"}
+    )
+    index = _operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/items": {
+                    "get": {
+                        "operationId": "GetItems",
+                        "parameters": [
+                            {
+                                "name": "value",
+                                "in": "query",
+                                "style": style,
+                                "explode": explode,
+                                "schema": schema,
+                            }
+                        ],
+                    }
+                }
+            },
+        }
+    )
+    request = EsiRequest(operation_id="GetItems", query_parameters={"value": value})
+
+    errors = validate_request_parameters(request, index=index)
+
+    assert len(errors) == 1
+    assert "serialization" in errors[0].message
+    with pytest.raises(ValueError, match="serialization"):
+        build_runtime_http_request(request, index=index)
+
+
 def test_runtime_pins_compatibility_date_in_header_and_cache_key() -> None:
     """Different schema dates cannot share a cached representation."""
     request = EsiRequest(

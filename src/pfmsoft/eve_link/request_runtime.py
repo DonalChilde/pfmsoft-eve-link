@@ -15,6 +15,10 @@ from pfmsoft.eve_link.schema.operation_index import (
     OperationIndex,
     ParameterMetadata,
 )
+from pfmsoft.eve_link.schema.parameter_validation import (
+    _parameter_default,
+    _parameter_serialization_error,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +54,9 @@ def _parameter_value(
     *,
     parameter: ParameterMetadata,
 ) -> str | list[str]:
+    error = _parameter_serialization_error(value, parameter=parameter)
+    if error is not None:
+        raise ValueError(error)
     if parameter.location == "query" and isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, (list, tuple)):
@@ -81,19 +88,6 @@ def _parameter_value(
     return quote(serialized, safe="") if parameter.location == "path" else serialized
 
 
-def _parameter_default(
-    parameter: ParameterMetadata, *, index: OperationIndex
-) -> object:
-    """Resolve a parameter's default against its pinned schema document."""
-    schema = parameter.schema
-    if "$ref" in schema:
-        reference = schema["$ref"]
-        if not isinstance(reference, str) or len(schema) != 1:
-            raise ValueError("Invalid or ambiguous parameter schema reference")
-        schema = index.resolve_schema_reference(reference=reference)
-    return schema.get("default", msgspec.UNSET)
-
-
 def build_runtime_http_request(
     request: EsiRequest,
     *,
@@ -104,6 +98,10 @@ def build_runtime_http_request(
     Resolve schema defaults against the pinned document and serialize supplied
     values using their parameter metadata. Simple path arrays preserve delimiters
     while percent-encoding each element.
+
+    Raises:
+        ValueError: The operation is unknown or a parameter's wire encoding is
+            unsupported.
     """
     operation = index.operations.get(request.operation_id)
     if operation is None:

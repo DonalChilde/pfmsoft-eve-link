@@ -62,6 +62,12 @@ requests.
 
 ### Fixed
 
+- Rejected unsupported parameter wire encodings instead of sending incorrect
+  matrix, label, or object representations.
+- Applied local scheduling and retry handling to built-in page requests even
+  without persistent rate-limit state.
+- Fixed early single-JSON cache-check cancellation to exit with status 130
+  without publishing an incomplete output file.
 - Preserved accepted-request cancellation results when an input stream fails
   during execution.
 - Made facade shutdown cancellation-safe across concurrent callers and ensured

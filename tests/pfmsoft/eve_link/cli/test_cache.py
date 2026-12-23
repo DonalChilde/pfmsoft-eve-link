@@ -9,9 +9,13 @@ from diskcache_oxide import Cache
 from typer import Context
 from typer.testing import CliRunner
 
+from pfmsoft.eve_link.api import EveLink, EveLinkJob
 from pfmsoft.eve_link.cli import cache as cache_command
+from pfmsoft.eve_link.cli.request.output import ResultSummary
+from pfmsoft.eve_link.schema.operation_index import build_operation_index
 from pfmsoft.eve_link.settings import EveLinkSettings
 from tests.pfmsoft.eve_link.settings_helpers import make_settings
+from tests.pfmsoft.eve_link.test_rewrite_api import _FakeTransport
 
 runner = CliRunner()
 
@@ -264,3 +268,59 @@ def test_check_requests_supports_jsonl(
         "not-cached",
         "not-cached",
     ]
+
+
+@pytest.mark.parametrize("destination", ["stdout", "new", "existing"])
+def test_check_requests_cancelled_before_first_record_exits_130(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, destination: str
+) -> None:
+    """Early single-JSON cancellation leaves stdout and staged files untouched."""
+    index = build_operation_index(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-11-19"},
+            "paths": {
+                "/status/": {
+                    "get": {
+                        "operationId": "GetStatus",
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+    )
+    transport = _FakeTransport()
+
+    async def create_link(settings: EveLinkSettings, **kwargs: object) -> EveLink:
+        return EveLink(settings=settings, transport=transport, schema_index=index)
+
+    async def interrupted(job: EveLinkJob, **kwargs: object) -> ResultSummary:
+        await job.cancel()
+        assert job.progress.accepted == 0
+        return ResultSummary(cancelled=True)
+
+    monkeypatch.setattr(
+        cache_command, "get_eve_link_settings_from_context", _settings_getter(tmp_path)
+    )
+    monkeypatch.setattr(cache_command, "_create_eve_link", create_link)
+    monkeypatch.setattr(cache_command, "consume_results", interrupted)
+    arguments = ["check", "--from", "-", "--input-format", "json", "--quiet"]
+    output = tmp_path / "output.json"
+    if destination != "stdout":
+        arguments.extend(["--to", str(output)])
+    if destination == "existing":
+        output.write_text("keep", encoding="utf-8")
+        arguments.append("--overwrite")
+
+    result = runner.invoke(
+        cache_command.app, arguments, input='{"operation_id":"GetStatus"}'
+    )
+
+    assert result.exit_code == 130
+    assert "Cache check cancelled." in result.stderr
+    assert result.stdout == ""
+    assert transport.requests == []
+    if destination == "existing":
+        assert output.read_text(encoding="utf-8") == "keep"
+    else:
+        assert not output.exists()

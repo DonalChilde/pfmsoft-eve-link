@@ -342,6 +342,13 @@ def _check_requests(
                 job = eve_link.cache.check(source)
                 async with job:
                     summary = await consume_results(job, writer=writer)
+            if (
+                summary.cancelled
+                and not summary.count
+                and not batch
+                and selected_output_format == "json"
+            ):
+                raise KeyboardInterrupt
             writer.finish()
             return summary
 

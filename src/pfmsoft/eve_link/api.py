@@ -2397,10 +2397,6 @@ class EveLink:
                         async def send_progress_page(
                             page_request: HttpRequest, sender: PageSender
                         ) -> HttpResponse:
-                            if self._rate_limit is None:
-                                return await self._send_transport_attempt(
-                                    page_request, sender=sender, job=job
-                                )
                             attempts = 0
 
                             async def record_attempt(
