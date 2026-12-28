@@ -643,6 +643,9 @@ def test_authenticated_malformed_429_uses_authenticated_cooldown_bucket(
 
         assert isinstance(result.result, EsiFailure)
         assert result.result.error.code == "rate_limit_error"
+        assert result.result.error.message.startswith(
+            "Authenticated request backend failed; retry after 60 seconds ("
+        )
         assert rate_limit.cooldowns == [
             (
                 "esi:credential:credential:eve-link:character:90000001:GetStatus",
@@ -947,6 +950,9 @@ def test_run_429_sets_retry_cooldown(tmp_path: Path) -> None:
 
         assert isinstance(results[0].result, EsiFailure)
         assert results[0].result.error.http_status == 429
+        assert results[0].result.error.message.startswith(
+            "429 rate limit response; retry after 30 seconds ("
+        )
         assert len(rate_limit.cooldowns) == 1
 
     asyncio.run(scenario())

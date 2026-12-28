@@ -9,7 +9,7 @@ from typing import Annotated
 import typer
 
 from pfmsoft.eve_link import build_eve_link_user_agent
-from pfmsoft.eve_link.http import HttpTransportAdapter
+from pfmsoft.eve_link.http import HttpTransportAdapter, retry_after_detail
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 
 app = typer.Typer(no_args_is_help=True)
@@ -82,7 +82,8 @@ def fetch_schema_changelog(
         raise typer.Exit(code=1) from error
     if response.status != 200:
         typer.echo(
-            f"Schema changelog fetch returned HTTP {response.status}",
+            f"Schema changelog fetch returned HTTP {response.status}"
+            + retry_after_detail(status=response.status, deadline=response.retry_after),
             err=True,
         )
         raise typer.Exit(code=1)

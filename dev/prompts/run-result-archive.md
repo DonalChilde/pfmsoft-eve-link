@@ -1,8 +1,8 @@
 # Archive `run` results
 
-**Status:** Planning. No implementation has been approved or started.
+**Status:** Implemented and validated.
 
-This prompt records the agreed feature direction and a proposed implementation.
+This prompt records the agreed feature direction and implementation.
 
 ## Goal
 
@@ -87,9 +87,7 @@ corresponding result member. `result_count` counts archived envelopes.
 cancellation results. Their sum is the number of failed request results.
 These counts do not include a job-level error without its own result envelope.
 
-## Proposed archive contract
-
-The following details are proposed, not yet approved:
+## Archive contract
 
 - Add `--archive PATH` to `run` only. Require a file path; `-` is not stdout.
   For example:
@@ -131,8 +129,6 @@ permissions do not protect extracted files. Document these limits and advise
 users to apply any additional protection they need and dispose of data safely.
 
 ## Implementation approach
-
-This is a proposal, not an instruction to start coding.
 
 1. Add a CLI-owned archive writer and connect it to the existing result
    consumption path. Feed each result to normal output and the archive without
@@ -209,4 +205,10 @@ Add focused tests using existing CLI fixtures and mocked external services:
 - Verify help text and documentation examples against the implementation.
   Run the smallest relevant pytest selection and Ruff checks, using the
   project environment without implicitly installing dependencies.
+
+## Validation
+
+- Request CLI and helper tests: 167 passed.
+- Ruff and type checks passed for the changed Python files.
+- The Zensical documentation build passed in strict mode.
 

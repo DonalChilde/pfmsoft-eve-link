@@ -15,6 +15,7 @@ from pfmsoft.eve_link.cli.helpers import (
     get_eve_link_settings_from_context,
     output_stream,
 )
+from pfmsoft.eve_link.cli.request.archive import ResultArchive
 from pfmsoft.eve_link.cli.request.input import (
     SizedAsyncStream,
     open_json_requests,
@@ -105,6 +106,13 @@ def make_requests(
             help="Write results to this file, or '-' for stdout.",
         ),
     ] = Path("-"),
+    archive: Annotated[
+        Path | None,
+        typer.Option(
+            "--archive",
+            help="Save a ZIP of result envelopes to this file (not stdout).",
+        ),
+    ] = None,
     details: Annotated[
         bool,
         typer.Option("--details", help="Include response timing and header details."),
@@ -122,7 +130,7 @@ def make_requests(
     ] = None,
     overwrite: Annotated[
         bool,
-        typer.Option("--overwrite", help="Replace an existing output file."),
+        typer.Option("--overwrite", help="Replace existing output and archive files."),
     ] = False,
     quiet: Annotated[
         bool,
@@ -150,6 +158,9 @@ def make_requests(
     Emit correlated result envelopes, not bare response bodies. Progress appears
     on terminal stderr unless `--quiet` is set. Exit with 1 on failures or 130 on
     cancellation; completed results may still be emitted.
+
+    An archive may contain private data and is not encrypted. Interrupted jobs
+    with results produce a partial archive.
     """
     if schema_file is not None and compatibility_date is not None:
         typer.echo(
@@ -161,6 +172,17 @@ def make_requests(
         check_output_destination(
             source=file_in, destination=file_out, overwrite=overwrite
         )
+        if archive is not None:
+            if archive == Path("-"):
+                raise ValueError("--archive requires a file path, not '-'")
+            if archive.is_dir():
+                raise ValueError("--archive requires a file path, not a directory")
+            check_output_destination(
+                source=file_in, destination=archive, overwrite=overwrite
+            )
+            check_output_destination(
+                source=file_out, destination=archive, overwrite=overwrite
+            )
         selected_output_format = select_output_format(
             destination=file_out, output_format=output_format
         )
@@ -174,6 +196,14 @@ def make_requests(
     except ValueError as error:
         typer.echo(f"Unable to prepare input: {error}", err=True)
         raise typer.Exit(code=1) from error
+
+    result_archive = (
+        ResultArchive(
+            source=file_in, output=file_out, destination=archive, overwrite=overwrite
+        )
+        if archive is not None
+        else None
+    )
 
     async def execute(
         stream: TextIO,
@@ -224,7 +254,12 @@ def make_requests(
                 job = eve_link.run(job_source, details=details)
                 async with job:
                     summary = await consume_results(
-                        job, writer=writer, update_progress=update_progress
+                        job,
+                        writer=writer,
+                        update_progress=update_progress,
+                        archive_result=(
+                            result_archive.write if result_archive is not None else None
+                        ),
                     )
             if summary.cancelled and summary.error is not None:
                 typer.echo(f"Unable to execute request: {summary.error}", err=True)
@@ -300,14 +335,42 @@ def make_requests(
                     )
                     if not summary.cancelled and summary.error is None:
                         progress.update(task, total=summary.count)
+            if result_archive is not None:
+                published = result_archive.publish(
+                    partial=summary.cancelled or summary.error is not None
+                )
+                if published and not quiet:
+                    typer.echo(f"EveLink archive written to {archive}", err=True)
+                if file_out != Path("-"):
+                    check_output_destination(
+                        source=result_archive.destination,
+                        destination=file_out,
+                        overwrite=overwrite,
+                    )
         if file_out != Path("-") and not quiet:
             typer.echo(f"EveLink result written to {file_out}", err=True)
     except KeyboardInterrupt:
+        if result_archive is not None:
+            result_archive.close()
+        if result_archive is not None and result_archive.error is not None:
+            typer.echo(f"Unable to save archive: {result_archive.error}", err=True)
+            raise typer.Exit(code=1) from None
         typer.echo("Request cancelled.", err=True)
         raise typer.Exit(code=130) from None
     except Exception as error:
+        if result_archive is not None:
+            result_archive.close()
+        if result_archive is not None and result_archive.error is not None:
+            typer.echo(f"Unable to save archive: {result_archive.error}", err=True)
         typer.echo(f"Unable to execute request: {error}", err=True)
         raise typer.Exit(code=1) from error
+    finally:
+        if result_archive is not None:
+            result_archive.close()
+
+    if result_archive is not None and result_archive.error is not None:
+        typer.echo(f"Unable to save archive: {result_archive.error}", err=True)
+        raise typer.Exit(code=1)
 
     if summary.cancelled:
         typer.echo("Request cancelled.", err=True)

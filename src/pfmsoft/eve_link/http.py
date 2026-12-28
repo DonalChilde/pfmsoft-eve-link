@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
+from math import ceil
 from pathlib import Path
 from typing import cast
 
@@ -361,6 +362,22 @@ def parse_retry_after(value: str | None) -> datetime | None:
     return parsed.astimezone(UTC)
 
 
+def retry_after_detail(*, status: int | None, deadline: object) -> str:
+    """Return an error-message suffix describing when a 429 can be retried.
+
+    Args:
+        status: HTTP status of the failed response.
+        deadline: Parsed `Retry-After` deadline, if the server sent one.
+
+    Returns:
+        The suffix, or an empty string for other statuses or without a deadline.
+    """
+    if status != 429 or not isinstance(deadline, datetime) or deadline.tzinfo is None:
+        return ""
+    seconds = max(0, ceil((deadline - datetime.now(UTC)).total_seconds()))
+    return f"; retry after {seconds} seconds ({deadline:%Y-%m-%dT%H:%M:%SZ})"
+
+
 def parse_error_limit_reset(value: str | None) -> datetime | None:
     """Parse ESI X-ErrorLimit-Reset seconds into a UTC deadline."""
     if value is None:
@@ -485,10 +502,17 @@ class HttpTransportAdapter:
             try:
                 data = response.json()
             except Exception as error:
+                retry_after = parse_retry_after(response.headers.get("Retry-After"))
+                status_detail = (
+                    f" (HTTP 429{retry_after_detail(status=429, deadline=retry_after)})"
+                    if response.status_code == 429
+                    else ""
+                )
                 raise HttpBackendError(
-                    f"Unable to decode JSON response from {request.url}: {error}",
+                    f"Unable to decode JSON response from {request.url}"
+                    f"{status_detail}: {error}",
                     http_status=response.status_code,
-                    retry_after=parse_retry_after(response.headers.get("Retry-After")),
+                    retry_after=retry_after,
                     error_limit_reset=parse_error_limit_reset(
                         response.headers.get("X-ErrorLimit-Reset")
                     ),

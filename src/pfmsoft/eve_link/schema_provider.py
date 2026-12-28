@@ -1,13 +1,16 @@
 """Live and cached ESI schema provider for eve-link."""
 
+import asyncio
 import shutil
 import tempfile
 from pathlib import Path
 from typing import cast
 
 import msgspec
+from whenever import Instant
 
 from pfmsoft.eve_link.errors import EveLinkError
+from pfmsoft.eve_link.http import retry_after_detail
 from pfmsoft.eve_link.protocols import HttpRequest, HttpTransport
 from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
 from pfmsoft.eve_link.schema.models import EsiSchema
@@ -28,6 +31,8 @@ class SchemaProvider:
     COMPATIBILITY_DATES_URL = "https://esi.evetech.net/meta/compatibility-dates"
     SCHEMA_URL = "https://esi.evetech.net/meta/openapi.json"
     CHANGELOG_URL = "https://esi.evetech.net/meta/changelog"
+    # Pause between consecutive refresh fetches to avoid ESI rate limiting.
+    FETCH_DELAY_SECONDS = 0.1
 
     def __init__(self, *, cache_directory: str | Path) -> None:
         """Create a provider rooted in an application schema directory."""
@@ -80,6 +85,10 @@ class SchemaProvider:
         if dates_response.status != 200:
             raise SchemaProviderError(
                 f"Compatibility-date refresh returned HTTP {dates_response.status}"
+                + retry_after_detail(
+                    status=dates_response.status,
+                    deadline=dates_response.retry_after,
+                )
             )
         try:
             date_data = msgspec.convert(
@@ -110,6 +119,7 @@ class SchemaProvider:
         staged_manager = SchemaCacheManager(cache_directory=staged_directory)
         try:
             for compatibility_date in dates:
+                await asyncio.sleep(self.FETCH_DELAY_SECONDS)
                 schema_response = await transport.send(
                     HttpRequest(
                         method="GET",
@@ -117,10 +127,15 @@ class SchemaProvider:
                         headers={"X-Compatibility-Date": compatibility_date},
                     )
                 )
+                fetched_at = Instant.now().format_iso()
                 if schema_response.status != 200:
                     raise SchemaProviderError(
                         f"Schema refresh for {compatibility_date} returned "
                         f"HTTP {schema_response.status}"
+                        + retry_after_detail(
+                            status=schema_response.status,
+                            deadline=schema_response.retry_after,
+                        )
                     )
                 try:
                     raw_schema = msgspec.convert(
@@ -150,12 +165,17 @@ class SchemaProvider:
                         f"Schema response date does not match {compatibility_date}"
                     )
                 try:
-                    staged_manager.save(schema=EsiSchema.from_raw_schema(raw_schema))
+                    staged_manager.save(
+                        schema=EsiSchema.from_raw_schema(
+                            raw_schema, timestamp=fetched_at
+                        )
+                    )
                 except Exception as error:
                     raise SchemaProviderError(
                         f"Unable to stage schema {compatibility_date}: {error}"
                     ) from error
             staged_manager.save_compatibility_dates(dates)
+            await asyncio.sleep(self.FETCH_DELAY_SECONDS)
             changelog_response = await transport.send(
                 HttpRequest(method="GET", url=self.CHANGELOG_URL)
             )
@@ -163,6 +183,10 @@ class SchemaProvider:
                 raise SchemaProviderError(
                     "Schema changelog refresh returned HTTP "
                     f"{changelog_response.status}"
+                    + retry_after_detail(
+                        status=changelog_response.status,
+                        deadline=changelog_response.retry_after,
+                    )
                 )
             try:
                 staged_manager.save_changelog(changelog_response.data)
