@@ -10,7 +10,7 @@
 
 <!-- changelog-begin -->
 
-## [Unreleased](https://github.com/DonalChilde/pfmsoft-eve-link/compare/v0.5.0...dev)
+## [Unreleased](https://github.com/DonalChilde/pfmsoft-eve-link/compare/v0.5.1...dev)
 
 ### What's Changed
 
@@ -25,6 +25,26 @@
 ### Fixed
 
 ### Security
+
+## [0.5.1](https://github.com/DonalChilde/pfmsoft-eve-link/compare/v0.5.0...v0.5.1) - 2026-12-28
+
+### What's Changed
+
+This release adds run result archives and improves schema refresh.
+
+### Added
+
+- Added the opt-in `eve-link run --archive` option to save results in a ZIP file.
+
+### Changed
+
+- Schema refresh now waits one second between fetches to reduce ESI rate limiting.
+- HTTP 429 error messages now include the server's `Retry-After` wait when sent.
+
+### Fixed
+
+- Fixed `eve-link schema list` not showing when each schema was fetched. Run
+  `eve-link schema refresh` to record the time for existing cached schemas.
 
 ## [0.5.0](https://github.com/DonalChilde/pfmsoft-eve-link/compare/v0.4.10...v0.5.0) - 2026-12-22
 
