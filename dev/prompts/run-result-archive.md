@@ -124,8 +124,11 @@ The following details are proposed, not yet approved:
 
 ZIP compression is not encryption. The archive can contain private response
 data, submitted request parameters, and error details even when sensitive
-headers and known tokens are sanitized. Document its file permissions and
-advise users to protect and dispose of it accordingly.
+headers and known tokens are sanitized. On POSIX, stage the archive and any
+temporary result data with mode `0600`; the published archive retains that mode.
+On other platforms, access depends on filesystem security settings. These
+permissions do not protect extracted files. Document these limits and advise
+users to apply any additional protection they need and dispose of data safely.
 
 ## Implementation approach
 
@@ -154,6 +157,21 @@ This is a proposal, not an instruction to start coding.
    Explain archive contents, partial runs, data sensitivity, and overwrite
    behavior. Keep the project overview current if the implemented architecture
    changes.
+
+### Archive failure handling
+
+- Write each result to normal output first, then attempt to archive it.
+- If archive staging or serialization fails, record the error, disable the
+  archive writer, and continue consuming results and writing normal output.
+  Do not publish the incomplete archive.
+- Finalize a usable archive after the job ends. If finalization fails, report
+  the error and continue with normal output publication.
+- Attempt archive publication first. Attempt normal file publication even if
+  archive publication fails.
+- Report archive errors on stderr and exit with status 1, including during
+  cancellation.
+- Keep archive error handling separate from normal output error handling. If
+  the normal output stream fails, stop processing and do not publish the archive.
 
 ## Verification plan
 
