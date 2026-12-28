@@ -6,6 +6,7 @@ This repository uses PR-only updates for both `dev` and `main`:
 - `main` is the releasable branch.
 - Feature and release-preparation branches are squash-merged into `dev`.
 - `dev` is merged into `main` with a regular merge commit.
+- After a release, `main` is merged back into `dev` with a regular merge commit.
 
 Do not push either protected branch directly.
 
@@ -16,6 +17,7 @@ Do not push either protected branch directly.
 | Feature or bug fix  | `dev`       | `dev`              | Squash               |
 | Release preparation | `dev`       | `dev`              | Squash               |
 | Release promotion   | `dev`       | `main`             | Regular merge commit |
+| Release back-merge  | `main`      | `dev`              | Regular merge commit |
 | Hotfix              | `main`      | `main`, then `dev` | Review per PR        |
 
 GitHub typically configures merge methods at the repository level rather than
@@ -128,6 +130,19 @@ until the tag and commit have been reviewed.
 Do not reuse or force-move a published version tag. If a tag or release is
 wrong, assess whether an artifact was already published before deleting
 anything and choose the next valid version.
+
+### 7. Merge `main` back into `dev`
+
+The promotion in step 4 creates a merge commit on `main` that `dev` does not
+have. You must merge it back so the next release PR is up to date with `main`.
+
+```console
+gh pr create --base dev --head main --title "Merge main back into dev"
+gh pr merge --merge
+```
+
+Wait for required CI before merging. Use a regular merge commit. A squash merge
+does not record `main` as merged. Do not delete `main`.
 
 ## Hotfixes
 
