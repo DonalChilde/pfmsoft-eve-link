@@ -48,16 +48,13 @@ def list_cache(
 ) -> None:
     """List compatibility dates in the local schema cache."""
     del plain
-    facade = _facade(ctx)
-
-    async def list_dates() -> tuple[str, ...]:
-        async with facade:
-            return await facade.schema.list()
-
-    dates = asyncio.run(list_dates())
+    settings = get_eve_link_settings_from_context(ctx)
+    manager = SchemaCacheManager(
+        cache_directory=settings.application_directory / "schema_cache"
+    )
     table = MarkdownTable(headers=["Compatibility Date", "Fetched At"])
-    for date in dates:
-        table.add_row([date, ""])
+    for entry in manager.list_entries():
+        table.add_row([entry.compatibility_date, entry.timestamp or ""])
     typer.echo(table.render())
 
 

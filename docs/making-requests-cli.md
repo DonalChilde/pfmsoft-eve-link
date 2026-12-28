@@ -137,7 +137,7 @@ Each result is a correlated envelope containing `input_index`, a sanitized
 `request`, and a `result`. Batch results are emitted as requests complete, not
 necessarily in input order; use `input_index` to correlate them. A JSON array input
 produces a JSON array, a single-object input produces one JSON object, and JSONL
-input produces one result per line.
+output produces one result per line.
 
 ## Output, progress, and failures
 
@@ -146,6 +146,44 @@ published atomically; an existing file is not overwritten unless `--overwrite` i
 given. Output is never allowed to replace the input file, including through a
 symbolic or hard link. Parent directories are created as needed. `--indent N`
 formats JSON output with the requested indentation.
+
+## Archive results
+
+Use `--archive FILE` with `run` to save a ZIP archive in addition to normal
+output. The archive destination must differ from the input and normal output,
+including through symbolic and hard links. It cannot be `-`. Parent directories
+are created as needed. Existing archives require `--overwrite`, which also
+allows replacing the normal output file.
+
+```bash
+eve-link run --from ./requests/get-status.request.json --archive ./results.zip
+```
+
+Each archive contains `manifest.json` and one result member. A single result
+uses `results.json`; zero or multiple results use `results.jsonl`. The manifest
+records the result member, result count, invalid and error counts, and whether
+the archive is `complete` or `partial`. It is complete when the job finishes
+normally, even if individual requests fail. Cancellation or a job-level
+failure after results produces a partial archive. No archive is published if
+either occurs before the first result.
+
+The result envelopes and their completion order match normal output.
+`--details` applies to both. The archive format does not depend on
+`--output-format` or `--indent`.
+
+The archive and normal output are published separately, with the archive first.
+An archive failure is reported on stderr and causes exit status 1; the command
+still attempts to publish normal file output. If normal file publication fails
+after archive publication, the archive remains. If the normal output stream
+fails while results are written, the archive is not published.
+
+ZIP compression does not encrypt data. Archives may contain private responses,
+request parameters, and error details. On POSIX, the archive and temporary
+result files use mode `0600`. On other platforms, access depends on filesystem
+security settings. These permissions do not protect extracted files. Apply any
+additional protection you need and dispose of the data safely.
+
+## Progress and failures
 
 When stderr is a terminal, `run` displays progress, elapsed time, the
 `network req/s` estimate, cache hits, and an estimated time remaining when the

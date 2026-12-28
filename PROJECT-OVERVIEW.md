@@ -92,7 +92,9 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   sample generation.   `run` and `validate` use the default factory composition and accept one request,
   a JSON array, or JSONL records, returning correlated result envelopes. Stdin and unrecognized
   filenames require `--input-format`. Results stream to stdout or privately staged
-  files; output filenames without a `.json` or `.jsonl` extension require
+  files; `run --archive` optionally publishes a separate private ZIP of those
+  envelopes, including partial results after interruption. Output filenames
+  without a `.json` or `.jsonl` extension require
   `--output-format`. Regular JSON files used with `run` are pre-counted for progress
   by parsing the complete document before the streaming execution pass.
 - `src/pfmsoft/eve_link/cli/cache.py` provides runtime cache `status`, `clear`,

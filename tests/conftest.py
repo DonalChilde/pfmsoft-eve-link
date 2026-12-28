@@ -4,6 +4,14 @@ from dataclasses import dataclass
 
 import pytest
 
+from pfmsoft.eve_link.schema_provider import SchemaProvider
+
+
+@pytest.fixture(autouse=True)
+def _no_schema_fetch_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep schema refresh tests from pausing between mocked fetches."""
+    monkeypatch.setattr(SchemaProvider, "FETCH_DELAY_SECONDS", 0.0)
+
 
 @dataclass(frozen=True, slots=True)
 class SkipMarkerOption:

@@ -31,6 +31,7 @@ from pfmsoft.eve_link.http import (
     HttpBackendError,
     evaluate_http_cache_policy,
     merge_revalidation_headers,
+    retry_after_detail,
     unsupported_vary,
 )
 from pfmsoft.eve_link.models import (
@@ -2532,6 +2533,14 @@ class EveLink:
                         code=code,
                         message=(
                             "Authenticated request backend failed"
+                            + (
+                                retry_after_detail(
+                                    status=error.http_status,
+                                    deadline=error.retry_after,
+                                )
+                                if isinstance(error, HttpBackendError)
+                                else ""
+                            )
                             if authorized
                             else str(error) or error.__class__.__name__
                         ),
@@ -2638,7 +2647,9 @@ class EveLink:
                     f"{f': {response.monolith_label}' if response.monolith_label else ''}"
                 )
             elif response.status == 429:
-                message = "429 rate limit response"
+                message = "429 rate limit response" + retry_after_detail(
+                    status=response.status, deadline=deadline
+                )
             else:
                 message = "420 error limit response"
             warnings: list[EsiWarning] | msgspec.UnsetType = msgspec.UNSET

@@ -7,6 +7,20 @@ architecture, key files, dependencies, and project-specific commands. Check
 [pyproject.toml](pyproject.toml) for the authoritative Python version,
 dependencies, tool configuration, and entry points.
 
+## Writing style
+
+Unless a task requires another style, write generated Markdown and prose using
+ISO 24495-1:2023 plain-language principles:
+
+- Use short, direct sentences.
+- Use one main idea per paragraph.
+- Use active verbs.
+- Define terms at first use.
+- Use lists for actions and conditions.
+- Use "must" for requirements and "should" for recommendations.
+- Mark completed, active, and historical information clearly.
+- Avoid unnecessary jargon and long headings.
+
 ## Commands
 
 - Generate project .venv and install app and dev dependencies: `uv sync`
