@@ -10,7 +10,7 @@ import msgspec
 import typer
 
 from pfmsoft.eve_link import build_eve_link_user_agent
-from pfmsoft.eve_link.http import HttpTransportAdapter
+from pfmsoft.eve_link.http import HttpTransportAdapter, retry_after_detail
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 from pfmsoft.eve_link.schema.helpers.io_format import SchemaIOFormat
 from pfmsoft.eve_link.schema.models import EsiSchema
@@ -109,7 +109,11 @@ def fetch_esi_schema(
         typer.echo(f"Failed to fetch schema - {error}", err=True)
         raise typer.Exit(code=1) from error
     if response.status != 200:
-        typer.echo(f"Schema fetch returned HTTP {response.status}", err=True)
+        typer.echo(
+            f"Schema fetch returned HTTP {response.status}"
+            + retry_after_detail(status=response.status, deadline=response.retry_after),
+            err=True,
+        )
         raise typer.Exit(code=1)
     try:
         raw_schema = msgspec.convert(response.data, type=dict[str, object], strict=True)

@@ -15,6 +15,7 @@ from pfmsoft.eve_link.cli import schema as schema_command
 from pfmsoft.eve_link.cli.schema.cache import clear as clear_command
 from pfmsoft.eve_link.cli.schema.cache import list as list_command
 from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
+from pfmsoft.eve_link.schema.models import EsiSchema
 from pfmsoft.eve_link.schema_provider import SchemaProvider
 from pfmsoft.eve_link.settings import EveLinkSettings
 from tests.pfmsoft.eve_link.settings_helpers import make_settings
@@ -92,6 +93,52 @@ def test_cache_list_outputs_markdown_table(
     assert result.exit_code == 0
     assert "# Cached ESI schema entries" in result.stdout
     assert "Compatibility Date" in result.stdout
+
+
+def test_schema_list_displays_known_fetch_times(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The registered list command displays timestamps without inventing missing ones."""
+    provider = SchemaProvider(cache_directory=tmp_path / "schema_cache")
+    raw_schema: dict[str, object] = {
+        "openapi": "3.1.0",
+        "info": {"version": "2026-11-19"},
+        "servers": [{"url": "https://example.test"}],
+        "paths": {
+            "/status/": {
+                "get": {
+                    "operationId": "GetStatus",
+                    "responses": {"200": {"description": "ok"}},
+                }
+            }
+        },
+    }
+    provider.manager.save(
+        schema=EsiSchema.from_raw_schema(raw_schema, timestamp="2026-12-01T12:00:00Z")
+    )
+    provider.save_raw_schema(
+        {
+            "openapi": "3.1.0",
+            "info": {"version": "2026-12-10"},
+            "servers": [{"url": "https://example.test"}],
+            "paths": raw_schema["paths"],
+        }
+    )
+    monkeypatch.setattr(
+        schema_command,
+        "get_eve_link_settings_from_context",
+        _settings_getter(tmp_path),
+    )
+
+    result = runner.invoke(schema_command.app, ["list"])
+
+    assert result.exit_code == 0
+    assert "2026-11-19" in result.stdout
+    assert "2026-12-01T12:00:00Z" in result.stdout
+    missing_row = next(
+        line for line in result.stdout.splitlines() if "2026-12-10" in line
+    )
+    assert missing_row.split("|")[2].strip() == ""
 
 
 @pytest.mark.parametrize(

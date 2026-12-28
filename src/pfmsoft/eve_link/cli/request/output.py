@@ -118,6 +118,7 @@ async def consume_results(
     *,
     writer: ResultWriter,
     update_progress: Callable[[ProgressSnapshot], None] | None = None,
+    archive_result: Callable[[EsiResult], None] | None = None,
 ) -> ResultSummary:
     """Write results and drain accepted work after consumer cancellation."""
     summary = ResultSummary()
@@ -125,6 +126,8 @@ async def consume_results(
     async def drain() -> None:
         async for result in job.results():
             writer.write(result)
+            if archive_result is not None:
+                archive_result(result)
             report_warnings(result)
             summary.count += 1
             failed = isinstance(result.result, (EsiFailure, EsiInvalid))

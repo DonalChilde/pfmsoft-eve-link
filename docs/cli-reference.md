@@ -50,13 +50,14 @@ stdout (`-`).
 | ----------------------------- | --------------------------------------------------------------------------------------------------- |
 | `--from PATH`                 | Input file, or `-` for stdin.                                                                       |
 | `--to PATH`                   | Result file, or `-` for stdout.                                                                     |
+| `--archive PATH`              | Save a ZIP archive of result envelopes to a separate file.                                           |
 | `--input-format json\|jsonl`  | Explicit input format. Required for stdin and filenames without a recognized extension.             |
 | `--output-format json\|jsonl` | Explicit result format. Otherwise inferred from the destination extension; stdout defaults to JSON. |
 | `--schema FILE`               | Use this local OpenAPI schema. Mutually exclusive with `--date`.                                    |
 | `--date YYYY-MM-DD\|latest`   | Restrict schema selection to this cached compatibility date or the latest cached date.               |
 | `--details`                   | Include timing and safe response-header metadata in successful results.                             |
 | `--indent N`                  | Indent JSON output.                                                                                 |
-| `--overwrite`                 | Allow replacing an existing output file.                                                            |
+| `--overwrite`                 | Allow replacing existing output and archive files.                                                   |
 | `--quiet`                     | Suppress progress and informational messages. Errors and warnings remain visible.                   |
 
 Eligible GET responses are cached. Requests also use shared rate-limit admission
@@ -64,6 +65,11 @@ and collect paginated responses. With no `--schema` or `--date`, the CLI uses it
 schema cache, refreshing it if empty. A request may specify `compatibility_date`
 in its JSON object. `--date` restricts the schema selection available to the job;
 it does not replace a request's explicit `compatibility_date`.
+
+The archive can contain private data and is not encrypted. It may be marked
+partial after cancellation or a job-level failure. See
+[Archive results](./making-requests-cli.md#archive-results) for its contents,
+file permissions, and failure behavior.
 
 ### `validate`
 
@@ -163,9 +169,13 @@ Schema commands work with the local compatibility-date cache. `schema list`,
 checks for recognized schema filenames and does not open or validate their
 contents. It exits nonzero when none are found; otherwise it reports the entry
 count and warns if the compatibility-date check has not been performed or is
-more than a week old. Commands that need a selected schema, including
+more than a week old. `schema list` shows each schema's fetch time when known.
+Older entries without a recorded fetch time have an empty field until refreshed.
+Commands that need a selected schema, including
 `schema doc` and `schema export`, may fetch schemas to bootstrap an empty cache.
-Use `schema refresh` to update the compatible schema set explicitly.
+Use `schema refresh` to update the compatible schema set explicitly. A refresh
+waits one second between fetches to reduce ESI rate limiting. Expect it to take
+at least one second per compatibility date.
 
 | Command                                                             | Description                                                                                                           |
 | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |

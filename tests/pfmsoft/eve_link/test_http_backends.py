@@ -14,6 +14,7 @@ from typing import ClassVar
 import msgspec
 import pytest
 from diskcache_oxide import Cache, Timeout
+from httpx2 import Response
 
 from pfmsoft.eve_link.http import (
     CacheBackendError,
@@ -121,6 +122,29 @@ def test_retry_after_seconds_and_http_date_parse_to_utc() -> None:
     assert seconds.tzinfo is not None
     assert http_date is not None
     assert http_date.tzinfo is not None
+
+
+def test_undecodable_429_error_reports_retry_after(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 429 with a non-JSON body still reports the status and wait time."""
+
+    async def scenario() -> None:
+        adapter = HttpTransportAdapter(user_agent="test")
+
+        async def respond(*args: object, **kwargs: object) -> Response:
+            return Response(429, content=b"slow down", headers={"Retry-After": "30"})
+
+        monkeypatch.setattr(adapter._client, "request", respond)
+        try:
+            with pytest.raises(
+                HttpBackendError, match=r"HTTP 429; retry after 30 seconds"
+            ):
+                await adapter.send(HttpRequest(method="GET", url="https://esi.test/"))
+        finally:
+            await adapter.close()
+
+    asyncio.run(scenario())
 
 
 def test_error_limit_reset_rejects_negative_values() -> None:

@@ -1,9 +1,11 @@
 """Tests for live and cached schema provider initialization."""
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from whenever import Instant
 
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
@@ -80,10 +82,78 @@ def test_provider_refreshes_dates_and_missing_schemas(tmp_path: Path) -> None:
     async def scenario() -> object:
         return await provider.refresh(transport)
 
+    before = Instant.now()
     dates = asyncio.run(scenario())
+    after = Instant.now()
 
     assert dates == ("2026-11-19", "2026-12-10")
     assert len(transport.requests) == 4
+    entries = provider.manager.list_entries()
+    assert len(entries) == 2
+    for entry in entries:
+        assert entry.timestamp is not None
+        assert before <= Instant.parse_iso(entry.timestamp) <= after
+        assert (
+            provider.manager.load(compatibility_date=entry.compatibility_date).timestamp
+            == entry.timestamp
+        )
+
+
+def test_refresh_waits_between_consecutive_fetches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every fetch after the first is preceded by a one-second pause."""
+    events: list[str | float] = []
+
+    class RecordingTransport(_Transport):
+        async def send(self, request: HttpRequest) -> HttpResponse:
+            events.append(request.url.rsplit("/", 1)[-1])
+            return await super().send(request)
+
+    async def record_sleep(delay: float) -> None:
+        events.append(delay)
+
+    monkeypatch.setattr(SchemaProvider, "FETCH_DELAY_SECONDS", 1.0)
+    monkeypatch.setattr(asyncio, "sleep", record_sleep)
+    transport = RecordingTransport(
+        {
+            "https://esi.evetech.net/meta/compatibility-dates": HttpResponse(
+                status=200,
+                data={"compatibility_dates": ["2026-11-19", "2026-12-10"]},
+                headers={},
+            )
+        }
+    )
+
+    asyncio.run(SchemaProvider(cache_directory=tmp_path).refresh(transport))
+
+    assert events == [
+        "compatibility-dates",
+        1.0,
+        "openapi.json",
+        1.0,
+        "openapi.json",
+        1.0,
+        "changelog",
+    ]
+
+
+def test_refresh_429_error_reports_retry_after(tmp_path: Path) -> None:
+    """A rate-limited refresh tells the caller how long to wait."""
+    transport = _Transport(
+        {
+            "https://esi.evetech.net/meta/compatibility-dates": HttpResponse(
+                status=429,
+                data=None,
+                retry_after=datetime.now(UTC) + timedelta(seconds=60),
+            )
+        }
+    )
+
+    with pytest.raises(
+        SchemaProviderError, match=r"HTTP 429; retry after 60 seconds \(.+Z\)"
+    ):
+        asyncio.run(SchemaProvider(cache_directory=tmp_path).refresh(transport))
 
 
 def test_provider_reports_empty_advertised_set(tmp_path: Path) -> None:
