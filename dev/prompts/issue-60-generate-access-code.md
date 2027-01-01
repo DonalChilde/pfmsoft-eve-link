@@ -95,6 +95,12 @@ response support and ownership of shared validation types are approved.
 - **Approved:** Validators return `ValidatedSuccess[T]` or `ValidationFailure`
   for response data that does not match the model. Unexpected programming
   errors still raise.
+- **Approved:** Use `msgspec.UNSET` to distinguish an omitted optional response
+  field from an explicitly null field.
+- **Approved:** Check every `oneOf` branch against the original schema, then
+  convert the sole matching branch. Zero or multiple matches are invalid.
+- **Approved:** Treat response `format` values as type annotations initially;
+  document that integer bounds and date or UUID syntax are not format-validated.
 - **Approved:** Validated models provide a data-shape guarantee but need not
   mirror the original JSON shape one-to-one. Preserve the original ESI response
   body separately in the retained success.
@@ -109,6 +115,8 @@ response support and ownership of shared validation types are approved.
 - **Approved:** For now, skip schemas containing
   `additionalProperties: true` and list skipped schemas and reasons in the
   generated package's top-level docstring.
+- **Approved:** Fail generation with a clear diagnostic for other unsupported
+  constructs, statuses, and media types. Leave existing output untouched.
 - **Approved:** An `EsiSuccess` with `http_status=None` is invalid response data,
   even if its body matches a generated model.
 - **Approved:** Validate schema-declared `200` and `201` JSON bodies by status;
@@ -188,7 +196,7 @@ source also shows formatting that the new generator can improve.
 
 The first implementation must produce generated code that:
 
-1. Identifies and enforces the exact ESI compatibility date used for generation.
+1. Identifies the exact ESI compatibility date and sets it on generated requests.
 2. Provides typed request-builder functions by operation ID.
 3. Provides msgspec response models for supported ESI schemas.
 4. Provides operation-named validation or decoding functions.
@@ -389,6 +397,13 @@ index, it can currently ignore a different explicit request date. The guarantee
 is not yet true for that runtime configuration. Fix and verify that issue
 before claiming the generator is pinned end to end.
 
+Generated requests are mutable, and validators receive `EsiSuccess` without
+request context. Callers must not change a generated request's compatibility
+date and must select the matching package and operation validator. When request
+context is available, check its date and operation before dispatching; handle
+missing context explicitly. The validator cannot independently prove the
+request's date or operation from `EsiSuccess` alone.
+
 Test a generated factory used with eve-link when the runtime's latest schema
 differs from the generated date. Also test that no generated argument can
 override the date. Before completion, verify the #61 fix and test that a
@@ -457,11 +472,20 @@ used by the application:
 - Required and optional fields
 - Nested objects
 - Explicit arrays
+- `oneOf` branches with exactly-one-match semantics
 - Schema-constrained additional properties, including nested map values
 
 Unsupported constructs must produce a clear diagnostic rather than an `Any`
-model. Apply the specific skip policy for `additionalProperties: true` below;
-other unsupported constructs remain subject to the generator's error policy.
+model. Apply the specific skip policy for `additionalProperties: true` below.
+Fail the entire generation for other unsupported constructs, leaving any
+existing destination untouched.
+
+Treat response `format` as a type annotation initially: `int64` maps to `int`,
+and date, date-time, and UUID values remain `str`. Do not claim that format
+alone validates integer bounds or date and UUID syntax. Preserve the strings
+without normalization. Continue to enforce the supported schema requirements,
+including required fields, enums, and `oneOf`. Document this scope instead of
+claiming complete OpenAPI value validation.
 
 The generator should use the existing schema reference resolver rather than
 implementing a second reference system.
@@ -511,8 +535,12 @@ primarily from `msgspec.Struct`, not necessarily from freezing.
 The plan may add field-name aliases when an ESI field cannot be represented as a
 Python identifier. Apply the approved additional-properties policy below.
 
-Field nullability should be represented by `T | None`, not by a model default
-without a schema basis.
+Represent required non-nullable fields as `T` and required nullable fields as
+`T | None`. For optional fields, use `msgspec.UNSET` as the missing-value
+default: `T | msgspec.UnsetType` for non-nullable fields and
+`T | None | msgspec.UnsetType` for nullable fields. An omitted optional
+non-nullable field is valid; an explicit `None` is not. Do not invent schema
+defaults.
 
 The intended response type name is the operation ID with `Response` appended.
 The following response representations are **approved**:
@@ -576,9 +604,13 @@ omit the keyword and two schema-valued declarations:
 The `oneOf` alternatives in the latter can overlap. Evaluate exactly-one-match
 semantics against the original schema; do not make alternatives artificially
 exclusive by applying the stricter omitted-property policy during branch
-selection. A value matching multiple alternatives must fail. If a construct
-cannot be supported faithfully, report it explicitly rather than claiming the
-response is fully validated.
+selection. Validate all branches individually against the original schema and
+convert the sole matching branch to its typed model. Return an
+`invalid_response` failure for zero or multiple matches. Do not rely on direct
+msgspec conversion of unions of untagged structs. Apply the documented
+format-as-annotation policy when checking branches. If a construct cannot be
+supported faithfully within this scope, fail generation explicitly rather than
+claiming the response is fully validated.
 
 Use these approved representations for schema-defined additional properties:
 
@@ -608,9 +640,10 @@ The following initial status handling is **approved**:
   schema and expose a union when the success shapes differ.
 - Report an undeclared response status as a `ValidationFailure`.
 
-Defer support for other declared statuses and media types. Report unsupported
-schema declarations clearly during generation; do not generate a misleading
-validator or guess a response shape.
+Defer support for other declared statuses and media types. Fail generation with
+a clear diagnostic for unsupported schema declarations, leaving any existing
+destination untouched; do not generate a misleading validator or guess a
+response shape.
 
 The cached `2026-11-19` ESI schema declares only `200`, `201`, and `204`
 success statuses. Its `200` and `201` responses declare `application/json`.
@@ -751,7 +784,9 @@ request builder -> eve-link execution -> decode result -> typed model
   async context manager.
 - Inspect `EsiResult`, preserve its warnings and request context, and handle
   `EsiFailure` separately from response validation failures.
-- Select the validator for the operation and validate only `EsiSuccess`.
+- Check the request date and operation against the generated package when
+  context is available. Select the matching validator and validate only
+  `EsiSuccess`; do not change a generated request's date.
 - Use a direct validator import when the operation is known statically, or the
   generated lookup for dynamic dispatch.
 - For batches, use factories and validators from one generated package only.
@@ -991,7 +1026,8 @@ Tasks:
 - Add Jinja templates for `validation/__init__.py` and tag modules.
 - Generate `validate_<operation_id>` functions.
 - Generate an operation-ID lookup with the approved broad `Validator` type.
-- Use strict msgspec conversion.
+- Use strict msgspec conversion for supported types and explicit branch
+  validation for `oneOf`; do not rely on untagged struct-union conversion.
 - Accept `EsiSuccess` and return either `ValidatedSuccess` with the typed value
   and original success or `ValidationFailure`.
 - Add clear validation error behavior.
@@ -1152,6 +1188,17 @@ Required test categories:
     works with that version without adding an exact-version restriction.
 34. Verify shared validation imports and root result-type re-exports refer to
     the same types.
+35. Test required and optional fields independently of nullability, including
+    omitted values, explicit nulls, and `msgspec.UNSET`.
+36. Test `oneOf` with zero, one, and multiple original-schema matches, including
+    nested untagged objects and the omitted-additional-properties distinction.
+37. Verify unsupported constructs, statuses, and media types fail generation
+    without changing existing output, except for the approved
+    `additionalProperties: true` skip policy.
+38. Test response format annotations as type-only guarantees, including an
+    out-of-range `int64` and invalid date string, without changing their values.
+39. Show that callers check available request context and handle a changed date
+    or operation and missing context without claiming validator-side enforcement.
 
 Tests must use mock or fixture schemas. They must not make network requests.
 
@@ -1192,7 +1239,8 @@ ambiguous response types.
 Mitigation:
 
 - Support only documented, test-backed constructs.
-- Report unsupported constructs clearly; skip or fail according to the policy.
+- Skip `additionalProperties: true` as specified and fail generation for other
+  unsupported constructs.
 - Add supported constructs in separate, tested stages.
 
 ### Model Name Collisions
