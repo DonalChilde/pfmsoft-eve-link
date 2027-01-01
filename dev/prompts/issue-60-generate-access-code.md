@@ -76,6 +76,9 @@ response support and ownership of shared validation types are approved.
   callers; do not add another integration envelope.
 - **Approved:** Pin the compatibility date without a caller override. Include
   operation IDs in generated function docstrings.
+- **Approved:** Create a safe dereferencer for generator input before analyzing
+  response schemas. Preserve supported reference siblings and provenance;
+  diagnose unsupported or cyclic references instead of losing information.
 - **Approved:** Use named `Literal` type aliases rather than enums for request
   arguments with finite schema-defined values.
 - **Approved:** Document each success status and its result shape in generated
@@ -83,6 +86,9 @@ response support and ownership of shared validation types are approved.
 - **Approved:** All release metadata constants are required. Fail generation
   with a clear diagnostic if any value is missing. Accept
   `--schema-received-at` for file or stdin input lacking a receipt timestamp.
+- **Approved:** Resolve file and stdin receipt timestamps before schema loading.
+  Treat missing and null envelope timestamps alike, compare supplied and input
+  timestamps as instants, and reject malformed or conflicting values.
 - **Approved:** Stage and validate the package in a temporary sibling directory.
   With `--overwrite`, replace the whole destination using a backup and restore
   it where possible on failure. Do not claim the replacement is atomic.
@@ -99,6 +105,8 @@ response support and ownership of shared validation types are approved.
   field from an explicitly null field.
 - **Approved:** Check every `oneOf` branch against the original schema, then
   convert the sole matching branch. Zero or multiple matches are invalid.
+- **Approved:** Enforce `uniqueItems` using JSON value equality while retaining
+  arrays as ordered lists. Include this constraint when checking `oneOf` branches.
 - **Approved:** Treat response `format` values as type annotations initially;
   document that integer bounds and date or UUID syntax are not format-validated.
 - **Approved:** Validated models provide a data-shape guarantee but need not
@@ -294,10 +302,26 @@ Fail generation with a clear diagnostic naming any missing value. Do not invent
 timestamps or silently substitute defaults. For file or stdin input without
 receipt metadata, accept an explicitly supplied receipt timestamp through a
 `--schema-received-at` option. Accept an ISO 8601 timestamp with an offset and
-normalize it to UTC. If the option conflicts with receipt metadata in the
-input, fail clearly; compare the instants rather than their string formatting.
-Document the accepted input forms. The receipt timestamp is when the schema was
-received, not its publication time.
+normalize it to UTC. Resolve and validate receipt timestamps before passing
+input to the existing loader, where applicable; its timestamp argument alone
+does not override envelope timestamps.
+
+Apply the following rules to raw schemas and both envelope forms
+(`dereferenced_schema`, optionally with `raw_schema`, and `schema`). Treat an
+omitted timestamp field like `null` in an otherwise valid envelope:
+
+| Input timestamp | CLI timestamp | Result |
+| --- | --- | --- |
+| Present | Omitted | Use the input timestamp |
+| Missing or null | Present | Use the CLI timestamp |
+| Present | Same instant | Use the timestamp, normalized to UTC |
+| Present | Different instant | Fail clearly |
+| Missing or null | Omitted | Fail clearly |
+
+Reject malformed input or CLI timestamps, including when another timestamp is
+valid. Compare instants rather than their string formatting. Document the
+accepted input forms. The receipt timestamp is when the schema was received,
+not its publication time.
 `DEFAULT_LANGUAGE` and `DEFAULT_TENANT` are defaults, not compatibility-date
 pins.
 
@@ -353,8 +377,9 @@ Suggested responsibilities:
 - `generator.py` coordinates schema analysis, rendering, and an in-memory
   collection of generated files. It does not execute ESI requests.
 - `schema.py` derives the shared, pinned generation metadata and response
-  shapes. Reuse the existing operation index and reference resolver where
-  applicable; do not create a second resolver.
+  shapes. Reuse the existing operation index and safe reference-resolution
+  primitives where applicable. Use the new safe dereferencer before analyzing
+  response schemas.
 - `names.py` handles deterministic Python names and collision diagnostics
   shared across generated modules.
 - `request_factory.py`, `models.py`, and `validation.py` prepare and render
@@ -471,7 +496,7 @@ used by the application:
 - Enums
 - Required and optional fields
 - Nested objects
-- Explicit arrays
+- Explicit arrays, including `uniqueItems`
 - `oneOf` branches with exactly-one-match semantics
 - Schema-constrained additional properties, including nested map values
 
@@ -487,8 +512,45 @@ without normalization. Continue to enforce the supported schema requirements,
 including required fields, enums, and `oneOf`. Document this scope instead of
 claiming complete OpenAPI value validation.
 
-The generator should use the existing schema reference resolver rather than
-implementing a second reference system.
+### Array Uniqueness
+
+When `uniqueItems` is `true`, reject duplicate items with `invalid_response`.
+When it is `false` or omitted, allow duplicates. Reject an invalid
+`uniqueItems` declaration during generation.
+
+Compare original JSON values, including nested arrays and objects, using JSON
+value equality: `1` and `1.0` are equal, but `true` and `1` are not. Object
+member order does not affect equality. Apply the same rule when checking
+original-schema `oneOf` branches. Review the existing parameter validator's
+JSON equality logic for reuse or extraction.
+
+Return lists in their original order, not sets. Uniqueness is checked at
+validation time; callers can still mutate the lists afterward.
+
+### Safe Dereferencing
+
+Create a safe dereferencer for generator input. Prefer the raw schema when it
+is available, including in cached envelopes, and dereference it before response
+schema analysis. Ensure the input path does not first pass raw input through the
+existing lossy dereferencer.
+
+The dereferencer must:
+
+- Resolve supported local references using the existing reference-resolution
+  primitives where applicable.
+- Preserve the semantics of supported sibling fields, including descriptions
+  and examples on schema references. Do not silently discard validation
+  keywords or use a naive dictionary merge that changes their meaning.
+- Reject unsupported sibling constraints and unsupported reference forms with a
+  clear diagnostic, rather than weakening the schema.
+- Detect cyclic references and reject them clearly for the first release.
+- Retain source reference provenance for deterministic names and diagnostics.
+
+The current `resolve_internal_refs()` replaces an entire reference object with
+its target, dropping sibling fields. Do not use its output as evidence that the
+original schema had no sibling constraints. If only an already-dereferenced
+schema is supplied, use the supplied shape and document that previously lost
+information cannot be recovered or checked.
 
 ### Name Generation
 
@@ -842,7 +904,8 @@ The implementation should:
 - Add and register a unified command as part of the replacement.
 - Accept input from `--from`, stdin, or the cached schema.
 - Accept `--date` for a pinned cached schema.
-- Accept `--schema-received-at` for file or stdin input lacking that metadata.
+- Accept `--schema-received-at` for file or stdin input, including when
+  comparing it with existing receipt metadata.
 - Require `--to` as the parent directory for package output.
 - Support `--package-name`.
 - Support `--overwrite`.
@@ -912,7 +975,8 @@ their numbers as execution dependencies. The four issues are open as of
    criteria. Confirm that a pinned schema and its genuine receipt timestamp
    are available from an approved source; never synthesize receipt metadata or
    assume a cleared cache still contains it.
-7. **Build the generator (#60).** Develop schema metadata, factories, response
+7. **Build the generator (#60).** Build and test the safe dereferencer before
+   response-schema analysis. Develop schema metadata, factories, response
    models, validation, and the unified CLI in small tested increments (stages
    2, 4, 5, and 7). The CLI and publication path must exist before testing them
    end to end. Complete caller-owned integration and documentation (stages 6
@@ -955,8 +1019,11 @@ Purpose: provide model candidates from the pinned schema.
 
 Tasks:
 
+- Create and test the safe dereferencer, preserving supported siblings and
+  reference provenance and reporting unsupported or cyclic references.
+- Use the raw schema where available; account for already-dereferenced input
+  whose original information cannot be recovered.
 - Add immutable response-schema metadata to an internal generator context.
-- Resolve local component references.
 - Extract supported success response metadata for each operation, including
   bodyless responses and operations with multiple success statuses.
 - Detect unsupported reference chains and unsupported schemas.
@@ -1001,7 +1068,7 @@ Tasks:
 - Skip schemas with `additionalProperties: true` and affected dependent
   artifacts, and include the skipped-schema report in the package docstring.
 - Use `msgspec.field(name=...)` for Python-invalid or renamed fields.
-- Add forward references only when required by cyclic-safe schema handling.
+- Add forward references only when required for supported non-cyclic schemas.
 - Export primary and nested models from each tag module.
 - Export tag modules from `models/__init__.py`.
 
@@ -1028,6 +1095,8 @@ Tasks:
 - Generate an operation-ID lookup with the approved broad `Validator` type.
 - Use strict msgspec conversion for supported types and explicit branch
   validation for `oneOf`; do not rely on untagged struct-union conversion.
+- Check schema-declared array uniqueness using JSON equality before returning a
+  validated result, including during original-schema `oneOf` branch selection.
 - Accept `EsiSuccess` and return either `ValidatedSuccess` with the typed value
   and original success or `ValidationFailure`.
 - Add clear validation error behavior.
@@ -1142,7 +1211,9 @@ Required test categories:
 8. Nested object and array response fields.
 9. Enum response fields.
 10. Aliased response field names.
-11. Local reference resolution.
+11. Safe local reference resolution, including supported sibling annotations,
+    preserved source provenance, and explicit diagnostics for unsupported
+    sibling constraints, invalid or external references, and cycles.
 12. Unsupported schema diagnostics.
 13. Name collision handling.
 14. Strict valid and invalid decoding.
@@ -1199,6 +1270,16 @@ Required test categories:
     out-of-range `int64` and invalid date string, without changing their values.
 39. Show that callers check available request context and handle a changed date
     or operation and missing context without claiming validator-side enforcement.
+40. Verify raw input is analyzed before any lossy dereferencing, including a
+    cached envelope with both raw and dereferenced schemas. Test that an
+    already-dereferenced-only input is accepted with its documented limitation.
+41. Verify `uniqueItems` with scalar and nested values, JSON numeric and boolean
+    equality, object member order, false or omitted declarations, invalid
+    declarations, and `oneOf` branch selection. Verify list order is retained.
+42. Test file and stdin input for raw schemas and both envelope forms. Where
+    applicable, cover missing and null timestamps, explicit timestamps,
+    equivalent offsets, conflicting instants, and malformed values. Verify the
+    loader does not silently discard an explicit timestamp.
 
 Tests must use mock or fixture schemas. They must not make network requests.
 
@@ -1260,7 +1341,10 @@ A nested component reference may be ambiguous or cross schema-resource boundarie
 
 Mitigation:
 
-- Reuse `resolve_reference_object()` and the immutable operation index.
+- Reuse `resolve_reference_object()` as a resolution primitive where applicable
+  and retain the immutable operation index. The safe dereferencer must handle
+  supported reference siblings without passing an ambiguous reference object
+  directly to that resolver.
 - Reject external, cyclic, or unsupported schema scopes for the first release.
 
 ### Validation Drift
