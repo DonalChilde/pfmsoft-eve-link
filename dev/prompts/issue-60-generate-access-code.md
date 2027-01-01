@@ -36,19 +36,27 @@ Work completed:
 The planned async result envelope mentioned at the time of this checkpoint was
 superseded by the decision below on 2027-01-01.
 
-The plan is an untracked working file. The generated package under `dev/tmp` is
-ignored temporary output, not a maintained fixture.
+At this checkpoint, the plan was an untracked working file. The generated package
+under `dev/tmp` is ignored temporary output, not a maintained fixture.
 
 ## Status and Decisions
 
 **Current status:** Planning. Implementation remains pending. The initial
 response support and ownership of shared validation types are approved.
 
-- **Dependency:** Issue #61 tracks a runtime compatibility-date mismatch. Proceed
-  with this plan assuming that issue is fixed, but verify the fix before claiming
-  end-to-end date pinning.
+- **Dependency:** Issue #61 tracks a runtime compatibility-date mismatch. Its
+  fix must be verified before claiming end-to-end date pinning.
 - **Related issue:** Issue #62 tracks tightening `EsiSuccess.http_status` so a
-  successful result must have a status.
+  successful result must have a status. It is not a prerequisite for the defensive
+  validator contract, but completing it first avoids changing that public model
+  during generator integration.
+- **Approved:** For #62, require an integer HTTP status from `200` through `299`
+  in `EsiSuccess`. Reject missing values, `None`, booleans, and non-2xx statuses
+  at construction and decoding boundaries. Keep the existing bodyless,
+  non-cacheable `204` rule.
+- **Dependency:** Issue #63 tracks the approved timestamp refactor. Implement and
+  run focused isolated tests before the development-install reset; verify the
+  fresh installation before final generator integration.
 - **Approved:** Reuse suitable existing request-builder code and templates.
 - **Approved:** The final code generator supersedes the existing builder. Retire
   its Python API without a compatibility wrapper.
@@ -377,10 +385,9 @@ construct its header. If that date is unavailable at execution, surface the
 failure instead of falling back to `latest`.
 
 Issue #61 tracks a known gap: when eve-link uses a directly injected schema
-index, it can currently ignore a different explicit request date. This plan
-assumes the issue is fixed; the guarantee is not yet true for that runtime
-configuration. Do not duplicate its runtime fix here without a separate
-decision.
+index, it can currently ignore a different explicit request date. The guarantee
+is not yet true for that runtime configuration. Fix and verify that issue
+before claiming the generator is pinned end to end.
 
 Test a generated factory used with eve-link when the runtime's latest schema
 differs from the generated date. Also test that no generated argument can
@@ -618,9 +625,13 @@ limitations.
 
 Generated validation functions must not treat HTTP failures as successes.
 Until #62 tightens the model, it can be constructed with `http_status=None`.
-Validators must report that value as a `ValidationFailure`, retaining the
+Validators must report that value or another invalid status as a
+`ValidationFailure` if such an invalid success reaches them, retaining the
 original success and a safe diagnostic. They must not infer a status from the
-body.
+body. After #62, test rejection at the public model boundary and exercise the
+defensive validator path with an appropriate invalid test double if necessary;
+do not weaken the model contract to construct the test case. A valid 2xx status
+that a particular validator does not support remains `unsupported_status`.
 
 Document each declared success status and its response shape in the generated
 request factory and validation function docstrings. Include the schema's description
@@ -673,7 +684,8 @@ class ValidationFailure:
 
 Use these `code` values for programmatic handling:
 
-- `invalid_status`: the status is `None` or is not a successful HTTP status.
+- `invalid_status`: the status is `None`, a boolean, not an integer, or not a
+  successful HTTP status.
 - `unsupported_status`: the success status is not declared or supported for
   the operation.
 - `invalid_response`: the body does not match the expected schema, including
@@ -820,6 +832,68 @@ replacement as atomic.
 Evaluate whether any of the unregistered command's input and output handling can
 be reused. Do not retain a separate command unless that is explicitly decided.
 
+## Proposed Order of Work
+
+The stages below group work by topic. Follow this order rather than treating
+their numbers as execution dependencies. The four issues are open as of
+2027-01-01. No issue completion or development-install reset is recorded here.
+
+1. **Establish the baseline.** Review the existing builder and reusable tests
+   (stage 1). Confirm the active development installation and project environment
+   are distinct or shared; do not assume the installation is editable. Run
+   focused baseline checks without syncing or installing dependencies.
+2. **Fix date selection (#61).** Test explicit matching and mismatched dates,
+   malformed dates, omitted dates, `None`, and `latest`. Verify run, validate,
+   and cache-check workflows reject mismatches before HTTP transport. This is
+   required before claiming that generated requests are pinned end to end.
+3. **Tighten success status (#62).** Require an integer from `200` through `299`;
+   reject missing, null, boolean, and non-2xx statuses at public construction
+   and decoding boundaries. Keep the `204` rules and test live, cache,
+   revalidation, and pagination paths. A `304` revalidation uses the cached
+   response status, not `304` as an `EsiSuccess` status. This issue is scheduled
+   before generator integration to group public-model changes; the generator's
+   defensive invalid-status handling does not depend on its completion.
+4. **Refactor timestamps (#63; stage 3).** Implement the approved `Instant` and
+   serialized-string contract, including cache and rate-limit effects. Test
+   fresh initialization with isolated fixtures and document breaking changes
+   and the reset procedure. Preserve headers and response bodies. Do not reset
+   the user's development installation or stored data during these tests.
+5. **User-action checkpoint: replace the development installation.** Pause after
+   the breaking changes are ready and tested. The user will replace the
+   development installation and perform the manual reset, or explicitly approve
+   any package installation, removal, or data deletion they want assistance
+   with. Identify exact installation and data locations first; do not assume
+   removing the installed package clears separate stored data, and do not
+   delete unrelated configuration, credentials, or data. Stop all users of
+   shared state before resetting it. Clearing rate-limit state loses active
+   reservations and cooldowns: wait until relevant limits have expired, or
+   otherwise establish a safe restart before sending requests. Avoid mixing old
+   and new processes against shared state. Wait for the user to confirm the
+   reset before proceeding.
+6. **Verify the fresh environment.** Check the selected executable and
+   interpreter, the loaded eve-link location and version, and representative
+   new model behavior. A version string alone does not establish which code is
+   loaded. Verify fresh initialization and the remaining #63 acceptance
+   criteria. Confirm that a pinned schema and its genuine receipt timestamp
+   are available from an approved source; never synthesize receipt metadata or
+   assume a cleared cache still contains it.
+7. **Build the generator (#60).** Develop schema metadata, factories, response
+   models, validation, and the unified CLI in small tested increments (stages
+   2, 4, 5, and 7). The CLI and publication path must exist before testing them
+   end to end. Complete caller-owned integration and documentation (stages 6
+   and 8), including the #61 mismatch regression.
+8. **Verify the final development install and release checks.** If the
+   development installation is editable, verify it sees the completed changes.
+   Otherwise, pause for the user to replace or update it again before the final
+   CLI and generated-package smoke tests; #60 also retires the old builder API.
+   Ask before any installation or dependency sync. Run focused tests first,
+   then the agreed full validation, and document results and any remaining
+   blockers.
+
+The existing #60 issue comment mentions possible generated execution functions;
+the later approved design supersedes that exploration and leaves execution to
+callers. Do not treat it as a new implementation requirement.
+
 ## Implementation Stages
 
 ### Stage 1: Assess the Existing Request Generator
@@ -862,7 +936,8 @@ Exit criteria:
 
 ### Stage 3: Review and Refactor Timestamps
 
-Purpose: establish a clear UTC timestamp contract for generated result handling.
+Purpose: complete #63 and establish a clear UTC timestamp contract for generated
+result handling.
 
 Tasks:
 
@@ -931,8 +1006,9 @@ Exit criteria:
 - Invalid fixtures surface validation errors in the approved form.
 - Defined additional property values are validated and retained; undefined
   extra properties fail, including in nested objects.
-- A success with `http_status=None` returns `ValidationFailure` even if its
-  body otherwise matches.
+- An invalid success with `http_status=None` returns `ValidationFailure` if it
+  reaches the validator, even if its body otherwise matches. After #62, also
+  verify rejection at the public model boundary without weakening that boundary.
 - Failure diagnostics omit response values while retaining the original success.
 - Each generated function uses the matching operation response type, including
   the agreed representation for bodyless successes.
@@ -1057,8 +1133,10 @@ Required test categories:
     text; the failure retains the original success and operation ID.
 27. Factory `user_data` is preserved in available result request context on
     success and failure; omission and missing request context are handled.
-28. An `EsiSuccess` with `http_status=None` produces a validation failure rather
-    than a validated success, including when its body matches the model.
+28. An invalid success with `http_status=None` produces a validation failure if
+    it reaches the validator, including when its body matches the model. After
+    #62, test the tightened public construction and decoding boundaries for 2xx,
+    missing, null, boolean, and non-2xx statuses too.
 29. Test declared `200` and `201` JSON bodies, bodyless `204`, mixed success
     shapes, and undeclared statuses. Test generation diagnostics for unsupported
     declared success statuses and schema media types.
@@ -1082,25 +1160,27 @@ Tests must use mock or fixture schemas. They must not make network requests.
 Run the smallest focused tests first:
 
 ```bash
-uv run pytest tests/pfmsoft/eve_link/request_builder
-uv run pytest tests/pfmsoft/eve_link/cli/schema/test_rewrite_request_builders_command.py
-uv run ruff check src/pfmsoft/eve_link/request_builder src/pfmsoft/eve_link/cli/schema/util
-uv run ruff format --check src/pfmsoft/eve_link/request_builder src/pfmsoft/eve_link/cli/schema/util
+uv run --no-sync pytest tests/pfmsoft/eve_link/request_builder
+uv run --no-sync pytest tests/pfmsoft/eve_link/cli/schema/test_rewrite_request_builders_command.py
+uv run --no-sync ruff check src/pfmsoft/eve_link/request_builder src/pfmsoft/eve_link/cli/schema/util
+uv run --no-sync ruff format --check src/pfmsoft/eve_link/request_builder src/pfmsoft/eve_link/cli/schema/util
 ```
 
 After model and validation stages are implemented, run:
 
 ```bash
-uv run pytest tests/pfmsoft/eve_link/request_builder
-uv run pytest tests/pfmsoft/eve_link/cli/schema
-uv run pytest
-uv run ruff check
-uv run ruff format --check
+uv run --no-sync pytest tests/pfmsoft/eve_link/request_builder
+uv run --no-sync pytest tests/pfmsoft/eve_link/cli/schema
+uv run --no-sync pytest
+uv run --no-sync ruff check
+uv run --no-sync ruff format --check
 ```
 
-Package installation or dependency changes are not needed unless the plan
-introduces a dependency beyond the existing Jinja2 and msgspec dependencies.
-They require explicit approval.
+The generator is not expected to require dependencies beyond the existing
+Jinja2 and msgspec dependencies. Replacing the development installation may
+still require package installation or removal. Ask before installing or removing
+packages, changing dependencies, or running a command that syncs them. If a
+required tool or dependency is missing, stop and request approval.
 
 ## Risks
 
