@@ -55,6 +55,9 @@ the remaining response-validation behavior.
   subpackages for third-party consumers. Callers integrate them with eve-link.
 - **Approved:** Provide maintained documentation examples of this integration.
   Do not generate a `requests` execution subpackage.
+- **Approved:** Register the unified generator as `eve-link schema generate`.
+  `--to` names the parent directory for the generated package; `--package-name`
+  can override its date-derived name.
 - **Approved:** A batch using generated code must use one generated package.
   Document this caller responsibility and the optional `user_data` correlation
   field.
@@ -67,6 +70,8 @@ the remaining response-validation behavior.
   arguments with finite schema-defined values.
 - **Approved:** Document each success status and its result shape in generated
   request factory and validation function docstrings.
+- **Approved:** All release metadata constants are required. Fail generation
+  with a clear diagnostic if any value is missing.
 - **Approved:** Validation returns a generic `ValidatedSuccess[T]` containing
   the typed `validated_model` and the original `EsiSuccess`.
 - **Approved:** `ValidationFailure` preserves the original `EsiSuccess` and a
@@ -76,6 +81,8 @@ the remaining response-validation behavior.
 - **Approved:** Validators return `ValidatedSuccess[T]` or `ValidationFailure`
   for response data that does not match the model. Unexpected programming
   errors still raise.
+- **Approved:** Validation failure codes are `invalid_status`,
+  `unsupported_status`, and `invalid_response`, with safe messages.
 - **Approved:** Reject undefined extra response properties. Where the schema
   defines an `additionalProperties` value schema, validate the extra values and
   include them in the validated model.
@@ -89,6 +96,8 @@ the remaining response-validation behavior.
   shapes; return `ValidationFailure` for undeclared statuses.
 - **Approved:** Generated object models use frozen `msgspec.Struct` types.
   Lists and dictionaries remain mutable; immutability is shallow.
+- **Approved:** Nested models are public within their tag module, with
+  deterministic names and collision detection.
 - **Approved:** Provide both precisely typed direct validator imports and a
   generated lookup for dynamic operation IDs. Dynamic lookup uses a read-only
   success protocol with `validated_model: object`.
@@ -194,8 +203,14 @@ part of the replacement. Do not assume compatibility or removal is approved.
 The request-builder command implementation is currently unregistered. Do not
 describe it as an available command or register it solely for compatibility.
 
-Design and register a unified CLI for the replacement. Its command name and
-location remain open.
+Register the unified CLI as `eve-link schema generate`. For example:
+
+```bash
+eve-link schema generate --date 2026-11-19 --to ./generated
+```
+
+By default, this creates `./generated/esi_schema_2026_11_19/`. Use `--from`
+for a schema file and `--package-name` to override the generated package name.
 
 The implementation should document whether the unified command generates:
 
@@ -235,14 +250,27 @@ esi_schema_2026_11_19/
 and `validation` converts successful responses to validated output. The caller
 executes requests through eve-link.
 
-The package initializer defines release metadata: the compatibility date,
-schema receipt time when available, tenant, available and default languages,
-and the eve-link version used for generation. Define the source and semantics
-of each constant before implementation. In particular, raw schema input may
-have no receipt timestamp; do not invent one. Determine how tenant and
-language metadata are obtained and represent unavailable information explicitly.
-Its module docstring must also list skipped schemas and the reasons for skipping
-them, as described under Additional Properties.
+The package initializer defines these required release constants:
+
+| Constant | Source |
+| --- | --- |
+| `COMPATIBILITY_DATE` | Schema `info.version` |
+| `SCHEMA_RECEIVED_AT` | Cached or supplied schema receipt timestamp |
+| `AVAILABLE_LANGUAGES` | Schema's `Accept-Language` enum |
+| `DEFAULT_LANGUAGE` | Schema's `Accept-Language` default |
+| `DEFAULT_TENANT` | Schema's `X-Tenant` default |
+| `GENERATOR_VERSION` | Installed eve-link version at generation |
+
+Fail generation with a clear diagnostic naming any missing value. Do not invent
+timestamps or silently substitute defaults. A bare schema file without receipt
+metadata therefore cannot be generated unless the required timestamp is supplied
+through a supported input form. Document the accepted input forms. The receipt
+timestamp is when the schema was received, not its publication time.
+`DEFAULT_LANGUAGE` and `DEFAULT_TENANT` are defaults, not compatibility-date
+pins.
+
+The initializer's module docstring must also list skipped schemas and the
+reasons for skipping them, as described under Additional Properties.
 
 This layout changes the existing generated imports. Decide and document any
 migration guidance.
@@ -303,8 +331,8 @@ Suggested responsibilities:
 - `templates/codegen/` contains Jinja templates. Reuse suitable existing
   request-builder templates and keep templates focused on rendering.
 - `cli/schema/generate.py` is a proposed thin CLI adapter for schema input,
-  output options, and safe publication. Its command name and registration remain
-  open.
+  output options, and safe publication. Register it as
+  `eve-link schema generate`.
 - Tests mirror the generator and cover generated package imports and behavior,
   plus the registered CLI. Split test files only where helpful.
 
@@ -425,8 +453,9 @@ One model API should be sufficient for the first release:
 - Array element types should be referenced rather than duplicated when possible.
 - Name collisions must be detected and rejected with a suggested disambiguation.
 
-Model names must be exported through the tag module and
-`models/__init__.py`.
+Primary and nested models must be publicly importable from their tag module.
+Expose tag modules through `models/__init__.py`; do not re-export every model at
+the package root.
 
 ### Model Shape
 
@@ -605,12 +634,19 @@ class ValidationFailure:
     message: str
 ```
 
-`code` supports programmatic handling, for example `invalid_response` or
-`unsupported_status`. Define the supported codes and status behavior before
-implementation. `message` must be a safe explanation that does not contain
-response values. Do not expose raw msgspec error text by default; it may contain
-response data. Add a field path only if it can be obtained reliably without
-parsing unstable error strings.
+Use these `code` values for programmatic handling:
+
+- `invalid_status`: the status is `None` or is not a successful HTTP status.
+- `unsupported_status`: the success status is not declared or supported for
+  the operation.
+- `invalid_response`: the body does not match the expected schema, including
+  unexpected properties.
+
+Report unsupported schemas during generation rather than as response-validation
+failures. `message` must be a safe explanation that does not contain response
+values. Do not expose raw msgspec error text by default; it may contain response
+data. Add a field path only if it can be obtained reliably without parsing
+unstable error strings.
 
 The retained `success.data` may contain sensitive information. Document that
 callers must take care when logging the failure or original response. Unexpected
@@ -712,7 +748,7 @@ The implementation should:
 - Add and register a unified command as part of the replacement.
 - Accept input from `--from`, stdin, or the cached schema.
 - Accept `--date` for a pinned cached schema.
-- Require `--to` for package output.
+- Require `--to` as the parent directory for package output.
 - Support `--package-name`.
 - Support `--overwrite`.
 - Support `--quiet`.
@@ -797,7 +833,7 @@ Tasks:
   artifacts, and include the skipped-schema report in the package docstring.
 - Use `msgspec.field(name=...)` for Python-invalid or renamed fields.
 - Add forward references only when required by cyclic-safe schema handling.
-- Export primary models from each tag module.
+- Export primary and nested models from each tag module.
 - Export tag modules from `models/__init__.py`.
 
 Exit criteria:
@@ -805,6 +841,8 @@ Exit criteria:
 - Generated models compile with the project Python version.
 - Generated models decode representative fixture data.
 - Tests cover nested, array, enum, nullable, and aliased fields.
+- Public nested model names are deterministic, importable from their tag
+  modules, and checked for collisions.
 - Generated object model fields cannot be reassigned, while nested lists and
   dictionaries remain mutable.
 
@@ -943,7 +981,8 @@ Required test categories:
     including success, execution failure, validation failure, and correlation.
 21. Timestamp UTC normalization, ISO serialization, missing values, and any
     affected persisted-format compatibility.
-22. Package metadata provenance, including a schema with no receipt timestamp.
+22. Package metadata provenance and generation failure for each missing required
+    value, including a schema with no receipt timestamp.
 23. Named `Literal` aliases and their use in factory signatures,
     including optional arguments and invalid runtime values.
 24. Generated docstrings for single and multiple success statuses, including
@@ -962,6 +1001,8 @@ Required test categories:
 30. Skip explicit `additionalProperties: true`, including nested and shared
     referenced schemas. Verify the complete, deterministic docstring report,
     dependent omissions, unaffected output, and generated package imports.
+31. Verify each approved validation failure code, including missing and
+    non-success statuses, undeclared success statuses, and invalid bodies.
 
 Tests must use mock or fixture schemas. They must not make network requests.
 
@@ -1054,12 +1095,8 @@ affect public behavior:
    how long?
 2. Should declared success statuses or media types beyond the approved initial
    set be supported?
-3. Which validation failure codes should be supported? Is a separate result
-   envelope useful for caller-owned integration?
-4. Should anonymous nested models be public exports or private implementation types?
-5. What should the unified CLI command be named, and where should it be registered?
-6. What are the exact sources and missing-value semantics for release metadata?
-7. What is the UTC ISO timestamp format, and which related public and persisted
+3. Is a separate result envelope useful for caller-owned integration?
+4. What is the UTC ISO timestamp format, and which related public and persisted
     timestamp representations should change?
 
 Recommendations in this plan remain proposals until approved. Resolve
