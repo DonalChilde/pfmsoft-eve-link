@@ -73,8 +73,11 @@ response support and ownership of shared validation types are approved.
 - **Approved:** Document each success status and its result shape in generated
   request factory and validation function docstrings.
 - **Approved:** All release metadata constants are required. Fail generation
-  with a clear diagnostic if any value is missing. Accept an explicit receipt
-  timestamp when schema input lacks one.
+  with a clear diagnostic if any value is missing. Accept
+  `--schema-received-at` for file or stdin input lacking a receipt timestamp.
+- **Approved:** Stage and validate the package in a temporary sibling directory.
+  With `--overwrite`, replace the whole destination using a backup and restore
+  it where possible on failure. Do not claim the replacement is atomic.
 - **Approved:** Validation returns a generic `ValidatedSuccess[T]` containing
   the typed `validated_model` and the original `EsiSuccess`.
 - **Approved:** `ValidationFailure` preserves the original `EsiSuccess` and a
@@ -84,11 +87,17 @@ response support and ownership of shared validation types are approved.
 - **Approved:** Validators return `ValidatedSuccess[T]` or `ValidationFailure`
   for response data that does not match the model. Unexpected programming
   errors still raise.
+- **Approved:** Validated models provide a data-shape guarantee but need not
+  mirror the original JSON shape one-to-one. Preserve the original ESI response
+  body separately in the retained success.
 - **Approved:** Validation failure codes are `invalid_status`,
   `unsupported_status`, and `invalid_response`, with safe messages.
 - **Approved:** Reject undefined extra response properties. Where the schema
   defines an `additionalProperties` value schema, validate the extra values and
   include them in the validated model.
+- **Approved:** Represent map-only objects as typed dictionaries. Represent
+  objects with both declared and additional properties as frozen structs with a
+  typed, collision-safe `additional_properties` field.
 - **Approved:** For now, skip schemas containing
   `additionalProperties: true` and list skipped schemas and reasons in the
   generated package's top-level docstring.
@@ -99,17 +108,20 @@ response support and ownership of shared validation types are approved.
   shapes; return `ValidationFailure` for undeclared statuses.
 - **Approved:** Defer other success statuses and media types. Report unsupported
   schema declarations clearly during generation.
-- **Approved:** Generated object models use frozen `msgspec.Struct` types.
-  Lists and dictionaries remain mutable; immutability is shallow.
+- **Approved:** Generated object models use frozen `msgspec.Struct` types,
+  except for map-only objects. Lists and dictionaries remain mutable;
+  immutability is shallow.
 - **Approved:** Use operation-named object models and response type aliases for
-  arrays, scalars, and bodyless successes.
+  map-only objects, arrays, scalars, and bodyless successes.
 - **Approved:** Nested models are public within their tag module, with
   deterministic names and collision detection.
 - **Approved:** Provide both precisely typed direct validator imports and a
   generated lookup for dynamic operation IDs. Dynamic lookup uses a read-only
   success protocol with `validated_model: object`.
-- **Approved:** Place shared validation result and lookup protocol types in a
-  stable eve-link module. Document generated-package compatibility with eve-link.
+- **Approved:** Place shared validation result and lookup protocol types in
+  `pfmsoft.eve_link.validation`. Re-export `ValidatedSuccess` and
+  `ValidationFailure` from `pfmsoft.eve_link`. Record the generating version,
+  but do not restrict use to it or promise a wider compatibility range.
 - **Approved:** Use `whenever.Instant` for UTC timestamp arithmetic where
   practical, and ISO strings from `Instant.format_iso()` for eve-link timestamps
   in serialized models. Preserve received headers and ESI response bodies.
@@ -265,9 +277,11 @@ The package initializer defines these required release constants:
 Fail generation with a clear diagnostic naming any missing value. Do not invent
 timestamps or silently substitute defaults. For file or stdin input without
 receipt metadata, accept an explicitly supplied receipt timestamp through a
-CLI option. The option name `--schema-received-at` is proposed. Document the
-accepted input forms. The receipt timestamp is when the schema was received,
-not its publication time.
+`--schema-received-at` option. Accept an ISO 8601 timestamp with an offset and
+normalize it to UTC. If the option conflicts with receipt metadata in the
+input, fail clearly; compare the instants rather than their string formatting.
+Document the accepted input forms. The receipt timestamp is when the schema was
+received, not its publication time.
 `DEFAULT_LANGUAGE` and `DEFAULT_TENANT` are defaults, not compatibility-date
 pins.
 
@@ -338,11 +352,14 @@ Suggested responsibilities:
 - Tests mirror the generator and cover generated package imports and behavior,
   plus the registered CLI. Split test files only where helpful.
 
-Place shared `ValidatedSuccess`, `ValidationFailure`, and lookup protocol types
-in a stable eve-link module for generated packages to import. Select and
-document the public module path and supported eve-link versions before release.
-The recorded generator version is provenance; it does not by itself establish
-runtime compatibility.
+Place `ValidatedSuccess`, `ValidationFailure`, `ValidatedSuccessView`, and
+`Validator` in `pfmsoft.eve_link.validation` for generated packages to import.
+Re-export `ValidatedSuccess` and `ValidationFailure` from `pfmsoft.eve_link`.
+This shared module is separate from each generated package's `validation`
+subpackage. Record the generating eve-link version as `GENERATOR_VERSION`. For
+now, do not claim compatibility beyond the generating version, and do not enforce
+an exact-version restriction. The recorded version is provenance and does not
+by itself prove runtime compatibility.
 The existing `request_builder/` package, its templates, and its tests are
 starting points for reuse; retire the existing Python API without a wrapper.
 Do not edit the externally maintained `snippets/` package.
@@ -463,7 +480,8 @@ the package root.
 
 ### Model Shape
 
-Generated object models must be frozen `msgspec.Struct` types.
+Generated object models must be frozen `msgspec.Struct` types, except for
+map-only objects with schema-defined additional values.
 
 Example object shape:
 
@@ -492,7 +510,8 @@ without a schema basis.
 The intended response type name is the operation ID with `Response` appended.
 The following response representations are **approved**:
 
-- Object: an operation-named `msgspec.Struct`.
+- Object with declared properties: an operation-named `msgspec.Struct`.
+- Map-only object: an alias such as `type ExampleResponse = dict[str, int]`.
 - Array: an alias such as `type GetHistoryResponse = list[GetHistoryItem]`,
   without adding an `items` wrapper absent from the ESI response.
 - Scalar: an alias for the schema type, such as
@@ -554,10 +573,22 @@ selection. A value matching multiple alternatives must fail. If a construct
 cannot be supported faithfully, report it explicitly rather than claiming the
 response is fully validated.
 
-Choose and document a typed representation that preserves validated extras in
-the model, including objects with both declared and additional properties.
-Do not rely only on `ValidatedSuccess.success.data` for that representation.
-Test nested objects, key collisions, `oneOf` ambiguity, and invalid map values.
+Use these approved representations for schema-defined additional properties:
+
+- If the object is map-only, use a typed dictionary such as
+  `dict[str, list[MetaChangelogEntry]]`.
+- If the object has both declared and additional properties, use a frozen
+  `msgspec.Struct` with its declared fields and a typed dictionary field named
+  `additional_properties`. If that attribute name collides with a declared
+  field, choose a deterministic, collision-safe alternative and document it.
+- Partition declared and additional keys without mutating the response body.
+  Validate each additional value against its schema before including it in the
+  dictionary. Preserve all extra keys, including one named
+  `additional_properties`. Invalid values return `ValidationFailure`.
+
+The validated model need not serialize to the original JSON shape; the retained
+success preserves the original response body separately. Test nested objects,
+key collisions, `oneOf` ambiguity, and invalid map values.
 
 ### Response Statuses
 
@@ -617,8 +648,8 @@ class ValidatedSuccess[T]:
 ```
 
 These shared result types and the lookup protocol live in eve-link, not in each
-generated package. Generated packages must document which eve-link versions
-support their imports and behavior.
+generated package. Generated packages record the generating eve-link version;
+they do not promise a wider compatibility range or restrict use to that version.
 
 The original success retains HTTP status, timestamps, cache status, optional
 details, and the unvalidated payload. The wrapper must not treat a failure as a
@@ -764,16 +795,27 @@ The implementation should:
 - Add and register a unified command as part of the replacement.
 - Accept input from `--from`, stdin, or the cached schema.
 - Accept `--date` for a pinned cached schema.
-- Accept an explicit receipt timestamp for schema input lacking that metadata.
+- Accept `--schema-received-at` for file or stdin input lacking that metadata.
 - Require `--to` as the parent directory for package output.
 - Support `--package-name`.
 - Support `--overwrite`.
 - Support `--quiet`.
 - Detect the final output directory before writing any files.
-- Validate generated files before publishing, and define how write failures and
-  partial replacement are handled; staging in memory alone is not atomic.
-- Validate the complete package before writing.
+- Generate and validate the complete package in a temporary sibling directory
+  before publishing.
 - Write only package files, no temporary files in the generated package.
+
+Without `--overwrite`, never replace an existing destination, including when
+one appears concurrently. With `--overwrite`, move the existing package
+directory aside as a backup, publish the staged package, and remove the backup
+after publication. Replacing the whole directory also removes any caller-added
+files it contained; document this behavior.
+
+If publication fails, restore the backup where possible and report the error
+and any recovery location. Surface backup removal or restoration failures
+explicitly and describe the actual state of the destination. An interruption
+may leave a backup requiring manual recovery. Do not describe the multi-step
+replacement as atomic.
 
 Evaluate whether any of the unregistered command's input and output handling can
 be reused. Do not retain a separate command unless that is explicitly decided.
@@ -860,8 +902,8 @@ Exit criteria:
 - Tests cover nested, array, enum, nullable, and aliased fields.
 - Public nested model names are deterministic, importable from their tag
   modules, and checked for collisions.
-- Generated object model fields cannot be reassigned, while nested lists and
-  dictionaries remain mutable.
+- Generated struct model fields cannot be reassigned, while map-only models and
+  nested lists and dictionaries remain mutable.
 
 ### Stage 5: Generate Validation Functions
 
@@ -869,6 +911,8 @@ Purpose: connect operations to their success response models.
 
 Tasks:
 
+- Define the shared validation types in `pfmsoft.eve_link.validation` and
+  re-export the result types from `pfmsoft.eve_link`.
 - Add Jinja templates for `validation/__init__.py` and tag modules.
 - Generate `validate_<operation_id>` functions.
 - Generate an operation-ID lookup with the approved broad `Validator` type.
@@ -930,7 +974,8 @@ Tasks:
 - Add the unified CLI command.
 - Support all existing input modes.
 - Support package output only.
-- Support staged writes and overwrite checks.
+- Stage in a sibling directory and implement the approved replacement and
+  recovery behavior.
 
 Exit criteria:
 
@@ -990,7 +1035,8 @@ Required test categories:
 13. Name collision handling.
 14. Strict valid and invalid decoding.
 15. CLI file, stdin, cached latest, and cached date inputs.
-16. No-overwrite and explicit-overwrite behavior.
+16. No-overwrite, concurrent destination creation, explicit whole-directory
+    overwrite, publication failure, backup recovery, and cleanup failures.
 17. Generated package import and compilation.
 18. Date pinning when a newer cached schema exists and the pinned date is missing.
 19. Successful-response validation, bodyless responses, and failure handling.
@@ -1000,7 +1046,7 @@ Required test categories:
     receipt times, HTTP date parsing, and fresh initialization after a manual reset.
 22. Package metadata provenance and generation failure for each missing required
     value, including a schema with no receipt timestamp, plus an explicitly
-    supplied receipt timestamp.
+    supplied receipt timestamp, offset normalization, and conflicting metadata.
 23. Named `Literal` aliases and their use in factory signatures,
     including optional arguments and invalid runtime values.
 24. Generated docstrings for single and multiple success statuses, including
@@ -1021,6 +1067,13 @@ Required test categories:
     dependent omissions, unaffected output, and generated package imports.
 31. Verify each approved validation failure code, including missing and
     non-success statuses, undeclared success statuses, and invalid bodies.
+32. Validate typed map-only and mixed-property models, including nested values,
+    synthetic-field and extra-key collisions, invalid values, exactly-one
+    matching, and preservation of the original response body.
+33. Verify the generated package records the generating eve-link version and
+    works with that version without adding an exact-version restriction.
+34. Verify shared validation imports and root result-type re-exports refer to
+    the same types.
 
 Tests must use mock or fixture schemas. They must not make network requests.
 
@@ -1106,11 +1159,8 @@ Mitigation:
 
 ## Remaining Design Details
 
-The decisions discussed so far are recorded above. Implementation must still
-select and document the shared types' public module path and compatible eve-link
-versions, the explicit receipt-timestamp option name, and a typed representation
-for schema-defined additional properties. Recommendations that remain marked
-as proposals are not approved requirements.
+The decisions discussed so far are recorded above. Recommendations that remain
+marked as proposals are not approved requirements.
 
 ## Definition of Done
 
