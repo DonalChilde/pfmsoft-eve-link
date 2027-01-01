@@ -76,8 +76,19 @@ the remaining response-validation behavior.
 - **Approved:** Validators return `ValidatedSuccess[T]` or `ValidationFailure`
   for response data that does not match the model. Unexpected programming
   errors still raise.
+- **Approved:** Reject undefined extra response properties. Where the schema
+  defines an `additionalProperties` value schema, validate the extra values and
+  include them in the validated model.
+- **Approved:** For now, skip schemas containing
+  `additionalProperties: true` and list skipped schemas and reasons in the
+  generated package's top-level docstring.
 - **Approved:** An `EsiSuccess` with `http_status=None` is invalid response data,
   even if its body matches a generated model.
+- **Approved:** Validate schema-declared `200` and `201` JSON bodies by status;
+  require a bodyless `204` and return `None`; use a union for differing success
+  shapes; return `ValidationFailure` for undeclared statuses.
+- **Approved:** Generated object models use frozen `msgspec.Struct` types.
+  Lists and dictionaries remain mutable; immutability is shallow.
 - **Approved:** Provide both precisely typed direct validator imports and a
   generated lookup for dynamic operation IDs. Dynamic lookup uses a read-only
   success protocol with `validated_model: object`.
@@ -230,6 +241,8 @@ and the eve-link version used for generation. Define the source and semantics
 of each constant before implementation. In particular, raw schema input may
 have no receipt timestamp; do not invent one. Determine how tenant and
 language metadata are obtained and represent unavailable information explicitly.
+Its module docstring must also list skipped schemas and the reasons for skipping
+them, as described under Additional Properties.
 
 This layout changes the existing generated imports. Decide and document any
 migration guidance.
@@ -388,10 +401,11 @@ used by the application:
 - Required and optional fields
 - Nested objects
 - Explicit arrays
-- Additional simple map shapes
+- Schema-constrained additional properties, including nested map values
 
-Unsupported constructs must fail generation for the operation or schema with a
-clear diagnostic. They must not produce an `Any` model silently.
+Unsupported constructs must produce a clear diagnostic rather than an `Any`
+model. Apply the specific skip policy for `additionalProperties: true` below;
+other unsupported constructs remain subject to the generator's error policy.
 
 The generator should use the existing schema reference resolver rather than
 implementing a second reference system.
@@ -416,10 +430,9 @@ Model names must be exported through the tag module and
 
 ### Model Shape
 
-Generated object models should be `msgspec.Struct` types. Immutability remains
-an open decision.
+Generated object models must be frozen `msgspec.Struct` types.
 
-Example object shape, with immutability proposed:
+Example object shape:
 
 ```python
 import msgspec
@@ -431,9 +444,14 @@ class GetStatusResponse(msgspec.Struct, frozen=True):
     start_time: str
 ```
 
+`frozen=True` prevents field reassignment but does not freeze nested lists or
+dictionaries. Keep those containers mutable rather than adding deep-freezing
+machinery. Document that immutability is shallow and callers should treat
+validated nested values as read-only when sharing results. Space savings come
+primarily from `msgspec.Struct`, not necessarily from freezing.
+
 The plan may add field-name aliases when an ESI field cannot be represented as a
-Python identifier. Unknown fields should be rejected consistently unless the
-ESI schema explicitly documents additional properties.
+Python identifier. Apply the approved additional-properties policy below.
 
 Field nullability should be represented by `T | None`, not by a model default
 without a schema basis.
@@ -447,26 +465,82 @@ The following response representations are **proposed**, pending approval:
 - Scalar: an alias for the schema type, such as
   `type ExampleResponse = str`.
 - Bodyless success: an alias for `None`.
-- Multiple success shapes: a union of the applicable response types, such as
-  `type GetBidsResponse = list[GetBidsItem] | None`.
+
+For multiple success shapes, the approved approach is a union of the applicable
+response types, such as `type GetBidsResponse = list[GetBidsItem] | None`.
 
 The validator selects the applicable shape by HTTP status before validating the
 body; it must not guess the status from the shape. Confirm exact naming and
 validation behavior before implementation.
 
+### Additional Properties
+
+Generated validators must apply this policy to response objects at every nesting
+level:
+
+- If `additionalProperties` is omitted, reject extra properties with
+  `ValidationFailure`; do not ignore or silently discard them.
+- If an `additionalProperties` value schema exists, validate every extra value
+  against it and include those values in the validated model. Invalid values
+  return `ValidationFailure`.
+- If `additionalProperties` is `false`, reject extra properties.
+- If `additionalProperties` is `true`, skip the affected schema at generation
+  time and report it as unsupported.
+
+Rejecting extras when the keyword is omitted is an intentionally stricter
+generated-validator policy than the schema's default allowance. Document that
+distinction and the possibility that a newly added ESI field causes validation
+to fail.
+
+For `additionalProperties: true`, including when nested or referenced:
+
+- Record each skipped schema's name or schema path and the reason in the
+  generated package's `__init__.py` module docstring. Include every skipped
+  schema and use stable ordering; say when none were skipped.
+- Identify affected operations or generated artifacts in the report. Do not
+  emit imports or lookup entries that refer to skipped code.
+- If a response model depends on a skipped schema, omit that model and its
+  validator rather than substitute `Any` or claim full validation. Unaffected
+  code should still be generated. A request factory can remain available if it
+  does not depend on skipped code.
+- Ensure the resulting package imports successfully, and report these omissions
+  in maintained usage documentation. Do not expose caller-supplied secrets in
+  the report.
+
+The cached `2026-11-19` schema contains 500 explicitly typed object schemas that
+omit the keyword and two schema-valued declarations:
+
+- `MetaChangelog.changelog` maps arbitrary keys to arrays of
+  `MetaChangelogEntry`.
+- `FreelanceJobsDetailConfiguration.parameters` maps arbitrary keys to values
+  described by `oneOf`.
+
+The `oneOf` alternatives in the latter can overlap. Evaluate exactly-one-match
+semantics against the original schema; do not make alternatives artificially
+exclusive by applying the stricter omitted-property policy during branch
+selection. A value matching multiple alternatives must fail. If a construct
+cannot be supported faithfully, report it explicitly rather than claiming the
+response is fully validated.
+
+Choose and document a typed representation that preserves validated extras in
+the model, including objects with both declared and additional properties.
+Do not rely only on `ValidatedSuccess.success.data` for that representation.
+Test nested objects, key collisions, `oneOf` ambiguity, and invalid map values.
+
 ### Response Statuses
 
-The following initial status and media-type support is **proposed**, pending
-approval:
+The following initial status handling is **approved**:
 
 - For schema-declared `200` and `201` responses, validate the JSON body using
   the schema for that status.
 - For `204`, require a bodyless response and validate it as `None`.
 - For multiple declared success statuses, select the status-specific response
   schema and expose a union when the success shapes differ.
-- Report an undeclared or unsupported response status as a `ValidationFailure`.
-- Report unsupported schema-declared media types or response schemas clearly;
-  do not generate a misleading validator or guess a response shape.
+- Report an undeclared response status as a `ValidationFailure`.
+
+Support for other declared statuses and media types remains open. Report
+unsupported schema-declared media types or response schemas clearly; do not
+generate a misleading validator or guess a response shape.
 
 The cached `2026-11-19` ESI schema declares only `200`, `201`, and `204`
 success statuses. Its `200` and `201` responses declare `application/json`.
@@ -496,8 +570,7 @@ For example, the cached `2026-11-19` schema describes
 bodyless response for `204` when the contract expired or was recently accepted.
 `GetContractsPublicItemsContractId` has the same pair of success statuses.
 A possible response type for the bids operation is
-`list[GetContractsPublicBidsContractIdItem] | None`; the exact handling of
-multiple success statuses remains open.
+`list[GetContractsPublicBidsContractIdItem] | None`.
 
 ## Validation and Result API
 
@@ -718,6 +791,10 @@ Tasks:
 
 - Add Jinja templates for `models/__init__.py` and tag modules.
 - Generate scalar, enum, array, object, and nullable models.
+- Preserve schema-defined and validated additional property values in the
+  generated model; reject undefined extras.
+- Skip schemas with `additionalProperties: true` and affected dependent
+  artifacts, and include the skipped-schema report in the package docstring.
 - Use `msgspec.field(name=...)` for Python-invalid or renamed fields.
 - Add forward references only when required by cyclic-safe schema handling.
 - Export primary models from each tag module.
@@ -728,6 +805,8 @@ Exit criteria:
 - Generated models compile with the project Python version.
 - Generated models decode representative fixture data.
 - Tests cover nested, array, enum, nullable, and aliased fields.
+- Generated object model fields cannot be reassigned, while nested lists and
+  dictionaries remain mutable.
 
 ### Stage 5: Generate Validation Functions
 
@@ -751,6 +830,8 @@ Exit criteria:
 
 - Valid fixtures decode to the typed model.
 - Invalid fixtures surface validation errors in the approved form.
+- Defined additional property values are validated and retained; undefined
+  extra properties fail, including in nested objects.
 - A success with `http_status=None` returns `ValidationFailure` even if its
   body otherwise matches.
 - Failure diagnostics omit response values while retaining the original success.
@@ -758,6 +839,8 @@ Exit criteria:
   the agreed representation for bodyless successes.
 - Direct validators retain specific model types; dynamic lookup uses the
   broader protocol and reports unknown operations.
+- Skipped schemas and dependent omissions are reported, and no broken imports
+  or lookup entries are emitted.
 
 ### Stage 6: Verify Caller-Owned Integration
 
@@ -810,6 +893,7 @@ Tasks:
 - Document compatibility-date behavior.
 - Document request-builder usage.
 - Document model decoding and validation.
+- Explain shallow model immutability and mutable nested containers.
 - Document unsupported schema behavior.
 - Provide complete examples combining a factory, `EveLink.run()`, and the
   matching validator, including job and client ownership, request failures,
@@ -872,9 +956,12 @@ Required test categories:
     success and failure; omission and missing request context are handled.
 28. An `EsiSuccess` with `http_status=None` produces a validation failure rather
     than a validated success, including when its body matches the model.
-29. If the proposed status design is approved, test declared `200` and `201`
-    JSON bodies, bodyless `204`, mixed success shapes, and undeclared statuses.
+29. Test declared `200` and `201` JSON bodies, bodyless `204`, mixed success
+    shapes, and undeclared statuses.
     Test explicit diagnostics for unsupported schema media types.
+30. Skip explicit `additionalProperties: true`, including nested and shared
+    referenced schemas. Verify the complete, deterministic docstring report,
+    dependent omissions, unaffected output, and generated package imports.
 
 Tests must use mock or fixture schemas. They must not make network requests.
 
@@ -913,7 +1000,7 @@ ambiguous response types.
 Mitigation:
 
 - Support only documented, test-backed constructs.
-- Fail clearly for unsupported constructs.
+- Report unsupported constructs clearly; skip or fail according to the policy.
 - Add supported constructs in separate, tested stages.
 
 ### Model Name Collisions
@@ -944,7 +1031,7 @@ responses but absent from the pinned schema.
 Mitigation:
 
 - Test against captured fixtures.
-- Decide unknown-field behavior per schema.
+- Apply the approved stricter extra-property policy and document its effect.
 - Record schema drift as an issue rather than weakening strict decoding globally.
 
 ### Authentication Leakage
@@ -965,16 +1052,14 @@ affect public behavior:
 
 1. Should the existing Python API have a compatibility wrapper, and if so, for
    how long?
-2. Should generated models be immutable?
-3. Should unknown msgspec fields be ignored or rejected?
-4. Which success statuses and media types should be supported, including bodyless
-   responses?
-5. Which validation failure codes should be supported? Is a separate result
+2. Should declared success statuses or media types beyond the approved initial
+   set be supported?
+3. Which validation failure codes should be supported? Is a separate result
    envelope useful for caller-owned integration?
-6. Should anonymous nested models be public exports or private implementation types?
-7. What should the unified CLI command be named, and where should it be registered?
-8. What are the exact sources and missing-value semantics for release metadata?
-9. What is the UTC ISO timestamp format, and which related public and persisted
+4. Should anonymous nested models be public exports or private implementation types?
+5. What should the unified CLI command be named, and where should it be registered?
+6. What are the exact sources and missing-value semantics for release metadata?
+7. What is the UTC ISO timestamp format, and which related public and persisted
     timestamp representations should change?
 
 Recommendations in this plan remain proposals until approved. Resolve
