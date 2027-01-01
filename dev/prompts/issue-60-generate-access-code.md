@@ -14,7 +14,7 @@ design.
 
 ## Planning Checkpoint: 2026-12-31
 
-**Status:** Planning is paused. No issue 60 application code, tests, or
+**Historical status:** Planning paused on 2026-12-31. No issue 60 application code, tests, or
 maintained documentation have been changed. The implementation stages below
 remain pending; the initial review of the existing builder is partial.
 
@@ -33,41 +33,59 @@ Work completed:
 - Recorded the approved package structure, pinned date, request argument types,
   success documentation, result wrappers, and datetime review below.
 
-**Resume here:** Decide whether standalone validation functions return
-`ValidationFailure` or raise on invalid data. Then define the
-`ValidatedResult[T]` fields and its relationship to `EsiResult`. Continue with
-the other open questions before implementing the affected stages.
+The planned async result envelope mentioned at the time of this checkpoint was
+superseded by the decision below on 2027-01-01.
 
 The plan is an untracked working file. The generated package under `dev/tmp` is
 ignored temporary output, not a maintained fixture.
 
 ## Status and Decisions
 
+**Current status:** Planning. Implementation remains pending. Next, define
+the remaining response-validation behavior.
+
+- **Dependency:** Issue #61 tracks a runtime compatibility-date mismatch. Proceed
+  with this plan assuming that issue is fixed, but verify the fix before claiming
+  end-to-end date pinning.
+- **Related issue:** Issue #62 tracks tightening `EsiSuccess.http_status` so a
+  successful result must have a status.
 - **Approved:** Reuse suitable existing request-builder code and templates.
 - **Approved:** The final code generator supersedes the existing builder.
-- **Approved:** Generate separate `request_factory`, `requests`, `models`, and
-  `validation` subpackages for third-party consumers. The layout below is the
-  proposed file-level organization.
-- **Approved:** Generated async request functions execute requests and return
-  validated models on success. Validation functions accept a successful response.
+- **Approved:** Generate separate `request_factory`, `models`, and `validation`
+  subpackages for third-party consumers. Callers integrate them with eve-link.
+- **Approved:** Provide maintained documentation examples of this integration.
+  Do not generate a `requests` execution subpackage.
+- **Approved:** A batch using generated code must use one generated package.
+  Document this caller responsibility and the optional `user_data` correlation
+  field.
+- **Superseded:** The earlier proposal to generate async request functions and
+  their `ValidatedResult[T]` envelope. Execution and result handling belong to
+  callers; the need for any additional envelope is open.
 - **Approved:** Pin the compatibility date without a caller override. Include
   operation IDs in generated function docstrings.
 - **Approved:** Use named `Literal` type aliases rather than enums for request
   arguments with finite schema-defined values.
 - **Approved:** Document each success status and its result shape in generated
-  request and validation function docstrings.
+  request factory and validation function docstrings.
 - **Approved:** Validation returns a generic `ValidatedSuccess[T]` containing
   the typed `validated_model` and the original `EsiSuccess`.
-- **Approved:** Async request functions return a typed `ValidatedResult[T]`
-  envelope that preserves request context and contains `ValidatedSuccess[T]`,
-  `EsiFailure`, or `ValidationFailure`.
 - **Approved:** `ValidationFailure` preserves the original `EsiSuccess` and a
   sanitized validation error, distinct from a request failure.
+- **Approved:** `ValidationFailure` exposes `success`, `operation_id`, `code`,
+  and a safe `message`.
+- **Approved:** Validators return `ValidatedSuccess[T]` or `ValidationFailure`
+  for response data that does not match the model. Unexpected programming
+  errors still raise.
+- **Approved:** An `EsiSuccess` with `http_status=None` is invalid response data,
+  even if its body matches a generated model.
+- **Approved:** Provide both precisely typed direct validator imports and a
+  generated lookup for dynamic operation IDs. Dynamic lookup uses a read-only
+  success protocol with `validated_model: object`.
 - **Approved:** Review datetime use and use `whenever.Instant` where practical.
   Public API breaking changes are acceptable. Prefer ISO strings derived from
   `Instant` for `EsiSuccess.received_at` and `EsiSuccess.expires_at`.
-- **Proposed:** Model details, standalone validation error handling, and
-  implementation stages below require further design and approval.
+- **Proposed:** Remaining model details and implementation stages below require
+  further design and approval.
 - **Open:** Decide whether to retain a compatibility wrapper for the existing
   Python API. Breaking changes are allowed, but do not assume removal is required.
   The old CLI command is not registered.
@@ -88,8 +106,8 @@ The issue request has been refined by one comment:
 - Explore validation functions grouped by tag.
 - Explore generated functions that execute requests and return validated results.
 
-The later user edits bring execution functions and the datetime review into this
-plan's scope.
+The later user edits bring the datetime review into scope. The 2027-01-01
+decision supersedes the earlier plan for generated execution functions.
 
 ## Current State
 
@@ -131,16 +149,16 @@ The first implementation must produce generated code that:
 7. Works from a cached schema or a schema file.
 8. Refuses to overwrite existing output without an explicit overwrite option.
 9. Reports unsupported OpenAPI constructs instead of silently producing wrong types.
-10. Provides async functions that execute requests and return validated models
-    on success.
-11. Preserves or explicitly exposes request failure and validation failure.
-12. Documents operation IDs and release metadata for generated consumers.
+10. Supports caller-owned integration with eve-link's execution results.
+11. Preserves or explicitly exposes validation failure.
+12. Documents operation IDs, release metadata, and integration for consumers.
 
 ## Non-goals
 
 The first implementation does not need to:
 
 - Generate an eve-link client class for every package.
+- Generate request-execution functions or a `requests` subpackage.
 - Generate code for every OpenAPI keyword.
 - Execute requests from generated validation functions.
 - Add network calls to the code generator.
@@ -173,7 +191,7 @@ The implementation should document whether the unified command generates:
 - Request factories only
 - Models only
 - Request factories and models
-- The full package, including async requests and validation
+- The full package, including request factories, models, and validation
 
 Generation modes are an open design choice. Any supported mode must use the same
 pinned compatibility date and consistent package layout.
@@ -190,11 +208,6 @@ esi_schema_2026_11_19/
         alliance.py
         market.py
         ...
-    requests/
-        __init__.py
-        alliance.py
-        market.py
-        ...
     models/
         __init__.py
         alliance.py
@@ -207,9 +220,9 @@ esi_schema_2026_11_19/
         ...
 ```
 
-`request_factory` builds `EsiRequest` objects. `requests` provides async
-execution functions. `models` provides msgspec models, and `validation`
-converts successful responses to validated output.
+`request_factory` builds `EsiRequest` objects. `models` provides msgspec models,
+and `validation` converts successful responses to validated output. The caller
+executes requests through eve-link.
 
 The package initializer defines release metadata: the compatibility date,
 schema receipt time when available, tenant, available and default languages,
@@ -220,6 +233,74 @@ language metadata are obtained and represent unavailable information explicitly.
 
 This layout changes the existing generated imports. Decide and document any
 migration guidance.
+
+## Proposed Generator Source Layout
+
+This layout is for the generator maintained in eve-link, not the package it
+generates. Names and file boundaries are proposals; keep the implementation
+smaller if separate files are not needed.
+
+```text
+src/pfmsoft/eve_link/
+    codegen/
+        __init__.py
+        generator.py
+        schema.py
+        names.py
+        request_factory.py
+        models.py
+        validation.py
+    templates/
+        codegen/
+            package_init.py.j2
+            request_factory_init.py.j2
+            request_factory_tag.py.j2
+            models_init.py.j2
+            models_tag.py.j2
+            validation_init.py.j2
+            validation_tag.py.j2
+    cli/
+        schema/
+            generate.py
+
+tests/pfmsoft/eve_link/
+    codegen/
+        test_generator.py
+        test_schema.py
+        test_request_factory.py
+        test_models.py
+        test_validation.py
+    cli/
+        schema/
+            test_generate.py
+```
+
+Suggested responsibilities:
+
+- `generator.py` coordinates schema analysis, rendering, and an in-memory
+  collection of generated files. It does not execute ESI requests.
+- `schema.py` derives the shared, pinned generation metadata and response
+  shapes. Reuse the existing operation index and reference resolver where
+  applicable; do not create a second resolver.
+- `names.py` handles deterministic Python names and collision diagnostics
+  shared across generated modules.
+- `request_factory.py`, `models.py`, and `validation.py` prepare and render
+  their respective generated subpackages. They use shared schema metadata and
+  naming decisions rather than indexing the schema independently.
+- `templates/codegen/` contains Jinja templates. Reuse suitable existing
+  request-builder templates and keep templates focused on rendering.
+- `cli/schema/generate.py` is a proposed thin CLI adapter for schema input,
+  output options, and safe publication. Its command name and registration remain
+  open.
+- Tests mirror the generator and cover generated package imports and behavior,
+  plus the registered CLI. Split test files only where helpful.
+
+Decide where shared `ValidatedSuccess`, `ValidationFailure`, and lookup protocol
+types live so generated packages can import them through a supported API.
+Record their ownership and version compatibility before implementation.
+The existing `request_builder/` package, its templates, and its tests are
+starting points for reuse; their migration depends on the open compatibility
+decision. Do not edit the externally maintained `snippets/` package.
 
 ## Compatibility-Date Pinning
 
@@ -233,9 +314,16 @@ request's compatibility-date field to the generated date and let the runtime
 construct its header. If that date is unavailable at execution, surface the
 failure instead of falling back to `latest`.
 
-Test the generated factory and async execution path with a runtime whose latest
-schema differs from the generated date. Also test that no generated argument
-can override the date.
+Issue #61 tracks a known gap: when eve-link uses a directly injected schema
+index, it can currently ignore a different explicit request date. This plan
+assumes the issue is fixed; the guarantee is not yet true for that runtime
+configuration. Do not duplicate its runtime fix here without a separate
+decision.
+
+Test a generated factory used with eve-link when the runtime's latest schema
+differs from the generated date. Also test that no generated argument can
+override the date. Before completion, verify the #61 fix and test that a
+mismatched injected index is rejected before transport.
 
 ## Request Builder Requirements
 
@@ -262,8 +350,12 @@ The new generator should use the immutable operation index and parameter schemas
 where possible. It must not infer unsupported array, object, enum, or format types
 as plain strings.
 
+Generated request factories must let callers supply the optional `user_data`
+string and pass it to `EsiRequest` without inventing an identifier or requiring
+one. When omitted, preserve the request model's omitted-field semantics.
+
 For supported finite schema-defined request argument values, generate a named
-`Literal` alias and use it in the request factory and async request signatures.
+`Literal` alias and use it in the request factory signature.
 For example:
 
 ```python
@@ -278,8 +370,8 @@ Handle optional and nullable arguments according to their schema, and report
 unsupported literal values or naming collisions explicitly. This decision applies
 to request arguments; response model representation remains a separate decision.
 
-Generated factory and execution function docstrings must identify the original
-ESI operation ID. Validation function docstrings must do the same.
+Generated factory and validation function docstrings must identify the original
+ESI operation ID.
 
 ## Model Generator Requirements
 
@@ -347,22 +439,54 @@ Field nullability should be represented by `T | None`, not by a model default
 without a schema basis.
 
 The intended response type name is the operation ID with `Response` appended.
-For array responses, prefer a type alias for a list of generated item models
-rather than introducing an `items` wrapper that does not exist in the ESI
-response. Scalar and bodyless responses also need appropriate type aliases.
-Confirm the exact aliases and validation behavior before implementation.
+The following response representations are **proposed**, pending approval:
+
+- Object: an operation-named `msgspec.Struct`.
+- Array: an alias such as `type GetHistoryResponse = list[GetHistoryItem]`,
+  without adding an `items` wrapper absent from the ESI response.
+- Scalar: an alias for the schema type, such as
+  `type ExampleResponse = str`.
+- Bodyless success: an alias for `None`.
+- Multiple success shapes: a union of the applicable response types, such as
+  `type GetBidsResponse = list[GetBidsItem] | None`.
+
+The validator selects the applicable shape by HTTP status before validating the
+body; it must not guess the status from the shape. Confirm exact naming and
+validation behavior before implementation.
 
 ### Response Statuses
 
-Determine which success statuses and media types to support by inspecting the
-ESI schemas and runtime results. Account for operations with different success
-schemas and bodyless `204` responses; do not assume each success has an object
-model. Define explicit behavior for unsupported responses.
+The following initial status and media-type support is **proposed**, pending
+approval:
+
+- For schema-declared `200` and `201` responses, validate the JSON body using
+  the schema for that status.
+- For `204`, require a bodyless response and validate it as `None`.
+- For multiple declared success statuses, select the status-specific response
+  schema and expose a union when the success shapes differ.
+- Report an undeclared or unsupported response status as a `ValidationFailure`.
+- Report unsupported schema-declared media types or response schemas clearly;
+  do not generate a misleading validator or guess a response shape.
+
+The cached `2026-11-19` ESI schema declares only `200`, `201`, and `204`
+success statuses. Its `200` and `201` responses declare `application/json`.
+Most `204` responses have no content declaration; two declare an empty JSON
+schema. Treat `204` as bodyless despite that empty schema. Other releases may
+declare additional statuses or media types.
+
+The validator receives an `EsiSuccess`, whose detailed headers are optional.
+Do not assume it can inspect a response content-type header. Define media-type
+support using the schema and available response data, and document any runtime
+limitations.
 
 Generated validation functions must not treat HTTP failures as successes.
+Until #62 tightens the model, it can be constructed with `http_status=None`.
+Validators must report that value as a `ValidationFailure`, retaining the
+original success and a safe diagnostic. They must not infer a status from the
+body.
 
 Document each declared success status and its response shape in the generated
-request and validation function docstrings. Include the schema's description
+request factory and validation function docstrings. Include the schema's description
 when available, and distinguish an empty array from a bodyless response. Ensure
 the documentation reflects the actual generated return contract. Do not invent
 descriptions for statuses that lack them.
@@ -378,7 +502,7 @@ multiple success statuses remains open.
 ## Validation and Result API
 
 Operation-named validation functions accept `EsiSuccess`, validate its data
-using msgspec, and return the approved generic wrapper:
+using msgspec, and return `ValidatedSuccess[T]` or `ValidationFailure`:
 
 ```python
 @dataclass(slots=True, kw_only=True)
@@ -393,39 +517,100 @@ success or execute a request. Generated validation functions should have
 operation-specific names such as `validate_get_status` and document the
 operation ID.
 
-Async request functions return a generic `ValidatedResult[T]` envelope. It
-preserves the outer `EsiResult` context, including the submitted request, input
-index, and warnings, with a `ValidatedSuccess[T]` or `EsiFailure` outcome.
-It also has a `ValidationFailure` outcome when a successful ESI response does not
-match the generated model. This outcome retains the original `EsiSuccess` and
-reports a sanitized validation error. Decide the exact fields and how the
-envelope relates to the original `EsiResult`.
+The earlier `ValidatedResult[T]` design served generated async functions and is
+superseded. Whether any separate result envelope is useful for caller-owned
+integration remains open; it is not required by this plan.
 
-Decide whether standalone validation functions return `ValidationFailure` or
-raise on invalid data. Do not silently discard warnings, cache or pagination
-metadata, or validation errors. Define behavior for bodyless successes, multiple
-success statuses, arrays, and scalar responses.
+The approved `ValidationFailure` design is:
 
-## Async Request Functions
+```python
+@dataclass(slots=True, kw_only=True)
+class ValidationFailure:
+    success: EsiSuccess
+    operation_id: str
+    code: str
+    message: str
+```
 
-The generated `requests` subpackage provides the execution path:
+`code` supports programmatic handling, for example `invalid_response` or
+`unsupported_status`. Define the supported codes and status behavior before
+implementation. `message` must be a safe explanation that does not contain
+response values. Do not expose raw msgspec error text by default; it may contain
+response data. Add a field path only if it can be obtained reliably without
+parsing unstable error strings.
+
+The retained `success.data` may contain sensitive information. Document that
+callers must take care when logging the failure or original response. Unexpected
+programming errors must not be converted into validation failures. Define
+behavior for bodyless successes, multiple success statuses, arrays, and scalar
+responses.
+
+### Validator Lookup and Typing
+
+Offer two paths:
+
+- Import an operation-specific validator directly to retain its exact response
+  type, such as `ValidatedSuccess[GetStatusResponse] | ValidationFailure`.
+- Look up a validator by operation ID for dynamic dispatch. An unknown operation
+  ID must raise a clear error.
+
+The dynamic lookup uses this broader, read-only structural interface:
+
+```python
+from collections.abc import Callable
+from typing import Protocol
+
+class ValidatedSuccessView(Protocol):
+    @property
+    def validated_model(self) -> object: ...
+
+    @property
+    def success(self) -> EsiSuccess: ...
+
+type ValidationOutcome = ValidatedSuccessView | ValidationFailure
+type Validator = Callable[[EsiSuccess], ValidationOutcome]
+```
+
+The lookup returns `Validator`. It preserves the success/failure distinction but
+does not claim a precise model type when the operation ID is known only at
+runtime. Direct imports keep precise static types. The read-only protocol does
+not require `ValidatedSuccess` itself to be immutable or covariant.
+
+Do not generate hundreds of overloads in the initial implementation. Consider
+them later if needed, after measuring type-checker performance. Verify the
+generated annotations with the project's type checker.
+
+## Caller-Owned Integration
+
+Consumers compose the generated code with eve-link:
 
 ```text
 request builder -> eve-link execution -> decode result -> typed model
 ```
 
-- Build an `EsiRequest` through the corresponding request factory.
-- Execute it through eve-link. A caller-supplied instance is the proposed
-  ownership model.
-- Consume and close the `EveLink.run()` job correctly, including cancellation.
-- Validate a successful response using the matching validation function.
-- Return the typed envelope with a validated success, execution failure, or
-  validation failure.
-- Preserve operation IDs and the pinned compatibility date.
+- Build an `EsiRequest` with the matching factory, preserving its pinned date.
+- Execute it through the caller's eve-link instance and consume the job in an
+  async context manager.
+- Inspect `EsiResult`, preserve its warnings and request context, and handle
+  `EsiFailure` separately from response validation failures.
+- Select the validator for the operation and validate only `EsiSuccess`.
+- Use a direct validator import when the operation is known statically, or the
+  generated lookup for dynamic dispatch.
+- For batches, use factories and validators from one generated package only.
+  This is a caller responsibility, not an enforcement feature of the lookup.
+- Results can arrive out of order. Select the matching operation validator using
+  the returned request context; `input_index` correlates the submitted position.
+  An optional caller-supplied `user_data` string can identify a particular
+  request when its submitted request is available in the result.
+- Handle a missing `result.request` explicitly for invalid or unsafe input;
+  such a result cannot supply `user_data` or an operation ID. The caller owns
+  identifier uniqueness and must not put secrets in `user_data`.
 
-Decide the function signatures, envelope fields, and ownership and lifecycle
-behavior before implementation. Avoid coupling generated code to CLI output
-formatting.
+Maintained documentation must show a complete integration example and explain
+job lifecycle, result and failure handling, the single-package batch limitation,
+and operation and `user_data` correlation. Explain that `user_data` appears in
+`result.request`, not as a top-level result field, and may be absent.
+It must use the final approved validator contract, not invent one in advance.
 
 ## Datetime Review and Refactor
 
@@ -552,10 +737,13 @@ Tasks:
 
 - Add Jinja templates for `validation/__init__.py` and tag modules.
 - Generate `validate_<operation_id>` functions.
+- Generate an operation-ID lookup with the approved broad `Validator` type.
 - Use strict msgspec conversion.
-- Accept `EsiSuccess` and return `ValidatedSuccess` with the typed value and
-  original success.
+- Accept `EsiSuccess` and return either `ValidatedSuccess` with the typed value
+  and original success or `ValidationFailure`.
 - Add clear validation error behavior.
+- Return the approved failure fields with safe messages; do not include raw
+  response values or msgspec error text in the message.
 - Document success statuses and their shapes from the pinned schema.
 - Expose validation modules by tag.
 
@@ -563,31 +751,33 @@ Exit criteria:
 
 - Valid fixtures decode to the typed model.
 - Invalid fixtures surface validation errors in the approved form.
+- A success with `http_status=None` returns `ValidationFailure` even if its
+  body otherwise matches.
+- Failure diagnostics omit response values while retaining the original success.
 - Each generated function uses the matching operation response type, including
   the agreed representation for bodyless successes.
+- Direct validators retain specific model types; dynamic lookup uses the
+  broader protocol and reports unknown operations.
 
-### Stage 6: Generate Async Request Functions
+### Stage 6: Verify Caller-Owned Integration
 
-Purpose: let third-party callers execute generated requests and obtain validated
-results through their own eve-link instance.
+Purpose: verify that generated factories and validators work with eve-link
+without generating execution helpers.
 
 Tasks:
 
-- Generate `request_factory` and `requests` modules by tag.
-- Compose each async function from the corresponding factory, eve-link job, and
-  validator.
-- Preserve request context and warnings in the typed result envelope on success,
-  execution failure, and validation failure.
-- Enforce the package compatibility date and document the operation ID.
-- Document success statuses and their shapes from the pinned schema.
-- Apply the approved success, execution-failure, and validation-failure contracts.
-- Handle job cleanup and cancellation according to eve-link's lifecycle.
+- Exercise a generated request factory and its matching validator through a
+  mocked eve-link workflow.
+- Check the pinned date, operation correlation, successful validation, request
+  failure, and validation failure.
+- Verify that optional factory `user_data` appears in available submitted
+  request context for success and failure, and that omission remains omission.
+- Preserve request context and warnings in the integration example, and use the
+  existing job lifecycle.
 
 Exit criteria:
 
-- Mocked execution returns the correct typed success and preserves the agreed
-  metadata.
-- Failures and cancellation are surfaced without leaking resources.
+- The integration verifies a typed success and shows distinct failure handling.
 - A newer available schema does not change the generated request's pinned date.
 
 ### Stage 7: Add a Unified Generator and CLI Command
@@ -597,7 +787,7 @@ Purpose: provide one access-code generation entry point.
 Tasks:
 
 - Add a unified internal `GeneratedPackage` result for request factories,
-  requests, models, and validation.
+  models, and validation.
 - Apply the approved migration decision for `generate_request_builders()`.
 - Add the unified CLI command.
 - Support all existing input modes.
@@ -621,12 +811,18 @@ Tasks:
 - Document request-builder usage.
 - Document model decoding and validation.
 - Document unsupported schema behavior.
-- Document async execution, result and failure handling, and client ownership.
+- Provide complete examples combining a factory, `EveLink.run()`, and the
+  matching validator, including job and client ownership, request failures,
+  validation failures, warnings, and result correlation for batches.
+- Show both direct validator imports and dynamic lookup, including their
+  different static typing guarantees.
+- Explain the single-package batch limitation and demonstrate `user_data`
+  correlation and missing request context.
 - Document the timestamp contract and any public API migration.
 
 Exit criteria:
 
-- Maintained docs provide a complete command and library example.
+- Maintained docs provide a complete command and integration example.
 - Generated package API names are stable and documented.
 
 ## Test Plan
@@ -659,14 +855,26 @@ Required test categories:
 17. Generated package import and compilation.
 18. Date pinning when a newer cached schema exists and the pinned date is missing.
 19. Successful-response validation, bodyless responses, and failure handling.
-20. Async job cleanup and cancellation using mocked external dependencies.
+20. Caller integration through an eve-link job with mocked external dependencies,
+    including success, execution failure, validation failure, and correlation.
 21. Timestamp UTC normalization, ISO serialization, missing values, and any
     affected persisted-format compatibility.
 22. Package metadata provenance, including a schema with no receipt timestamp.
-23. Named `Literal` aliases and their use in factory and async signatures,
+23. Named `Literal` aliases and their use in factory signatures,
     including optional arguments and invalid runtime values.
 24. Generated docstrings for single and multiple success statuses, including
     status descriptions, empty arrays, and bodyless responses where applicable.
+25. Validator lookup for known and unknown operation IDs, success and failure,
+    plus type-checking of precise direct imports and broad dynamic results.
+26. Failure codes and messages do not expose response values or raw msgspec error
+    text; the failure retains the original success and operation ID.
+27. Factory `user_data` is preserved in available result request context on
+    success and failure; omission and missing request context are handled.
+28. An `EsiSuccess` with `http_status=None` produces a validation failure rather
+    than a validated success, including when its body matches the model.
+29. If the proposed status design is approved, test declared `200` and `201`
+    JSON bodies, bodyless `204`, mixed success shapes, and undeclared statuses.
+    Test explicit diagnostics for unsupported schema media types.
 
 Tests must use mock or fixture schemas. They must not make network requests.
 
@@ -761,14 +969,13 @@ affect public behavior:
 3. Should unknown msgspec fields be ignored or rejected?
 4. Which success statuses and media types should be supported, including bodyless
    responses?
-5. What fields should `ValidatedResult[T]` expose? Should standalone validation
-   functions return `ValidationFailure` or raise on invalid data?
+5. Which validation failure codes should be supported? Is a separate result
+   envelope useful for caller-owned integration?
 6. Should anonymous nested models be public exports or private implementation types?
 7. What should the unified CLI command be named, and where should it be registered?
 8. What are the exact sources and missing-value semantics for release metadata?
 9. What is the UTC ISO timestamp format, and which related public and persisted
     timestamp representations should change?
-10. What signatures and ownership rules should async request functions use?
 
 Recommendations in this plan remain proposals until approved. Resolve
 public-behavior questions before implementing the affected stages.
@@ -783,12 +990,14 @@ Issue 60 is complete when:
 - Supported response schemas become tag-grouped msgspec models.
 - Operation-named validation functions accept successful responses, return
   validated output, and reject invalid payloads.
-- Generated async request functions execute through eve-link and expose the
-  agreed typed success and failure behavior.
+- Direct validators expose specific types; dynamic lookup provides the broader
+  read-only success interface and reports unknown operations.
+- Maintained integration examples show caller-owned execution, validation, and
+  handling of distinct failures and result context.
 - The datetime review and approved UTC timestamp refactor are complete and
   documented.
 - The CLI can generate the package from cached or file-based schemas.
 - Output is deterministic and overwrite-safe.
 - Generated code and maintained code pass focused and full validation.
-- Maintained documentation explains request factories, async requests, models,
-  validation, and migration.
+- Maintained documentation explains request factories, models, validation,
+  caller-owned execution, and migration.
