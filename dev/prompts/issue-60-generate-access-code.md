@@ -41,8 +41,8 @@ ignored temporary output, not a maintained fixture.
 
 ## Status and Decisions
 
-**Current status:** Planning. Implementation remains pending. Next, define
-the remaining response-validation behavior.
+**Current status:** Planning. Implementation remains pending. The initial
+response support and ownership of shared validation types are approved.
 
 - **Dependency:** Issue #61 tracks a runtime compatibility-date mismatch. Proceed
   with this plan assuming that issue is fixed, but verify the fix before claiming
@@ -50,9 +50,11 @@ the remaining response-validation behavior.
 - **Related issue:** Issue #62 tracks tightening `EsiSuccess.http_status` so a
   successful result must have a status.
 - **Approved:** Reuse suitable existing request-builder code and templates.
-- **Approved:** The final code generator supersedes the existing builder.
+- **Approved:** The final code generator supersedes the existing builder. Retire
+  its Python API without a compatibility wrapper.
 - **Approved:** Generate separate `request_factory`, `models`, and `validation`
-  subpackages for third-party consumers. Callers integrate them with eve-link.
+  subpackages as one complete package for third-party consumers. Callers
+  integrate them with eve-link.
 - **Approved:** Provide maintained documentation examples of this integration.
   Do not generate a `requests` execution subpackage.
 - **Approved:** Register the unified generator as `eve-link schema generate`.
@@ -63,7 +65,7 @@ the remaining response-validation behavior.
   field.
 - **Superseded:** The earlier proposal to generate async request functions and
   their `ValidatedResult[T]` envelope. Execution and result handling belong to
-  callers; the need for any additional envelope is open.
+  callers; do not add another integration envelope.
 - **Approved:** Pin the compatibility date without a caller override. Include
   operation IDs in generated function docstrings.
 - **Approved:** Use named `Literal` type aliases rather than enums for request
@@ -71,7 +73,8 @@ the remaining response-validation behavior.
 - **Approved:** Document each success status and its result shape in generated
   request factory and validation function docstrings.
 - **Approved:** All release metadata constants are required. Fail generation
-  with a clear diagnostic if any value is missing.
+  with a clear diagnostic if any value is missing. Accept an explicit receipt
+  timestamp when schema input lacks one.
 - **Approved:** Validation returns a generic `ValidatedSuccess[T]` containing
   the typed `validated_model` and the original `EsiSuccess`.
 - **Approved:** `ValidationFailure` preserves the original `EsiSuccess` and a
@@ -94,21 +97,26 @@ the remaining response-validation behavior.
 - **Approved:** Validate schema-declared `200` and `201` JSON bodies by status;
   require a bodyless `204` and return `None`; use a union for differing success
   shapes; return `ValidationFailure` for undeclared statuses.
+- **Approved:** Defer other success statuses and media types. Report unsupported
+  schema declarations clearly during generation.
 - **Approved:** Generated object models use frozen `msgspec.Struct` types.
   Lists and dictionaries remain mutable; immutability is shallow.
+- **Approved:** Use operation-named object models and response type aliases for
+  arrays, scalars, and bodyless successes.
 - **Approved:** Nested models are public within their tag module, with
   deterministic names and collision detection.
 - **Approved:** Provide both precisely typed direct validator imports and a
   generated lookup for dynamic operation IDs. Dynamic lookup uses a read-only
   success protocol with `validated_model: object`.
-- **Approved:** Review datetime use and use `whenever.Instant` where practical.
-  Public API breaking changes are acceptable. Prefer ISO strings derived from
-  `Instant` for `EsiSuccess.received_at` and `EsiSuccess.expires_at`.
+- **Approved:** Place shared validation result and lookup protocol types in a
+  stable eve-link module. Document generated-package compatibility with eve-link.
+- **Approved:** Use `whenever.Instant` for UTC timestamp arithmetic where
+  practical, and ISO strings from `Instant.format_iso()` for eve-link timestamps
+  in serialized models. Preserve received headers and ESI response bodies.
+  Breaking changes are acceptable; existing installations and stored data can
+  be reset manually.
 - **Proposed:** Remaining model details and implementation stages below require
   further design and approval.
-- **Open:** Decide whether to retain a compatibility wrapper for the existing
-  Python API. Breaking changes are allowed, but do not assume removal is required.
-  The old CLI command is not registered.
 
 ## Source Issue
 
@@ -198,9 +206,9 @@ The existing Python API is:
 generate_request_builders(schema=esi_schema, package_name="generated_requests")
 ```
 
-Decide whether to retain this API as a compatibility wrapper or retire it as
-part of the replacement. Do not assume compatibility or removal is approved.
-The request-builder command implementation is currently unregistered. Do not
+Retire this API as part of the replacement without a compatibility wrapper.
+Document migration to the new generator and generated imports. The
+request-builder command implementation is currently unregistered. Do not
 describe it as an available command or register it solely for compatibility.
 
 Register the unified CLI as `eve-link schema generate`. For example:
@@ -212,15 +220,8 @@ eve-link schema generate --date 2026-11-19 --to ./generated
 By default, this creates `./generated/esi_schema_2026_11_19/`. Use `--from`
 for a schema file and `--package-name` to override the generated package name.
 
-The implementation should document whether the unified command generates:
-
-- Request factories only
-- Models only
-- Request factories and models
-- The full package, including request factories, models, and validation
-
-Generation modes are an open design choice. Any supported mode must use the same
-pinned compatibility date and consistent package layout.
+The unified command always generates the full package, including request
+factories, models, and validation, with one pinned compatibility date.
 
 ## Proposed Package Layout
 
@@ -262,10 +263,11 @@ The package initializer defines these required release constants:
 | `GENERATOR_VERSION` | Installed eve-link version at generation |
 
 Fail generation with a clear diagnostic naming any missing value. Do not invent
-timestamps or silently substitute defaults. A bare schema file without receipt
-metadata therefore cannot be generated unless the required timestamp is supplied
-through a supported input form. Document the accepted input forms. The receipt
-timestamp is when the schema was received, not its publication time.
+timestamps or silently substitute defaults. For file or stdin input without
+receipt metadata, accept an explicitly supplied receipt timestamp through a
+CLI option. The option name `--schema-received-at` is proposed. Document the
+accepted input forms. The receipt timestamp is when the schema was received,
+not its publication time.
 `DEFAULT_LANGUAGE` and `DEFAULT_TENANT` are defaults, not compatibility-date
 pins.
 
@@ -336,12 +338,14 @@ Suggested responsibilities:
 - Tests mirror the generator and cover generated package imports and behavior,
   plus the registered CLI. Split test files only where helpful.
 
-Decide where shared `ValidatedSuccess`, `ValidationFailure`, and lookup protocol
-types live so generated packages can import them through a supported API.
-Record their ownership and version compatibility before implementation.
+Place shared `ValidatedSuccess`, `ValidationFailure`, and lookup protocol types
+in a stable eve-link module for generated packages to import. Select and
+document the public module path and supported eve-link versions before release.
+The recorded generator version is provenance; it does not by itself establish
+runtime compatibility.
 The existing `request_builder/` package, its templates, and its tests are
-starting points for reuse; their migration depends on the open compatibility
-decision. Do not edit the externally maintained `snippets/` package.
+starting points for reuse; retire the existing Python API without a wrapper.
+Do not edit the externally maintained `snippets/` package.
 
 ## Compatibility-Date Pinning
 
@@ -486,7 +490,7 @@ Field nullability should be represented by `T | None`, not by a model default
 without a schema basis.
 
 The intended response type name is the operation ID with `Response` appended.
-The following response representations are **proposed**, pending approval:
+The following response representations are **approved**:
 
 - Object: an operation-named `msgspec.Struct`.
 - Array: an alias such as `type GetHistoryResponse = list[GetHistoryItem]`,
@@ -499,8 +503,7 @@ For multiple success shapes, the approved approach is a union of the applicable
 response types, such as `type GetBidsResponse = list[GetBidsItem] | None`.
 
 The validator selects the applicable shape by HTTP status before validating the
-body; it must not guess the status from the shape. Confirm exact naming and
-validation behavior before implementation.
+body; it must not guess the status from the shape.
 
 ### Additional Properties
 
@@ -567,9 +570,9 @@ The following initial status handling is **approved**:
   schema and expose a union when the success shapes differ.
 - Report an undeclared response status as a `ValidationFailure`.
 
-Support for other declared statuses and media types remains open. Report
-unsupported schema-declared media types or response schemas clearly; do not
-generate a misleading validator or guess a response shape.
+Defer support for other declared statuses and media types. Report unsupported
+schema declarations clearly during generation; do not generate a misleading
+validator or guess a response shape.
 
 The cached `2026-11-19` ESI schema declares only `200`, `201`, and `204`
 success statuses. Its `200` and `201` responses declare `application/json`.
@@ -613,6 +616,10 @@ class ValidatedSuccess[T]:
     success: EsiSuccess
 ```
 
+These shared result types and the lookup protocol live in eve-link, not in each
+generated package. Generated packages must document which eve-link versions
+support their imports and behavior.
+
 The original success retains HTTP status, timestamps, cache status, optional
 details, and the unvalidated payload. The wrapper must not treat a failure as a
 success or execute a request. Generated validation functions should have
@@ -620,8 +627,7 @@ operation-specific names such as `validate_get_status` and document the
 operation ID.
 
 The earlier `ValidatedResult[T]` design served generated async functions and is
-superseded. Whether any separate result envelope is useful for caller-owned
-integration remains open; it is not required by this plan.
+superseded. Do not add a separate result envelope for caller-owned integration.
 
 The approved `ValidationFailure` design is:
 
@@ -728,18 +734,28 @@ protocols, persisted data, and tests. Do not edit the externally maintained
 `snippets` package without explicit permission.
 
 The current `EsiSuccess.received_at` and `expires_at` are timezone-aware
-`datetime | None` values normalized to UTC. The user's preference is ISO strings
-generated from `whenever.Instant`. Plan the conversion and validation at the
-public boundary, retain `None` where appropriate, and specify the exact format.
-An ISO string alone does not enforce UTC; validate or construct it through
-`Instant` as appropriate.
+`datetime | None` values normalized to UTC. Store UTC timestamps in serialized
+models as strings produced by `Instant.format_iso()`. Retain existing `None` and
+unset behavior where appropriate. Validate or construct timestamps through
+`Instant` so strings representing eve-link timestamps are UTC.
 
-Identify where `Instant` is practical internally and where stdlib types are
-required by libraries, HTTP date parsing, calculations, or persisted formats.
+Use `Instant.now()` for a new local receipt time and `Instant` for UTC timestamp
+arithmetic where practical. Preserve an available transport receipt time and
+reuse the stored receipt time for a cache hit; do not generate a fresh time for
+the hit. Calculate expiry from HTTP cache policy, and leave it absent when no
+expiry is available. Preserve received HTTP headers and ESI response bodies,
+including timestamp strings in those bodies.
+
+Use the appropriate parser at each input boundary. `Instant.parse_iso()` accepts
+ISO strings with UTC offsets; `Instant.parse_rfc2822()` accepts common HTTP
+dates but does not accept every historical HTTP-date format. Preserve supported
+HTTP parsing behavior and test it before replacing a parser.
+
 Review related public timestamps such as `EsiCacheStatus.expires_at`, and account
 for cache, rate-limit, archive, CLI, serialization, and documentation impacts.
-Do not assume every `datetime` must be replaced. Public API breaking changes are
-allowed; document the selected contract and migration impact.
+Durations and date-only values are not UTC instants. Public API breaking changes
+are allowed. Existing installations and stored data may be reset manually;
+document the fresh-install procedure instead of requiring a data migration.
 
 ## CLI Requirements
 
@@ -748,6 +764,7 @@ The implementation should:
 - Add and register a unified command as part of the replacement.
 - Accept input from `--from`, stdin, or the cached schema.
 - Accept `--date` for a pinned cached schema.
+- Accept an explicit receipt timestamp for schema input lacking that metadata.
 - Require `--to` as the parent directory for package output.
 - Support `--package-name`.
 - Support `--overwrite`.
@@ -773,7 +790,7 @@ Tasks:
 - Identify reusable request generation and schema-processing code.
 - Record limitations in naming, formatting, parameter inference, and output
   handling.
-- Decide the migration approach for the existing Python API and generated imports.
+- Document retirement of the existing Python API and migration of generated imports.
 - Establish focused baseline tests for behavior selected for reuse.
 
 Exit criteria:
@@ -808,7 +825,7 @@ Purpose: establish a clear UTC timestamp contract for generated result handling.
 Tasks:
 
 - Inventory maintained datetime use and identify practical `Instant` conversions.
-- Specify the `EsiSuccess` ISO timestamp format and missing-value behavior.
+- Implement the approved `EsiSuccess` ISO timestamp format and missing-value behavior.
 - Review affected public models, serialization, persisted data, CLI output,
   archives, and tests. Document breaking changes and migrations.
 - Implement and test the approved contract without changing externally maintained
@@ -817,7 +834,7 @@ Tasks:
 Exit criteria:
 
 - Timestamp values and serialized output follow the documented UTC contract.
-- Existing persisted data and affected workflows are handled explicitly.
+- The manual fresh-install reset and affected workflows are documented.
 
 ### Stage 4: Generate Response Models
 
@@ -979,10 +996,11 @@ Required test categories:
 19. Successful-response validation, bodyless responses, and failure handling.
 20. Caller integration through an eve-link job with mocked external dependencies,
     including success, execution failure, validation failure, and correlation.
-21. Timestamp UTC normalization, ISO serialization, missing values, and any
-    affected persisted-format compatibility.
+21. Timestamp UTC normalization, ISO serialization, missing values, cache-hit
+    receipt times, HTTP date parsing, and fresh initialization after a manual reset.
 22. Package metadata provenance and generation failure for each missing required
-    value, including a schema with no receipt timestamp.
+    value, including a schema with no receipt timestamp, plus an explicitly
+    supplied receipt timestamp.
 23. Named `Literal` aliases and their use in factory signatures,
     including optional arguments and invalid runtime values.
 24. Generated docstrings for single and multiple success statuses, including
@@ -996,8 +1014,8 @@ Required test categories:
 28. An `EsiSuccess` with `http_status=None` produces a validation failure rather
     than a validated success, including when its body matches the model.
 29. Test declared `200` and `201` JSON bodies, bodyless `204`, mixed success
-    shapes, and undeclared statuses.
-    Test explicit diagnostics for unsupported schema media types.
+    shapes, and undeclared statuses. Test generation diagnostics for unsupported
+    declared success statuses and schema media types.
 30. Skip explicit `additionalProperties: true`, including nested and shared
     referenced schemas. Verify the complete, deterministic docstring report,
     dependent omissions, unaffected output, and generated package imports.
@@ -1086,21 +1104,13 @@ Mitigation:
 - Never serialize credentials or tokens into generated source.
 - Test sanitized generated output.
 
-## Open Questions
+## Remaining Design Details
 
-The following decisions need explicit approval before implementation if they
-affect public behavior:
-
-1. Should the existing Python API have a compatibility wrapper, and if so, for
-   how long?
-2. Should declared success statuses or media types beyond the approved initial
-   set be supported?
-3. Is a separate result envelope useful for caller-owned integration?
-4. What is the UTC ISO timestamp format, and which related public and persisted
-    timestamp representations should change?
-
-Recommendations in this plan remain proposals until approved. Resolve
-public-behavior questions before implementing the affected stages.
+The decisions discussed so far are recorded above. Implementation must still
+select and document the shared types' public module path and compatible eve-link
+versions, the explicit receipt-timestamp option name, and a typed representation
+for schema-defined additional properties. Recommendations that remain marked
+as proposals are not approved requirements.
 
 ## Definition of Done
 
