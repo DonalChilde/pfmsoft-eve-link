@@ -1,0 +1,15 @@
+{{ docstring }}
+
+from typing import Literal
+
+import msgspec
+
+from pfmsoft.eve_link.models import EsiAuthorization, EsiRequest
+
+{% for name, expression in aliases %}
+type {{ name }} = {{ expression }}
+{% endfor %}
+{% for function in functions %}
+{{ function }}
+
+{% endfor %}

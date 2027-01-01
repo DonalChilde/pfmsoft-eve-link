@@ -8,7 +8,7 @@ from types import MappingProxyType
 
 from jinja2 import Environment, PackageLoader
 
-from pfmsoft.eve_link.codegen.models import GeneratedModels, _tag_module_name
+from pfmsoft.eve_link.codegen.models import GeneratedModels, tag_module_name
 from pfmsoft.eve_link.codegen.schema import (
     ResponseModelCandidate,
     ResponseSchemaContext,
@@ -30,7 +30,8 @@ class GeneratedValidators:
         object.__setattr__(self, "files", MappingProxyType(dict(self.files)))
 
 
-def _operation_function_name(operation_id: str) -> str:
+def operation_function_name(operation_id: str) -> str:
+    """Return the generated validator name for an operation."""
     parts: list[str] = []
     current: list[str] = []
     for character in operation_id:
@@ -87,7 +88,8 @@ def _schema_shape(schema: Mapping[str, object]) -> str:
     return shape
 
 
-def _docstring(candidate: ResponseModelCandidate) -> str:
+def validator_docstring(candidate: ResponseModelCandidate) -> str:
+    """Describe the operation and its declared success shapes."""
     lines = [f"Validate successful responses for {candidate.operation_id}."]
     lines.append("")
     lines.append("Success response shapes:")
@@ -184,7 +186,7 @@ def _render_validator(
     model_module: str,
     compatibility_date: str,
 ) -> str:
-    function_name = _operation_function_name(candidate.operation_id)
+    function_name = operation_function_name(candidate.operation_id)
     return_type = f"{model_module}.{candidate.name}"
     status_schemas: list[str] = []
     status_decoders: list[str] = []
@@ -233,7 +235,7 @@ def _render_validator(
     return (
         f"def {function_name}(success: EsiSuccess) -> "
         f"ValidatedSuccess[{return_type}] | ValidationFailure:\n"
-        f"    {_docstring(candidate)!r}\n"
+        f"    {validator_docstring(candidate)!r}\n"
         "    result = _validate_generated_response(\n"
         "        success=success,\n"
         f"        operation_id={candidate.operation_id!r},\n"
@@ -264,14 +266,14 @@ def generate_response_validators(
     module_tags: dict[str, str] = {}
     function_names: dict[str, str] = {}
     for candidate in context.models:
-        module_name = _tag_module_name(candidate.tag)
+        module_name = tag_module_name(candidate.tag)
         previous_tag = module_tags.get(module_name)
         if previous_tag is not None and previous_tag != candidate.tag:
             raise ValidatorGenerationError(
                 f"Tag module collision between {previous_tag!r} and {candidate.tag!r}"
             )
         module_tags[module_name] = candidate.tag
-        function_name = _operation_function_name(candidate.operation_id)
+        function_name = operation_function_name(candidate.operation_id)
         previous_operation = function_names.get(function_name)
         if (
             previous_operation is not None
@@ -285,7 +287,7 @@ def generate_response_validators(
         by_tag.setdefault(candidate.tag, []).append(candidate)
 
     modules = sorted(
-        ((_tag_module_name(tag), tag) for tag in by_tag),
+        ((tag_module_name(tag), tag) for tag in by_tag),
         key=lambda item: item[0],
     )
     environment = Environment(
@@ -308,7 +310,7 @@ def generate_response_validators(
             for candidate in candidates
         ]
         exports = [
-            _operation_function_name(candidate.operation_id) for candidate in candidates
+            operation_function_name(candidate.operation_id) for candidate in candidates
         ]
         files[f"validation/{module_name}.py"] = template.render(
             tag=tag,
@@ -320,7 +322,7 @@ def generate_response_validators(
 
     functions_by_module = {
         module: [
-            (candidate.operation_id, _operation_function_name(candidate.operation_id))
+            (candidate.operation_id, operation_function_name(candidate.operation_id))
             for candidate in sorted(by_tag[tag], key=lambda item: item.name)
         ]
         for module, tag in modules

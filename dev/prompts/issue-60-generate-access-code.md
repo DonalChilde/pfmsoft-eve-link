@@ -47,9 +47,13 @@ Stage 2 has added safe response-schema analysis and metadata. Stage 4 model
 generation is complete locally. Stage 5 shared validation and tag-grouped
 validator generation are implemented locally and pass focused tests. The
 generated package smoke test compiles and imports all 208 response models and
-208 validators from the cached `2026-11-19` schema. The full project suite has
-passed with 1,107 tests. Full integration into the unified generator remains;
-rerun the suite after that integration. The user-approved exceptions for
+208 validators from the cached `2026-11-19` schema. The full project suite
+passed with 1,124 tests at this checkpoint. The in-memory unified generator and request
+factory renderer are now implemented locally. A mocked eve-link workflow checks
+the generated date and user correlation; all 121 generated Python files compile
+against the cached schema. The CLI, safe publication, broader integration
+coverage, maintained documentation, and live verification remain. The user-approved
+exceptions for
 `GetCorporationsProjectsDetail` and `GetFreelanceJobsDetail` remain narrowly
 guarded; other unsupported schemas still fail closed. Issues #61 and #62 are
 committed locally. The initial response support and ownership of shared
@@ -1177,12 +1181,11 @@ temporary validation output and were removed.
    metadata, imported module path, CLI version, selected application directory,
    runtime store presence, pinned schema, and genuine receipt timestamp were
    checked. Focused timestamp model and transport tests passed.
-7. **Build the generator (#60; in progress).** Stages 2 and 4 are complete
-   locally: schema analysis and response-model modules passed focused checks
-   against the pinned schema. Generate validation and the unified CLI in tested
-   increments (stages 5 and 7). The CLI and publication path must exist before
-   testing them end to end. Complete caller-owned integration and documentation
-   (stages 6 and 8), including the #61 mismatch regression.
+7. **Build the generator (#60; in progress).** Schema analysis, model and
+   validator renderers, request factories, and in-memory package coordination
+   are implemented locally. Complete the unified CLI and safe publication
+   (stage 7), expanded caller-owned integration (stage 6), and maintained
+   documentation (stage 8). Verify the #61 mismatch regression.
 8. **Evaluate the diskcache-oxide 1.0 dependency floor.** The current minimum is
    `diskcache-oxide>=0.5.8` in `pyproject.toml`. Review the upstream
    [diskcache-oxide changelog](https://github.com/mikeckennedy/diskcache-oxide/blob/main/CHANGELOG.md)
@@ -1336,7 +1339,7 @@ Completed tasks:
 
 Remaining work:
 
-- Integrate model and validator generation into the unified package generator.
+- Complete the unified CLI and safe package publication.
 - Extend end-to-end generated-package tests to cover the remaining approved
   exceptions and caller-owned eve-link workflow.
 - Run the full project suite and final quality checks after integration.
@@ -1364,6 +1367,10 @@ Exit criteria:
 Purpose: verify that generated factories and validators work with eve-link
 without generating execution helpers.
 
+Local checkpoint: a generated factory and validator passed a mocked eve-link
+success workflow with `user_data` and a newer available schema. Failure paths,
+missing context, the CLI, and live verification remain.
+
 Tasks:
 
 - Exercise a generated request factory and its matching validator through a
@@ -1383,6 +1390,23 @@ Exit criteria:
 ### Stage 7: Add a Unified Generator and CLI Command
 
 Purpose: provide one access-code generation entry point.
+
+Local checkpoint: the in-memory coordinator emits request factories, models,
+validators, and required release metadata. The cached `2026-11-19` schema
+produced 121 files that compiled. The CLI, safe publication, migration, and
+complete input handling remain; no live requests have been made for this work.
+
+Resume checkpoint: run the existing focused tests before continuing. The full
+suite passed with 1,124 tests, Ruff passed for the code-generation source and
+tests, and `ty` passed for the new coordinator, factory renderer, and their tests.
+The new source files have no Pylance diagnostics; existing model and validator
+files still report strict unknown-type diagnostics. Do not treat compilation
+alone as proof that the full generated package works. Implement and test the CLI
+and publication path, then complete mocked and live end-to-end checks.
+
+The user approved using `dev/proof-scripts/` for live checks when ready. Keep
+actual network requests reasonable. If testing a paginated market endpoint,
+choose a smaller region, not The Forge.
 
 Tasks:
 

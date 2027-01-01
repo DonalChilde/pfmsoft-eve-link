@@ -121,12 +121,14 @@ def _as_object(value: object, *, label: str) -> Mapping[str, object]:
     return cast(Mapping[str, object], mapping)
 
 
-def _class_part(value: str) -> str:
+def class_part(value: str) -> str:
+    """Convert a schema name into a Python class-name component."""
     parts = re.findall(r"[A-Za-z0-9]+", value)
     return "".join(part[:1].upper() + part[1:] for part in parts) or "Field"
 
 
-def _tag_module_name(tag: str) -> str:
+def tag_module_name(tag: str) -> str:
+    """Convert a schema tag into a Python module name."""
     name = re.sub(r"[^a-z0-9]+", "_", tag.strip().lower()).strip("_")
     name = name or "general"
     if keyword.iskeyword(name):
@@ -219,7 +221,7 @@ class _TagRenderer:
                 and len(parts) == 4
             ):
                 component = parts[3].replace("~1", "/").replace("~0", "~")
-                return _class_part(component)
+                return class_part(component)
         return None
 
     def _validate_keywords(self, schema: Mapping[str, object]) -> None:
@@ -547,7 +549,7 @@ class _TagRenderer:
         sorted_properties = sorted(properties)
         for wire_name in sorted_properties:
             child = properties[wire_name]
-            child_name = f"{model_name}{_class_part(wire_name)}"
+            child_name = f"{model_name}{class_part(wire_name)}"
             child_path = (*path, "properties", wire_name)
             child_type = self._type_expression(
                 schema_value=child,
@@ -746,9 +748,10 @@ class _TagRenderer:
         )
 
 
-def _skipped_schema_report(
+def skipped_schema_report(
     diagnostics: tuple[SchemaDiagnostic, ...],
 ) -> str:
+    """Summarize skipped response schemas in deterministic order."""
     skipped = sorted(
         {
             (
@@ -811,7 +814,7 @@ def generate_response_models(*, context: ResponseSchemaContext) -> GeneratedMode
     by_tag: dict[str, list[ResponseModelCandidate]] = {}
     module_tags: dict[str, str] = {}
     for candidate in context.models:
-        module_name = _tag_module_name(candidate.tag)
+        module_name = tag_module_name(candidate.tag)
         previous_tag = module_tags.get(module_name)
         if previous_tag is not None and previous_tag != candidate.tag:
             raise ModelGenerationError(
@@ -821,7 +824,7 @@ def generate_response_models(*, context: ResponseSchemaContext) -> GeneratedMode
         by_tag.setdefault(candidate.tag, []).append(candidate)
 
     modules = sorted(
-        ((_tag_module_name(tag), tag) for tag in by_tag),
+        ((tag_module_name(tag), tag) for tag in by_tag),
         key=lambda item: item[0],
     )
     environment = Environment(
@@ -839,7 +842,7 @@ def generate_response_models(*, context: ResponseSchemaContext) -> GeneratedMode
     )
     package_notes = [
         f"Generated response models for compatibility {context.compatibility_date}.",
-        _skipped_schema_report(context.diagnostics),
+        skipped_schema_report(context.diagnostics),
     ]
     if exception_report is not None:
         package_notes.append(exception_report)
