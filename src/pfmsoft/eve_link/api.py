@@ -21,7 +21,9 @@ from types import TracebackType
 from typing import Any, Protocol, Self, cast
 
 import msgspec
+from whenever import Instant
 
+from pfmsoft.eve_link._timestamps import receipt_instant
 from pfmsoft.eve_link.blocking import BlockingOperationCancelled
 from pfmsoft.eve_link.errors import EveLinkError, EveLinkJobError
 from pfmsoft.eve_link.http import (
@@ -1315,7 +1317,7 @@ class EveLink:
         cacheable, expires_at, revalidate = evaluate_http_cache_policy(
             cached.headers,
             received_at=cached.received_at,
-            now=datetime.now(UTC),
+            now=Instant.now(),
         )
         if not cacheable:
             return EsiResult(
@@ -1334,7 +1336,9 @@ class EveLink:
             request=validation.request,
             result=EsiCacheStatus(
                 cache_status="expired" if revalidate else "fresh",
-                expires_at=expires_at if expires_at is not None else msgspec.UNSET,
+                expires_at=(
+                    expires_at.format_iso() if expires_at is not None else msgspec.UNSET
+                ),
                 revalidatable=revalidatable,
             ),
         )
@@ -2170,7 +2174,7 @@ class EveLink:
                     cacheable, _, revalidate = evaluate_http_cache_policy(
                         cached.headers,
                         received_at=cached.received_at,
-                        now=datetime.now(UTC),
+                        now=Instant.now(),
                     )
                     if (
                         cached.status == 200
@@ -2734,14 +2738,9 @@ class EveLink:
         http_elapsed = timedelta(
             seconds=max(0.0, asyncio.get_running_loop().time() - started)
         )
-        received_at = (
-            response.received_at
-            if isinstance(response.received_at, datetime)
-            and response.received_at.utcoffset() is not None
-            else datetime.now(UTC)
-        )
+        received_at = receipt_instant(response.received_at)
         cacheable, expires_at, _ = evaluate_http_cache_policy(
-            response.headers, received_at=received_at, now=datetime.now(UTC)
+            response.headers, received_at=received_at, now=Instant.now()
         )
         cache_status = response.cache_status
         unsupported = unsupported_vary(response.headers)
@@ -2752,8 +2751,10 @@ class EveLink:
                         status=response.status,
                         headers=dict(response.headers),
                         data=response.data,
-                        received_at=received_at,
-                        expires_at=expires_at,
+                        received_at=received_at.format_iso(),
+                        expires_at=(
+                            expires_at.format_iso() if expires_at is not None else None
+                        ),
                         page_count=response.page_count,
                         version=str(uuid.uuid4()),
                     )
@@ -2826,8 +2827,8 @@ class EveLink:
             result=EsiSuccess(
                 data=response.data,
                 http_status=response.status,
-                received_at=received_at,
-                expires_at=expires_at,
+                received_at=received_at.format_iso(),
+                expires_at=expires_at.format_iso() if expires_at is not None else None,
                 cache_status=cache_status
                 if response.status != 204
                 and cache_status in ("hit", "revalidated", "refreshed")

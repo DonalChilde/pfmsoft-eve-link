@@ -21,6 +21,9 @@
 - Require an integer 2xx HTTP status when constructing or decoding `EsiSuccess`.
   Code that supplied a missing, null, or non-success status must provide the
   effective success status instead.
+- Expose success and cache-status timestamps as UTC ISO strings instead of
+  Python `datetime` objects. Cached responses use the same timestamp format.
+  Schema cache check times now return `whenever.Instant`.
 
 ### Deprecated
 

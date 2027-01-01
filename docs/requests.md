@@ -110,3 +110,8 @@ a tagged result such as `success`, `error`, `valid`, `invalid`, or `cache-status
 Batch results may arrive in completion order; use `input_index` to correlate
 results with input records. For programmatic usage, see
 [Making Requests Via the API](./making-requests-api.md).
+
+Success receipt and expiry timestamps are UTC ISO 8601 strings, or `null` when
+unavailable. The same values appear in CLI output and result archives. A cache
+hit retains the original receipt time. Timestamps within ESI response bodies
+remain unchanged.

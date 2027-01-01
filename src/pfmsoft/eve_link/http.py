@@ -15,7 +15,9 @@ from typing import cast
 import msgspec
 from diskcache_oxide import Cache
 from httpx2 import AsyncClient
+from whenever import Instant
 
+from pfmsoft.eve_link._timestamps import as_instant, receipt_instant
 from pfmsoft.eve_link.blocking import run_blocking
 from pfmsoft.eve_link.errors import EveLinkError
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
@@ -58,10 +60,20 @@ class CachedHttpResponse(msgspec.Struct, kw_only=True, frozen=True):
     status: int
     headers: dict[str, str]
     data: object
-    received_at: datetime
-    expires_at: datetime | None = None
+    received_at: str
+    expires_at: str | None = None
     page_count: int | None = None
     version: str | None = None
+
+    def __post_init__(self) -> None:
+        """Store response metadata as canonical UTC ISO strings."""
+        msgspec.structs.force_setattr(
+            self, "received_at", as_instant(self.received_at).format_iso()
+        )
+        if self.expires_at is not None:
+            msgspec.structs.force_setattr(
+                self, "expires_at", as_instant(self.expires_at).format_iso()
+            )
 
 
 def _target_digest(target_uri: str) -> str:
@@ -372,10 +384,14 @@ def retry_after_detail(*, status: int | None, deadline: object) -> str:
     Returns:
         The suffix, or an empty string for other statuses or without a deadline.
     """
-    if status != 429 or not isinstance(deadline, datetime) or deadline.tzinfo is None:
+    if status != 429 or not isinstance(deadline, (str, datetime, Instant)):
         return ""
-    seconds = max(0, ceil((deadline - datetime.now(UTC)).total_seconds()))
-    return f"; retry after {seconds} seconds ({deadline:%Y-%m-%dT%H:%M:%SZ})"
+    instant = as_instant(deadline)
+    remaining_ns = instant.timestamp(unit="nanosecond") - Instant.now().timestamp(
+        unit="nanosecond"
+    )
+    seconds = max(0, (remaining_ns + 999_999_999) // 1_000_000_000)
+    return f"; retry after {seconds} seconds ({instant.to_stdlib():%Y-%m-%dT%H:%M:%SZ})"
 
 
 def parse_error_limit_reset(value: str | None) -> datetime | None:
@@ -490,6 +506,7 @@ class HttpTransportAdapter:
                 f"Unable to send {request.method} {request.url}: {error}"
             ) from error
 
+        received_at = Instant.now()
         if 300 <= response.status_code < 400 and response.status_code != 304:
             raise HttpBackendError(
                 f"Redirect response {response.status_code} from {request.url} "
@@ -520,16 +537,25 @@ class HttpTransportAdapter:
         monolith = (
             parse_monolith_throttle(data) if response.status_code == 520 else None
         )
+        retry_after = parse_retry_after(response.headers.get("Retry-After"))
+        error_limit_reset = parse_error_limit_reset(
+            response.headers.get("X-ErrorLimit-Reset")
+        )
         response_elapsed: object = getattr(response, "elapsed", None)
         return HttpResponse(
             status=response.status_code,
             data=data,
             headers=dict(response.headers),
-            retry_after=parse_retry_after(response.headers.get("Retry-After")),
-            error_limit_reset=parse_error_limit_reset(
-                response.headers.get("X-ErrorLimit-Reset")
-            ),
-            monolith_retry_after=monolith[1] if monolith is not None else None,
+            received_at=received_at.format_iso(),
+            retry_after=as_instant(retry_after).format_iso()
+            if retry_after is not None
+            else None,
+            error_limit_reset=as_instant(error_limit_reset).format_iso()
+            if error_limit_reset is not None
+            else None,
+            monolith_retry_after=as_instant(monolith[1]).format_iso()
+            if monolith is not None
+            else None,
             monolith_label=monolith[0] if monolith is not None else None,
             http_elapsed=(
                 response_elapsed if isinstance(response_elapsed, timedelta) else None
@@ -647,10 +673,12 @@ def _cache_directives(value: str) -> list[str] | None:
 def evaluate_http_cache_policy(
     headers: dict[str, str],
     *,
-    received_at: datetime,
-    now: datetime,
-) -> tuple[bool, datetime | None, bool]:
+    received_at: datetime | str | Instant,
+    now: datetime | Instant,
+) -> tuple[bool, Instant | None, bool]:
     """Return cacheable, expiry, and revalidate-every-use policy."""
+    received_instant = as_instant(received_at)
+    now_instant = as_instant(now)
     normalized = _headers(headers)
     cache_control = normalized.get("cache-control", "")
     parts = _cache_directives(cache_control)
@@ -700,18 +728,30 @@ def evaluate_http_cache_policy(
             return False, None, True
         age = int(age_digits)
         date = _parse_http_date(normalized.get("date"))
-        apparent_age = max(0.0, (received_at - date).total_seconds()) if date else 0
+        apparent_age = (
+            max(
+                0.0,
+                (
+                    received_instant.timestamp(unit="nanosecond")
+                    - as_instant(date).timestamp(unit="nanosecond")
+                )
+                / 1_000_000_000,
+            )
+            if date
+            else 0
+        )
         seconds = max(0, int(max_age_digits) - max(age, apparent_age))
         try:
-            expires_at = received_at + timedelta(seconds=seconds)
-        except OverflowError:
+            expires_at = received_instant.add(seconds=seconds)
+        except OverflowError, ValueError:
             logging.getLogger(__name__).warning("HTTP freshness expiry is out of range")
             return False, None, True
-        return True, expires_at, expires_at <= now
+        return True, expires_at, expires_at <= now_instant
 
     expires = _parse_http_date(normalized.get("expires"))
     if expires is not None:
-        return True, expires, expires <= now
+        expires_instant = as_instant(expires)
+        return True, expires_instant, expires_instant <= now_instant
 
     validator_available = bool(
         normalized.get("etag") or normalized.get("last-modified")
@@ -746,7 +786,7 @@ class RevalidatingHttpCache:
         else:
             entry = None
 
-        now = datetime.now(UTC)
+        now = Instant.now()
         if entry is not None:
             cacheable, expires_at, revalidate = evaluate_http_cache_policy(
                 entry.headers,
@@ -780,7 +820,7 @@ class RevalidatingHttpCache:
                     )
 
         response = await self._transport.send(request)
-        received_at = datetime.now(UTC)
+        received_at = receipt_instant(response.received_at)
         if response.status == 304 and entry is not None:
             merged_headers = dict(entry.headers)
             merged_headers.update(response.headers)
@@ -803,7 +843,7 @@ class RevalidatingHttpCache:
                     status=entry.status,
                     data=entry.data,
                     headers=merged_headers,
-                    received_at=received_at,
+                    received_at=received_at.format_iso(),
                     cache_status="revalidated",
                     page_count=entry.page_count,
                     http_elapsed=response.http_elapsed,
@@ -817,7 +857,7 @@ class RevalidatingHttpCache:
                     status=entry.status,
                     data=entry.data,
                     headers=merged_headers,
-                    received_at=received_at,
+                    received_at=received_at.format_iso(),
                     cache_status="revalidated",
                     page_count=entry.page_count,
                     http_elapsed=response.http_elapsed,
@@ -826,8 +866,8 @@ class RevalidatingHttpCache:
                 status=entry.status,
                 headers=merged_headers,
                 data=entry.data,
-                received_at=received_at,
-                expires_at=expires_at,
+                received_at=received_at.format_iso(),
+                expires_at=expires_at.format_iso() if expires_at is not None else None,
                 page_count=entry.page_count,
                 version=str(uuid.uuid4()),
             )
@@ -844,7 +884,7 @@ class RevalidatingHttpCache:
                 status=refreshed.status,
                 data=refreshed.data,
                 headers=refreshed.headers,
-                received_at=received_at,
+                received_at=received_at.format_iso(),
                 cache_status="revalidated",
                 page_count=refreshed.page_count,
                 http_elapsed=response.http_elapsed,
@@ -867,6 +907,7 @@ class RevalidatingHttpCache:
                 raise HttpBackendError(
                     "Received unusable 304 twice; unconditional retry did not resolve it"
                 )
+            received_at = receipt_instant(response.received_at)
 
         normalized = _headers(response.headers)
         cacheable, expires_at, _ = evaluate_http_cache_policy(
@@ -879,8 +920,8 @@ class RevalidatingHttpCache:
                 status=response.status,
                 headers=dict(response.headers),
                 data=response.data,
-                received_at=received_at,
-                expires_at=expires_at,
+                received_at=received_at.format_iso(),
+                expires_at=expires_at.format_iso() if expires_at is not None else None,
                 page_count=response.page_count,
                 version=str(uuid.uuid4()),
             )
@@ -895,7 +936,7 @@ class RevalidatingHttpCache:
                 status=response.status,
                 data=response.data,
                 headers=response.headers,
-                received_at=received_at,
+                received_at=received_at.format_iso(),
                 cache_status="refreshed",
                 page_count=response.page_count,
                 http_elapsed=response.http_elapsed,
@@ -909,7 +950,7 @@ class RevalidatingHttpCache:
             status=response.status,
             data=response.data,
             headers=response.headers,
-            received_at=received_at,
+            received_at=received_at.format_iso(),
             cache_status="not-cacheable",
             http_elapsed=response.http_elapsed,
         )

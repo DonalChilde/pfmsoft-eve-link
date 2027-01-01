@@ -4,10 +4,11 @@ Result construction must use sanitized request and error data. Parsing, schema
 validation, and redaction are performed by the request workflow, not these models.
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import Literal
 
 import msgspec
+from whenever import Instant
 
 # msgspec cannot analyze a recursive JSON union; the JSON boundary validates values.
 type JsonValue = object
@@ -91,13 +92,19 @@ def _validate_success_status(status: object) -> None:
         raise ValueError("http_status must be an integer from 200 through 299")
 
 
+def _normalize_timestamp(value: object) -> str:
+    if not isinstance(value, str):
+        raise TypeError("timestamp must be an ISO 8601 string")
+    return Instant.parse_iso(value).format_iso()
+
+
 class EsiSuccess(msgspec.Struct, kw_only=True, tag="success", tag_field="status"):
     """A successful ESI operation with an integer 2xx HTTP status."""
 
     data: JsonValue
     http_status: int
-    received_at: datetime | None
-    expires_at: datetime | None
+    received_at: str | None
+    expires_at: str | None
     cache_status: CacheStatus
     details: EsiDetails | msgspec.UnsetType = msgspec.UNSET
 
@@ -111,9 +118,7 @@ class EsiSuccess(msgspec.Struct, kw_only=True, tag="success", tag_field="status"
         for field in ("received_at", "expires_at"):
             value = getattr(self, field)
             if value is not None:
-                if value.utcoffset() is None:
-                    raise ValueError(f"{field} must have a timezone")
-                setattr(self, field, value.astimezone(UTC))
+                setattr(self, field, _normalize_timestamp(value))
 
 
 class EsiCacheStatus(
@@ -122,15 +127,13 @@ class EsiCacheStatus(
     """Read-only cache state for one validated logical request."""
 
     cache_status: CacheCheckStatus
-    expires_at: datetime | msgspec.UnsetType = msgspec.UNSET
+    expires_at: str | msgspec.UnsetType = msgspec.UNSET
     revalidatable: bool | msgspec.UnsetType = msgspec.UNSET
 
     def __post_init__(self) -> None:
         """Normalize an exposed expiry timestamp to UTC."""
-        if isinstance(self.expires_at, datetime):
-            if self.expires_at.utcoffset() is None:
-                raise ValueError("expires_at must have a timezone")
-            self.expires_at = self.expires_at.astimezone(UTC)
+        if self.expires_at is not msgspec.UNSET:
+            self.expires_at = _normalize_timestamp(self.expires_at)
 
 
 class EsiFailure(msgspec.Struct, kw_only=True, tag="error", tag_field="status"):

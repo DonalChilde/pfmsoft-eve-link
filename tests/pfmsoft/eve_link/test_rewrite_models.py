@@ -1,6 +1,6 @@
 """Tests for the rewrite request and result wire shapes."""
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import timedelta
 from http import HTTPStatus
 from typing import cast
 
@@ -80,7 +80,7 @@ def test_success_envelope_preserves_metadata_and_json_null() -> None:
         result=EsiSuccess(
             data=None,
             http_status=200,
-            received_at=datetime(2026, 1, 1, tzinfo=UTC),
+            received_at="2026-01-01T00:00:00Z",
             expires_at=None,
             cache_status="miss",
         ),
@@ -245,7 +245,7 @@ def test_utc_timestamps_and_duration_serialization() -> None:
     result = EsiSuccess(
         data=[],
         http_status=200,
-        received_at=datetime(2026, 1, 1, 2, tzinfo=timezone(timedelta(hours=2))),
+        received_at="2026-01-01T02:00:00+02:00",
         expires_at=None,
         cache_status="hit",
         details=EsiDetails(
@@ -269,7 +269,7 @@ def test_cache_status_serializes_correlated_request_metadata() -> None:
         request={"operation_id": "GetStatus"},
         result=EsiCacheStatus(
             cache_status="expired",
-            expires_at=datetime(2026, 1, 1, tzinfo=UTC),
+            expires_at="2026-01-01T00:00:00Z",
             revalidatable=True,
         ),
     )
@@ -286,16 +286,56 @@ def test_cache_status_serializes_correlated_request_metadata() -> None:
     }
 
 
-def test_naive_timestamp_is_rejected() -> None:
-    """Application-managed timestamps cannot silently assume a timezone."""
-    with pytest.raises(ValueError, match="timezone"):
+@pytest.mark.parametrize("timestamp", ["2026-01-01T00:00:00", "not-a-timestamp", 123])
+def test_invalid_timestamp_is_rejected(timestamp: object) -> None:
+    """Application-managed timestamps must identify an instant."""
+    with pytest.raises((TypeError, ValueError)):
         EsiSuccess(
             data=[],
             http_status=200,
-            received_at=datetime(2026, 1, 1),
+            received_at=cast(str, timestamp),
             expires_at=None,
             cache_status="miss",
         )
+    with pytest.raises((TypeError, ValueError)):
+        msgspec.convert(
+            {
+                "status": "cache-status",
+                "cache_status": "fresh",
+                "expires_at": timestamp,
+            },
+            type=EsiCacheStatus,
+        )
+
+
+def test_timestamp_normalization_preserves_nanoseconds_at_all_boundaries() -> None:
+    """Offset timestamps retain nanoseconds in direct and decoded results."""
+    timestamp = "2026-01-01T02:00:00.123456789+02:00"
+    expected = "2026-01-01T00:00:00.123456789Z"
+    payload = {
+        "status": "success",
+        "data": {"timestamp": timestamp},
+        "http_status": 200,
+        "received_at": timestamp,
+        "expires_at": timestamp,
+        "cache_status": "hit",
+    }
+    direct = EsiSuccess(
+        data=payload["data"],
+        http_status=200,
+        received_at=timestamp,
+        expires_at=timestamp,
+        cache_status="hit",
+    )
+    converted = msgspec.convert(payload, type=EsiSuccess)
+    decoded = msgspec.json.decode(msgspec.json.encode(payload), type=EsiSuccess)
+    for result in (direct, converted, decoded):
+        assert result.received_at == expected
+        assert result.expires_at == expected
+        assert result.data == {"timestamp": timestamp}
+    cache_status = EsiCacheStatus(cache_status="fresh", expires_at=timestamp)
+    assert cache_status.expires_at == expected
+    assert EsiCacheStatus(cache_status="not-cached").expires_at is msgspec.UNSET
 
 
 @pytest.mark.parametrize(

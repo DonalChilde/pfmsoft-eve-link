@@ -2,7 +2,6 @@
 
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Self
@@ -10,6 +9,7 @@ from typing import Self
 import pytest
 from typer import Context
 from typer.testing import CliRunner
+from whenever import Instant
 
 from pfmsoft.eve_link.cli import schema as schema_command
 from pfmsoft.eve_link.cli.schema.cache import clear as clear_command
@@ -145,7 +145,7 @@ def test_schema_list_displays_known_fetch_times(
     ("checked_at", "expected"),
     [
         (None, "not yet been performed"),
-        (datetime.now(UTC) - timedelta(days=8), "more than one week old"),
+        (Instant.now().subtract(hours=192), "more than one week old"),
     ],
 )
 def test_schema_check_reports_stale_date_metadata(

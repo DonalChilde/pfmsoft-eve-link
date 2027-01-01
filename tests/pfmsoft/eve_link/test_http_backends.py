@@ -15,7 +15,9 @@ import msgspec
 import pytest
 from diskcache_oxide import Cache, Timeout
 from httpx2 import Response
+from whenever import Instant
 
+from pfmsoft.eve_link._timestamps import as_instant, receipt_instant
 from pfmsoft.eve_link.http import (
     CacheBackendError,
     CachedHttpResponse,
@@ -27,6 +29,23 @@ from pfmsoft.eve_link.http import (
     unsupported_vary,
 )
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
+
+
+def test_timestamp_conversion_preserves_precision_and_rejects_naive_values() -> None:
+    """Timestamp boundaries normalize offsets and require a timezone."""
+    expected = Instant.parse_iso("2026-01-01T00:00:00.123456789Z")
+    assert as_instant(expected) == expected
+    assert as_instant("2026-01-01T02:00:00.123456789+02:00") == expected
+    assert as_instant(datetime(2026, 1, 1, tzinfo=UTC)) == Instant.parse_iso(
+        "2026-01-01T00:00:00Z"
+    )
+    with pytest.raises(ValueError, match="timezone"):
+        as_instant(datetime(2026, 1, 1))
+    with pytest.raises(TypeError, match="receipt timestamp"):
+        receipt_instant(42)
+    before = Instant.now()
+    received = receipt_instant(None)
+    assert before <= received <= Instant.now()
 
 
 def test_disk_cache_round_trips_serialized_cached_value(tmp_path: Path) -> None:
@@ -295,8 +314,30 @@ def test_quoted_max_age_is_accepted() -> None:
     )
     assert cacheable
     assert expiry is not None
-    assert (expiry - now).total_seconds() == 60
+    assert expiry == Instant.parse_iso(now.isoformat()).add(seconds=60)
     assert not revalidate
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("Sun, 06 Nov 1994 08:49:37 GMT", "1994-11-06T08:49:37Z"),
+        ("Sunday, 06-Nov-94 08:49:37 GMT", "1994-11-06T08:49:37Z"),
+        ("Sun Nov  6 08:49:37 1994", None),
+        ("not-a-date", None),
+    ],
+)
+def test_http_date_freshness_preserves_existing_formats(
+    header: str, expected: str | None
+) -> None:
+    """HTTP-date parsing retains supported obsolete forms and rejects naive dates."""
+    cacheable, expiry, _ = evaluate_http_cache_policy(
+        {"Expires": header},
+        received_at=Instant.parse_iso("1994-11-06T08:00:00Z"),
+        now=Instant.parse_iso("1994-11-06T08:00:00Z"),
+    )
+    assert cacheable is (expected is not None)
+    assert (expiry.format_iso() if expiry is not None else None) == expected
 
 
 @pytest.mark.parametrize(
@@ -355,7 +396,7 @@ def test_invalidate_target_removes_only_exact_uri(tmp_path: Path) -> None:
                 status=200,
                 headers={},
                 data={"target": True},
-                received_at=datetime.now(UTC),
+                received_at=datetime.now(UTC).isoformat(),
             ),
         )
         await cache.set(
@@ -364,7 +405,7 @@ def test_invalidate_target_removes_only_exact_uri(tmp_path: Path) -> None:
                 status=200,
                 headers={},
                 data={"other": True},
-                received_at=datetime.now(UTC),
+                received_at=datetime.now(UTC).isoformat(),
             ),
         )
         await cache.set(
@@ -373,7 +414,7 @@ def test_invalidate_target_removes_only_exact_uri(tmp_path: Path) -> None:
                 status=200,
                 headers={},
                 data={"variant": True},
-                received_at=datetime.now(UTC),
+                received_at=datetime.now(UTC).isoformat(),
             ),
         )
 
@@ -417,7 +458,7 @@ def test_target_invalidation_fences_cross_process_cache_misses(tmp_path: Path) -
             status=200,
             headers={},
             data={"stale": True},
-            received_at=datetime.now(UTC),
+            received_at=datetime.now(UTC).isoformat(),
             version="old-fetch",
         )
         assert not await cache.set_if_version(
@@ -444,7 +485,7 @@ def test_target_invalidation_removes_indexed_variants_only(tmp_path: Path) -> No
             status=200,
             headers={},
             data={"fresh": True},
-            received_at=datetime.now(UTC),
+            received_at=datetime.now(UTC).isoformat(),
             version="first",
         )
         for key, uri in (
@@ -481,7 +522,7 @@ def test_target_invalidation_does_not_delete_reassigned_key(tmp_path: Path) -> N
             status=200,
             headers={},
             data={},
-            received_at=datetime.now(UTC),
+            received_at=datetime.now(UTC).isoformat(),
             version="old",
         )
         assert await cache.set_if_version(
@@ -506,7 +547,7 @@ def test_fenced_publication_rejects_unversioned_cache_entries(tmp_path: Path) ->
     async def scenario() -> None:
         cache = DiskCacheBackend(directory=tmp_path / "unversioned")
         entry = CachedHttpResponse(
-            status=200, headers={}, data={}, received_at=datetime.now(UTC)
+            status=200, headers={}, data={}, received_at=datetime.now(UTC).isoformat()
         )
         await cache.set("key", entry)
         replacement = msgspec.structs.replace(entry, version="replacement")
@@ -530,7 +571,7 @@ def test_target_invalidation_rolls_back_on_invalid_index(tmp_path: Path) -> None
             status=200,
             headers={},
             data={},
-            received_at=datetime.now(UTC),
+            received_at=datetime.now(UTC).isoformat(),
             version="old",
         )
         assert await cache.set_if_version(
@@ -558,7 +599,7 @@ def _replace_cache_entry(directory: str, key: str) -> None:
                 status=200,
                 headers={"etag": '"other"'},
                 data={"worker": "B"},
-                received_at=datetime.now(UTC),
+                received_at=datetime.now(UTC).isoformat(),
                 version="replacement",
             ),
         )
@@ -585,7 +626,7 @@ def _hold_versioned_write(
                     status=200,
                     headers={},
                     data={"worker": "first"},
-                    received_at=datetime.now(UTC),
+                    received_at=datetime.now(UTC).isoformat(),
                     version="first",
                 ),
                 expected_version="old",
@@ -607,7 +648,7 @@ def test_cross_process_stale_publication_is_rejected(tmp_path: Path) -> None:
             status=200,
             headers={"etag": '"old"'},
             data={"worker": "A"},
-            received_at=datetime.now(UTC),
+            received_at=datetime.now(UTC).isoformat(),
             version="old",
         )
         await cache.set(key, old)
@@ -623,7 +664,7 @@ def test_cross_process_stale_publication_is_rejected(tmp_path: Path) -> None:
             status=200,
             headers={"etag": '"stale"'},
             data={"worker": "A-stale"},
-            received_at=datetime.now(UTC),
+            received_at=datetime.now(UTC).isoformat(),
             version="stale",
         )
         published = await cache.set_if_version(
@@ -649,7 +690,7 @@ def test_cross_process_versioned_publication_is_atomic(tmp_path: Path) -> None:
                 status=200,
                 headers={},
                 data={"worker": "old"},
-                received_at=datetime.now(UTC),
+                received_at=datetime.now(UTC).isoformat(),
                 version="old",
             ),
         )
@@ -671,7 +712,7 @@ def test_cross_process_versioned_publication_is_atomic(tmp_path: Path) -> None:
                         status=200,
                         headers={},
                         data={"worker": "second"},
-                        received_at=datetime.now(UTC),
+                        received_at=datetime.now(UTC).isoformat(),
                         version="second",
                     ),
                     expected_version="old",
@@ -705,14 +746,14 @@ def test_disk_cache_set_if_version_rejects_replacement(tmp_path: Path) -> None:
             status=200,
             headers={"etag": '"old"'},
             data={"old": True},
-            received_at=datetime.now(UTC),
+            received_at=datetime.now(UTC).isoformat(),
             version="old-version",
         )
         replacement = CachedHttpResponse(
             status=200,
             headers={"etag": '"new"'},
             data={"new": True},
-            received_at=datetime.now(UTC),
+            received_at=datetime.now(UTC).isoformat(),
             version="new-version",
         )
         await cache.set("esi:status", old)
@@ -721,7 +762,7 @@ def test_disk_cache_set_if_version_rejects_replacement(tmp_path: Path) -> None:
             status=200,
             headers={"etag": '"stale"'},
             data={"stale": True},
-            received_at=datetime.now(UTC),
+            received_at=datetime.now(UTC).isoformat(),
             version="stale-version",
         )
 
@@ -766,7 +807,7 @@ def test_version_comparison_and_update_are_atomic(
                 status=200,
                 headers={},
                 data={"version": version},
-                received_at=datetime.now(UTC),
+                received_at=datetime.now(UTC).isoformat(),
                 version=version,
             )
 
@@ -829,12 +870,15 @@ def test_http_adapter_send_uses_async_client(
             timeout_seconds=60,
             user_agent="eve-link/1.0 (https://example.com)",
         )
+        before = Instant.now()
         response = await transport.send(
             HttpRequest(method="GET", url="https://esi.evetech.net/status")
         )
 
         assert response.status == 200
         assert response.data == {"status": "ok"}
+        assert response.received_at is not None
+        assert before <= Instant.parse_iso(response.received_at) <= Instant.now()
         await transport.close()
 
     asyncio.run(scenario())
@@ -1042,38 +1086,63 @@ def test_http_adapter_preserves_caller_cancellation(
 
 
 def test_typed_cached_response_round_trips_through_msgspec() -> None:
-    """Cached response metadata uses UTC timestamps and typed bytes."""
+    """Cached metadata normalizes offsets without changing body timestamps."""
     entry = CachedHttpResponse(
         status=200,
         headers={"etag": '"123"'},
-        data={"status": "ok"},
-        received_at=datetime(2026, 12, 19, tzinfo=UTC),
+        data={"timestamp": "2026-12-19T02:00:00+02:00"},
+        received_at="2026-12-19T02:00:00.123456789+02:00",
     )
 
     decoded = msgspec.json.decode(msgspec.json.encode(entry), type=CachedHttpResponse)
 
     assert decoded == entry
+    assert decoded.received_at == "2026-12-19T00:00:00.123456789Z"
+    assert decoded.data == {"timestamp": "2026-12-19T02:00:00+02:00"}
+
+
+def test_http_response_timestamp_remains_decodable() -> None:
+    """Transport responses normalize receipt times and remain decodable."""
+    timestamp = "2026-12-19T02:00:00.123456789+02:00"
+    response = msgspec.convert(
+        {
+            "status": 200,
+            "data": None,
+            "received_at": timestamp,
+            "retry_after": timestamp,
+            "error_limit_reset": timestamp,
+            "monolith_retry_after": timestamp,
+        },
+        type=HttpResponse,
+    )
+    serialized = msgspec.json.decode(msgspec.json.encode(response))
+    for field in ("received_at", "retry_after", "error_limit_reset", "monolith_retry_after"):
+        assert serialized[field] == "2026-12-19T00:00:00.123456789Z"
 
 
 def test_disk_cache_round_trips_typed_cached_response(tmp_path: Path) -> None:
     """Disk storage restores the exact CachedHttpResponse type."""
 
     async def scenario() -> None:
-        cache = DiskCacheBackend(directory=tmp_path / "typed-cache")
+        directory = tmp_path / "typed-cache"
+        cache = DiskCacheBackend(directory=directory)
         entry = CachedHttpResponse(
             status=200,
             headers={"etag": '"typed"', "cache-control": "max-age=60"},
             data={"status": "ok"},
-            received_at=datetime.now(UTC),
-            expires_at=datetime.now(UTC),
+            received_at="2026-12-19T02:00:00.123456789+02:00",
+            expires_at="2026-12-19T02:01:00.123456789+02:00",
         )
         await cache.set("esi:typed", entry)
-
+        await cache.close()
+        cache = DiskCacheBackend(directory=directory)
         restored = await cache.get("esi:typed")
 
         assert isinstance(restored, CachedHttpResponse)
         assert restored.headers["etag"] == '"typed"'
         assert restored.data == {"status": "ok"}
+        assert restored.received_at == "2026-12-19T00:00:00.123456789Z"
+        assert restored.expires_at == "2026-12-19T00:01:00.123456789Z"
         await cache.close()
 
     asyncio.run(scenario())

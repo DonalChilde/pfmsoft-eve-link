@@ -12,6 +12,10 @@ the interfaces they implement.
 
 ## Response cache
 
+`CachedHttpResponse.received_at` and `expires_at` use UTC ISO strings.
+`expires_at` is `None` when no expiry is available. Custom cache backends that
+return this model must use the same representation.
+
 ::: pfmsoft.eve_link.DiskCacheBackend
 
 ::: pfmsoft.eve_link.CachedHttpResponse

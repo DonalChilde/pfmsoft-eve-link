@@ -6,6 +6,11 @@ caller-owned unless explicit ownership options apply. See
 
 ## HTTP transport
 
+Custom transports may supply `HttpResponse.received_at` as an ISO 8601 string
+with a UTC offset. Use `None` when no receipt time is available; eve-link then
+records one. An invalid supplied timestamp is an error. Cached responses retain
+their original receipt time on a cache hit.
+
 ::: pfmsoft.eve_link.HttpTransport
 
 ## Response cache

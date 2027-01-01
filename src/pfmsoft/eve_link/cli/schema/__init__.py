@@ -1,11 +1,11 @@
 """Schema CLI command group."""
 
 import asyncio
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
 import typer
+from whenever import Instant
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -87,7 +87,7 @@ def check_cache(ctx: typer.Context) -> None:
             "run `eve-link schema refresh`.",
             err=True,
         )
-    elif datetime.now(UTC) - checked_at > timedelta(days=7):
+    elif checked_at < Instant.now().subtract(hours=168):
         typer.echo(
             "Compatibility-date check is more than one week old; "
             "run `eve-link schema refresh`.",

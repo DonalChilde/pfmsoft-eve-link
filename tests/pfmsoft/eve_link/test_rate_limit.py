@@ -11,6 +11,7 @@ from typing import Protocol, cast
 
 import pytest
 from diskcache_oxide import Cache
+from whenever import Instant
 
 from pfmsoft.eve_link.rate_limit import (
     GLOBAL_ERROR_LIMIT_BUCKET,
@@ -19,6 +20,7 @@ from pfmsoft.eve_link.rate_limit import (
     RateLimitReconciliation,
     RateLimitReservation,
     RateLimitStateError,
+    _store_expiry,
 )
 
 
@@ -442,6 +444,65 @@ def test_reserve_is_restart_safe_and_explicit(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("multiple", [False, True])
+def test_persisted_rate_limit_timestamps_use_utc_iso_strings(
+    tmp_path: Path, multiple: bool
+) -> None:
+    """Reservation, usage, observation, and cooldown timestamps use UTC ISO."""
+
+    def assert_timestamp(value: object) -> None:
+        assert isinstance(value, str)
+        assert value == Instant.parse_iso(value).format_iso()
+
+    async def scenario() -> None:
+        directory = tmp_path / "rate"
+        state = PersistentRateLimitState(directory=directory)
+        bucket = "esi-test"
+        await state.configure_bucket(
+            bucket=bucket, max_tokens=10, window=timedelta(minutes=15)
+        )
+        reservations = (
+            await state.reserve_many(buckets=(bucket,), cost=1)
+            if multiple
+            else (await state.reserve(bucket=bucket, cost=1),)
+        )
+        storage = vars(state)["_cache"]
+        assert isinstance(storage, Cache)
+        ledger = storage.get(f"eve-link:rate-limit:ledger:{bucket}")
+        assert isinstance(ledger, dict)
+        for deadline, _ in ledger.values():
+            assert_timestamp(deadline)
+
+        if multiple:
+            await state.release_many(
+                (
+                    RateLimitReconciliation(
+                        reservation=reservations[0], used=1, remaining=5
+                    ),
+                )
+            )
+        else:
+            await state.release(reservations[0], used=1, remaining=5)
+
+        usage = storage.get(f"eve-link:rate-limit:usage:{bucket}")
+        remaining = storage.get(f"eve-link:rate-limit:remaining:{bucket}")
+        assert isinstance(usage, list)
+        assert isinstance(remaining, tuple)
+        assert_timestamp(usage[0][0])
+        assert_timestamp(remaining[0])
+
+        deadline = datetime.now(UTC) + timedelta(seconds=30)
+        await state.set_cooldown(bucket="cooldown", deadline=deadline)
+        assert_timestamp(storage.get("eve-link:rate-limit:cooldown:cooldown"))
+        await state.close()
+
+        reopened = PersistentRateLimitState(directory=directory)
+        assert await reopened.remaining_cooldown(bucket="cooldown") is not None
+        await reopened.close()
+
+    asyncio.run(scenario())
+
+
 def test_fractional_attempt_timeout_preserves_reservation(tmp_path: Path) -> None:
     """A subsecond reservation remains visible to another cache handle."""
 
@@ -534,6 +595,63 @@ def test_cooldown_blocks_until_deadline(tmp_path: Path) -> None:
         await state.close()
 
     asyncio.run(scenario())
+
+
+def test_submicrosecond_cooldown_rounds_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A positive submicrosecond cooldown cannot be reported as expired."""
+    now = Instant.now()
+
+    class FrozenInstant:
+        @staticmethod
+        def now() -> Instant:
+            return now
+
+        @staticmethod
+        def parse_iso(value: str) -> Instant:
+            return Instant.parse_iso(value)
+
+    monkeypatch.setattr("pfmsoft.eve_link.rate_limit.Instant", FrozenInstant)
+
+    async def scenario() -> None:
+        state = PersistentRateLimitState(directory=tmp_path / "rate")
+        storage = vars(state)["_cache"]
+        assert isinstance(storage, Cache)
+        storage.set(
+            "eve-link:rate-limit:cooldown:esi-test",
+            now.add(nanoseconds=1).format_iso(),
+        )
+        assert await state.remaining_cooldown(bucket="esi-test") == timedelta(
+            microseconds=1
+        )
+        await state.close()
+
+    asyncio.run(scenario())
+
+
+def test_rate_limit_retention_preserves_nanoseconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reservation retention uses the full persisted timestamp precision."""
+    now = Instant.parse_iso("2027-01-01T00:00:00Z")
+
+    class FrozenInstant:
+        @staticmethod
+        def now() -> Instant:
+            return now
+
+        @staticmethod
+        def parse_iso(value: str) -> Instant:
+            return Instant.parse_iso(value)
+
+    monkeypatch.setattr("pfmsoft.eve_link.rate_limit.Instant", FrozenInstant)
+    expiry = _store_expiry(
+        reservations={"reservation": ("2027-01-01T00:00:01.000000001Z", 1)},
+        usage=[],
+        window_seconds=None,
+    )
+    assert expiry == pytest.approx(1.000000001, abs=1e-12)
 
 
 def test_invalid_backend_arguments_fail_explicitly(tmp_path: Path) -> None:

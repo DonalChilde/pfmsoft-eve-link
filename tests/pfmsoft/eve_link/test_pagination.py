@@ -145,16 +145,23 @@ def test_x_pages_fetches_bounded_batches_and_preserves_order() -> None:
                 super().__init__()
                 self.active = 0
                 self.maximum = 0
+                self.page_one_calls = 0
 
             async def send(self, request: HttpRequest) -> HttpResponse:
                 page = _page_number(request)
                 if page == 1:
+                    self.page_one_calls += 1
                     return HttpResponse(
                         status=200,
                         data=[1],
+                        received_at=(
+                            "2026-01-01T00:00:00.123456789Z"
+                            if self.page_one_calls == 1
+                            else "2026-01-01T00:01:00Z"
+                        ),
                         headers={
                             "x-pages": "4",
-                            "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                            "last-modified": "Wednesday, 21-Oct-15 07:28:00 GMT",
                         },
                     )
                 self.active += 1
@@ -177,6 +184,7 @@ def test_x_pages_fetches_bounded_batches_and_preserves_order() -> None:
 
         assert transport.maximum == 2
         assert response.data == [1, 2, 3, 4]
+        assert response.received_at == "2026-01-01T00:00:00.123456789Z"
 
     asyncio.run(scenario())
 

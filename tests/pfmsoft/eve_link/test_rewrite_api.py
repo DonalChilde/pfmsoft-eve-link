@@ -12,6 +12,7 @@ from typing import cast
 
 import msgspec
 import pytest
+from whenever import Instant
 
 from pfmsoft.eve_link import api
 from pfmsoft.eve_link.api import EveLink, RequestBatchInput
@@ -4382,6 +4383,58 @@ def test_facade_does_not_reuse_stale_cached_response(
     asyncio.run(scenario())
 
 
+def test_facade_preserves_precise_transport_receipt_on_cache_hit(
+    tmp_path: Path,
+) -> None:
+    """Cache hits retain transport receipt precision and unmodified response data."""
+
+    async def scenario() -> None:
+        received = Instant.parse_iso("2099-01-01T02:00:00.123456789+02:00")
+        body = {"timestamp": "2026-01-01T02:00:00+02:00"}
+        headers = {"Cache-Control": "max-age=60", "X-Original": "unaltered"}
+
+        class TimestampTransport(_FakeTransport):
+            async def send(self, request: HttpRequest) -> HttpResponse:
+                self.requests.append(request)
+                return HttpResponse(
+                    status=200,
+                    data=body,
+                    headers=headers,
+                    received_at=received.format_iso(),
+                )
+
+        cache = DiskCacheBackend(directory=tmp_path / "cache")
+        transport = TimestampTransport()
+        eve_link = EveLink(
+            settings=make_settings(
+                application_directory=tmp_path,
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
+            ),
+            transport=transport,
+            cache=cache,
+        )
+        request = EsiRequest(operation_id="GetStatus")
+        first = [result async for result in eve_link.run(request).results()]
+        second = [result async for result in eve_link.run(request).results()]
+        for result in (first[0].result, second[0].result):
+            assert isinstance(result, EsiSuccess)
+            assert result.received_at == "2099-01-01T00:00:00.123456789Z"
+            assert result.expires_at == "2099-01-01T00:01:00.123456789Z"
+            assert result.data == body
+        assert second[0].result.cache_status == "hit"
+        assert len(transport.requests) == 1
+        entry = await cache.get(
+            "eve-link:http:GET:https://esi.evetech.net/latest/GetStatus"
+        )
+        assert isinstance(entry, CachedHttpResponse)
+        assert entry.headers == headers
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
 def test_facade_revalidates_stale_response_without_losing_body(tmp_path: Path) -> None:
     """A matching 304 updates metadata and returns the cached response body."""
 
@@ -5965,8 +6018,8 @@ def test_cache_check_reports_fresh_and_expired_entries(
             status=200,
             headers={"Cache-Control": "max-age=60", "ETag": '"one"'},
             data={"players": 1},
-            received_at=datetime.now(UTC) - timedelta(seconds=entry_age),
-            expires_at=datetime.now(UTC) + timedelta(seconds=60),
+            received_at=(datetime.now(UTC) - timedelta(seconds=entry_age)).isoformat(),
+            expires_at=(datetime.now(UTC) + timedelta(seconds=60)).isoformat(),
             version="one",
         )
         transport = _FakeTransport()
@@ -6186,7 +6239,7 @@ def test_cache_check_uses_authenticated_partition_without_refreshing_token(
             status=200,
             headers={"Cache-Control": "max-age=60"},
             data={"secret": "redacted"},
-            received_at=datetime.now(UTC),
+            received_at=datetime.now(UTC).isoformat(),
             version="one",
         )
         result = await anext(

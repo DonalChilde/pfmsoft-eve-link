@@ -32,6 +32,8 @@ class _NetworkTransport:
         self.calls = 0
         self.statuses: list[int] = []
         self.delay_first = False
+        self.received_at: str | None = None
+        self.headers: dict[str, str] = {}
 
     async def send(self, request: HttpRequest) -> HttpResponse:
         """Return the configured response for a request."""
@@ -41,7 +43,12 @@ class _NetworkTransport:
         if self.delay_first and call == 1:
             await asyncio.sleep(0.05)
         status = self.statuses[call - 1] if call <= len(self.statuses) else 200
-        return HttpResponse(status=status, data={"call": call})
+        return HttpResponse(
+            status=status,
+            data={"call": call},
+            received_at=self.received_at,
+            headers=self.headers,
+        )
 
     async def close(self) -> None:
         """Close the mock transport."""
@@ -154,6 +161,28 @@ def test_details_are_archived_with_stdout_envelope(
     assert records == [output_envelope]
     assert manifest["result_count"] == 1
     assert result.stderr == ""
+
+
+def test_archive_and_stdout_preserve_precise_utc_timestamps(
+    tmp_path: Path, run_services: tuple[CliRunner, _NetworkTransport]
+) -> None:
+    """CLI and archive results share canonical nanosecond timestamps."""
+    runner, transport = run_services
+    transport.received_at = "2026-01-01T02:00:00.123456789+02:00"
+    transport.headers = {"Cache-Control": "max-age=60"}
+    archive = tmp_path / "timestamps.zip"
+    result = runner.invoke(
+        app,
+        ["--quiet", "--input-format", "json", "--archive", str(archive)],
+        input='{"operation_id":"GetStatus"}',
+    )
+
+    assert result.exit_code == 0, result.stderr
+    normal = json.loads(result.stdout)
+    _, records = _read_archive(archive)
+    assert records == [normal]
+    assert normal["result"]["received_at"] == "2026-01-01T00:00:00.123456789Z"
+    assert normal["result"]["expires_at"] == "2026-01-01T00:01:00.123456789Z"
 
 
 def test_unknown_length_jsonl_archives_completion_order_and_correlation(

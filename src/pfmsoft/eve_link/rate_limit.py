@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import cast
 
 from diskcache_oxide import Cache
+from whenever import Instant
 
+from pfmsoft.eve_link._timestamps import as_instant
 from pfmsoft.eve_link.blocking import run_blocking
 from pfmsoft.eve_link.errors import EveLinkError
 from pfmsoft.eve_link.protocols import RateLimitReconciliation
@@ -49,30 +51,33 @@ class RateLimitReservation:
     deadline: datetime
 
 
-def _validated_cooldown(value: object, *, bucket: str) -> datetime:
+def _format_timestamp(value: datetime) -> str:
+    return as_instant(value).format_iso()
+
+
+def _validated_cooldown(value: object, *, bucket: str) -> Instant:
     if not isinstance(value, str):
         raise RateLimitStateError(f"Invalid cooldown deadline for '{bucket}'")
     try:
-        deadline = datetime.fromisoformat(value)
+        deadline = Instant.parse_iso(value)
     except ValueError as error:
         raise RateLimitStateError(
             f"Invalid cooldown deadline for '{bucket}'"
         ) from error
-    if deadline.utcoffset() is None:
-        raise RateLimitStateError(f"Invalid cooldown deadline for '{bucket}'")
-    return deadline.astimezone(UTC)
+    return deadline
 
 
-def _validated_datetime(value: object, *, label: str) -> datetime:
+def _validated_instant(value: object, *, label: str) -> Instant:
     if not isinstance(value, str):
         raise RateLimitStateError(f"Invalid {label}")
     try:
-        parsed = datetime.fromisoformat(value)
+        return Instant.parse_iso(value)
     except ValueError as error:
         raise RateLimitStateError(f"Invalid {label}") from error
-    if parsed.utcoffset() is None:
-        raise RateLimitStateError(f"Invalid {label}")
-    return parsed.astimezone(UTC)
+
+
+def _validated_datetime(value: object, *, label: str) -> datetime:
+    return _validated_instant(value, label=label).to_stdlib()
 
 
 def _validated_ledger(value: object, *, bucket: str) -> dict[str, tuple[str, int]]:
@@ -186,20 +191,25 @@ def _store_expiry(
     window_seconds: float | None,
 ) -> float:
     deadlines = [
-        _validated_datetime(deadline, label="reservation deadline")
+        _validated_instant(deadline, label="reservation deadline")
         for deadline, _ in reservations.values()
     ]
     if window_seconds is not None:
         deadlines.extend(
-            _validated_datetime(timestamp, label="usage timestamp")
-            + timedelta(seconds=window_seconds)
+            _validated_instant(timestamp, label="usage timestamp").add(
+                seconds=window_seconds
+            )
             for timestamp, _ in usage
         )
     if not deadlines:
         return 0.0
     return max(
         0.001,
-        (max(deadlines) - datetime.now(UTC)).total_seconds(),
+        (
+            max(deadlines).timestamp(unit="nanosecond")
+            - Instant.now().timestamp(unit="nanosecond")
+        )
+        / 1_000_000_000,
     )
 
 
@@ -329,10 +339,9 @@ class PersistentRateLimitState:
                 for cooldown_bucket in (GLOBAL_ERROR_LIMIT_BUCKET, bucket):
                     cooldown_key = f"eve-link:rate-limit:cooldown:{cooldown_bucket}"
                     value = self._cache.get(cooldown_key, missing)
-                    if (
-                        value is not missing
-                        and _validated_cooldown(value, bucket=cooldown_bucket) > now
-                    ):
+                    if value is not missing and _validated_cooldown(
+                        value, bucket=cooldown_bucket
+                    ) > as_instant(now):
                         raise RateLimitStateError(
                             f"Rate-limit cooldown active for '{cooldown_bucket}'"
                         )
@@ -438,7 +447,7 @@ class PersistentRateLimitState:
                 else:
                     retained_deadline = candidate_deadline
                 reservations[reservation_id] = (
-                    retained_deadline.isoformat(),
+                    _format_timestamp(retained_deadline),
                     cost,
                 )
                 expiry = _store_expiry(
@@ -512,13 +521,9 @@ class PersistentRateLimitState:
                     f"eve-link:rate-limit:cooldown:{GLOBAL_ERROR_LIMIT_BUCKET}",
                     missing,
                 )
-                if (
-                    global_value is not missing
-                    and _validated_cooldown(
-                        global_value, bucket=GLOBAL_ERROR_LIMIT_BUCKET
-                    )
-                    > now
-                ):
+                if global_value is not missing and _validated_cooldown(
+                    global_value, bucket=GLOBAL_ERROR_LIMIT_BUCKET
+                ) > as_instant(now):
                     raise RateLimitStateError(
                         f"Rate-limit cooldown active for '{GLOBAL_ERROR_LIMIT_BUCKET}'"
                     )
@@ -527,10 +532,9 @@ class PersistentRateLimitState:
                     cooldown_value = self._cache.get(
                         f"eve-link:rate-limit:cooldown:{bucket}", missing
                     )
-                    if (
-                        cooldown_value is not missing
-                        and _validated_cooldown(cooldown_value, bucket=bucket) > now
-                    ):
+                    if cooldown_value is not missing and _validated_cooldown(
+                        cooldown_value, bucket=bucket
+                    ) > as_instant(now):
                         raise RateLimitStateError(
                             f"Rate-limit cooldown active for '{bucket}'"
                         )
@@ -633,7 +637,7 @@ class PersistentRateLimitState:
                         )
                     reservation_id = str(uuid.uuid4())
                     ledger[reservation_id] = (
-                        retained_deadline.isoformat(),
+                        _format_timestamp(retained_deadline),
                         cost,
                     )
                     self._cache.set(
@@ -783,7 +787,7 @@ class PersistentRateLimitState:
                             )
                         self._cache.set(
                             f"eve-link:rate-limit:remaining:{target}",
-                            (now.isoformat(), remaining),
+                            (_format_timestamp(now), remaining),
                             expire=window_seconds,
                         )
                     if window_seconds is not None:
@@ -800,7 +804,9 @@ class PersistentRateLimitState:
                             )
                         ]
                         if used:
-                            usage.append((reservation.admitted_at.isoformat(), used))
+                            usage.append(
+                                (_format_timestamp(reservation.admitted_at), used)
+                            )
                         self._cache.set(
                             usage_key,
                             usage,
@@ -963,7 +969,7 @@ class PersistentRateLimitState:
                             )
                         self._cache.set(
                             f"eve-link:rate-limit:remaining:{target}",
-                            (now.isoformat(), remaining),
+                            (_format_timestamp(now), remaining),
                             expire=window_seconds,
                         )
                     if window_seconds is not None:
@@ -980,7 +986,9 @@ class PersistentRateLimitState:
                             )
                         ]
                         if used:
-                            usage.append((reservation.admitted_at.isoformat(), used))
+                            usage.append(
+                                (_format_timestamp(reservation.admitted_at), used)
+                            )
                         self._cache.set(
                             usage_key,
                             usage,
@@ -1091,6 +1099,7 @@ class PersistentRateLimitState:
             raise RateLimitStateError("Cooldown deadline must be timezone-aware")
         key = f"eve-link:rate-limit:cooldown:{bucket}"
         deadline = deadline.astimezone(UTC)
+        deadline_instant = as_instant(deadline)
 
         def persist_cooldown() -> None:
             completed = False
@@ -1099,12 +1108,17 @@ class PersistentRateLimitState:
                 current = self._cache.get(key, missing)
                 if current is not missing:
                     existing = _validated_cooldown(current, bucket=bucket)
-                    if existing >= deadline:
+                    if existing >= deadline_instant:
                         completed = True
                 if not completed:
-                    seconds = (deadline - datetime.now(UTC)).total_seconds()
+                    seconds = (
+                        deadline_instant.timestamp(unit="nanosecond")
+                        - Instant.now().timestamp(unit="nanosecond")
+                    ) / 1_000_000_000
                     if seconds > 0:
-                        self._cache.set(key, deadline.isoformat(), expire=seconds)
+                        self._cache.set(
+                            key, _format_timestamp(deadline), expire=seconds
+                        )
                     completed = True
             if not completed:
                 raise RateLimitStateError(
@@ -1139,8 +1153,14 @@ class PersistentRateLimitState:
         if value is missing:
             return None
         deadline = _validated_cooldown(value, bucket=bucket)
-        remaining = deadline - datetime.now(UTC)
-        return remaining if remaining > timedelta(0) else None
+        remaining_ns = deadline.timestamp(unit="nanosecond") - Instant.now().timestamp(
+            unit="nanosecond"
+        )
+        return (
+            timedelta(microseconds=(remaining_ns + 999) // 1_000)
+            if remaining_ns > 0
+            else None
+        )
 
     async def close(self) -> None:
         """Close the persistent state handle."""

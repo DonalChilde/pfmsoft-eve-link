@@ -51,6 +51,28 @@ Use `--dry-run` to preview a clear. `check --fix` also requires confirmation or
 `--force`; stop all processes using the cache before repair. Schema artifacts remain
 managed by `eve-link schema`, separate from runtime response and rate-limit state.
 
+## Reset runtime state after an upgrade
+
+Existing response cache and rate-limit state can be reset for a fresh start.
+There is no automatic stored-data migration. First stop every process using the
+selected application directory. Do not mix old and new processes against its
+shared state.
+
+Clearing rate-limit state discards active reservations, usage windows, and
+cooldowns. Wait for the relevant limits to expire, or establish another safe
+restart procedure before sending requests. Then preview and confirm the reset,
+replacing `APPLICATION_DIRECTORY` with the directory you intend to use:
+
+```bash
+eve-link --application-directory APPLICATION_DIRECTORY cache clear --scope all --dry-run
+eve-link --application-directory APPLICATION_DIRECTORY cache clear --scope all
+```
+
+These commands clear runtime response and rate-limit entries, not schema
+artifacts, configuration, or credentials. Select the directory explicitly to
+avoid clearing another installation's state. See
+[CLI reference](./cli-reference.md) for directory selection.
+
 After clearing the response cache, a check of an eligible request with no matching
 entry can return a result like this:
 

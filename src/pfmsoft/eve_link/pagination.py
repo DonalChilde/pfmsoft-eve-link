@@ -1,10 +1,12 @@
 """Pagination protocols and X-Pages collection."""
 
 import asyncio
-from datetime import datetime
 from email.utils import parsedate_to_datetime
 from typing import Protocol, cast
 
+from whenever import Instant
+
+from pfmsoft.eve_link._timestamps import as_instant
 from pfmsoft.eve_link.errors import EveLinkError
 from pfmsoft.eve_link.progress import PageProgress
 from pfmsoft.eve_link.protocols import (
@@ -34,7 +36,7 @@ class _PageTransport(Protocol):
     async def send(self, request: HttpRequest) -> HttpResponse: ...
 
 
-def _page_metadata(response: HttpResponse, *, page: int) -> tuple[int, datetime]:
+def _page_metadata(response: HttpResponse, *, page: int) -> tuple[int, Instant]:
     headers = {key.lower(): value for key, value in response.headers.items()}
     raw_pages = headers.get("x-pages")
     if raw_pages is None:
@@ -62,7 +64,7 @@ def _page_metadata(response: HttpResponse, *, page: int) -> tuple[int, datetime]
         raise PaginationError(
             f"Page {page} has missing or invalid Last-Modified metadata"
         )
-    return page_count, last_modified
+    return page_count, as_instant(last_modified)
 
 
 class XPagesCollector:
@@ -194,7 +196,7 @@ class XPagesCollector:
                 page_number: int,
                 *,
                 expected_count: int = page_count,
-                expected_modified: datetime = last_modified,
+                expected_modified: Instant = last_modified,
             ) -> tuple[list[object] | None, str | None]:
                 nonlocal pages_completed
                 page = await fetch(page_number)

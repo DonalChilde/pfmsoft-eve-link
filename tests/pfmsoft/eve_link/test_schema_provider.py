@@ -255,7 +255,24 @@ def test_refresh_refetches_complete_advertised_set(tmp_path: Path) -> None:
     assert manager.load_changelog() == {"changes": []}
     checked_at = manager.compatibility_dates_checked_at()
     assert checked_at is not None
-    assert checked_at.tzinfo is not None
+    assert checked_at.format_iso().endswith("Z")
+
+
+def test_schema_cache_check_time_preserves_nanoseconds(tmp_path: Path) -> None:
+    """Reading compatibility-date freshness preserves the stored instant."""
+    cache_directory = tmp_path / "schemas"
+    cache_directory.mkdir()
+    (cache_directory / "compatibility_dates.json").write_text(
+        '{"compatibility_dates":["2026-11-19"],'
+        '"timestamp":"2026-12-01T02:00:00.123456789+02:00"}',
+        encoding="utf-8",
+    )
+    manager = SchemaCacheManager(cache_directory=cache_directory)
+
+    checked_at = manager.compatibility_dates_checked_at()
+
+    assert checked_at is not None
+    assert checked_at.format_iso() == "2026-12-01T00:00:00.123456789Z"
 
 
 def test_older_concurrent_refresh_cannot_replace_newer_publication(

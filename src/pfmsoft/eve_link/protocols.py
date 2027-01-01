@@ -7,6 +7,7 @@ from typing import Protocol, runtime_checkable
 
 import msgspec
 
+from pfmsoft.eve_link._timestamps import as_instant
 from pfmsoft.eve_link.progress import PageProgress
 
 
@@ -29,19 +30,35 @@ class HttpRequest(msgspec.Struct, kw_only=True, frozen=True):
 
 
 class HttpResponse(msgspec.Struct, kw_only=True, frozen=True):
-    """One normalized HTTP response returned by a transport."""
+    """One normalized HTTP response returned by a transport.
+
+    Timestamp fields are ISO strings with offsets. Leave the receipt time as
+    `None` for eve-link to record it.
+    """
 
     status: int
     data: object
     headers: dict[str, str] = msgspec.field(default_factory=_empty_headers)
-    received_at: object | None = None
+    received_at: str | None = None
     cache_status: str = "miss"
     page_count: int | None = None
-    retry_after: object | None = None
-    error_limit_reset: object | None = None
-    monolith_retry_after: object | None = None
+    retry_after: str | None = None
+    error_limit_reset: str | None = None
+    monolith_retry_after: str | None = None
     monolith_label: str | None = None
     http_elapsed: timedelta | None = None
+
+    def __post_init__(self) -> None:
+        """Normalize supplied timestamps to UTC."""
+        for field in (
+            "received_at",
+            "retry_after",
+            "error_limit_reset",
+            "monolith_retry_after",
+        ):
+            value = getattr(self, field)
+            if value is not None:
+                msgspec.structs.force_setattr(self, field, as_instant(value).format_iso())
 
 
 @runtime_checkable

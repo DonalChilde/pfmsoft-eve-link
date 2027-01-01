@@ -41,10 +41,11 @@ under `dev/tmp` is ignored temporary output, not a maintained fixture.
 
 ## Status and Decisions
 
-**Current status:** Implementation in progress. The request-builder baseline
-passed, and the #61 date-selection and #62 success-status fixes are implemented
-and tested locally. Issue #63 and the generator remain pending. The initial response
-support and ownership of shared validation types are approved.
+**Current status:** Paused during the #63 timestamp refactor. The #61
+date-selection and #62 success-status fixes are committed locally. The #63
+worktree is incomplete and has a known rate-limit regression; do not use it for
+live requests. The generator remains pending. The initial response support and
+ownership of shared validation types are approved.
 
 - **Dependency:** Issue #61 tracks a runtime compatibility-date mismatch. Its
   fix must be verified before claiming end-to-end date pinning.
@@ -1006,12 +1007,57 @@ test files passed 216 tests. The #62 model and facade test files passed 245
 tests. The full suite passed 1,055 tests after those changes. These checks did
 not sync dependencies.
 
-The #63 inventory identified timestamp boundaries in result models, transport
-responses, HTTP cache entries, cache-policy calculations, and persistent
-rate-limit reservations and cooldowns. The default factory stores HTTP cache
-and rate-limit state under the selected application directory, in `http_cache`
-and `rate_limit`. The selected directory can vary by configuration. The
-timestamp implementation and its isolated tests remain pending.
+### Paused implementation checkpoint: 2027-01-01
+
+The #61 and #62 changes are in local commit `f183cf0`. The #63 changes are
+uncommitted and incomplete. The new
+`src/pfmsoft/eve_link/_timestamps.py` file is untracked and must be included
+if the worktree is saved in a work-in-progress commit.
+
+Work in progress:
+
+- Success and cache-status models use UTC ISO strings, and HTTP cache
+  calculations and cache entries preserve receipt-time precision.
+- Transport receipt times, pagination metadata, schema check times, and parts
+  of persistent rate-limit timestamp handling use `Instant` or canonical ISO
+  strings. Focused tests cover these changes, including CLI archive output.
+- The latest unfinished change also normalizes the transport response's
+  `retry_after`, `error_limit_reset`, and `monolith_retry_after` fields to ISO
+  strings. Its consumers and backend contracts have not yet been reconciled.
+- Related API, caching, reset, and changelog documentation is drafted but must
+  be checked against the finished implementation.
+
+**Known blocker:** `EveLink._persist_response_cooldown()` can pass an ISO string
+to `PersistentRateLimitState.set_cooldown()`, which currently requires an aware
+`datetime`. The isolated shared-state 420 test sends a second request instead
+of honoring the first response's cooldown. Do not send live requests with this
+editable worktree until the integration is fixed and verified.
+
+The full suite passed 1,071 tests before the latest pagination and transport
+cooldown changes; that result does not validate the current worktree. At the
+pause point:
+
+- `uv run --no-sync pytest -q tests/pfmsoft/eve_link/test_rewrite_api.py -k 420_reset_blocks_other_routes_in_shared_state --tb=short`
+  fails: the second request is sent.
+- The focused fake-backend cooldown test also fails because it receives a
+  string instead of the expected `datetime`.
+- Ruff reports an unused `ceil` import in `http.py` and formatting changes
+  needed in `protocols.py` and `test_http_backends.py`.
+
+On resumption, define and implement one consistent timestamp contract for
+transport cooldown metadata, the facade, built-in and custom rate-limit
+backends, and error reporting. Preserve cooldown precision and fail closed.
+Update dependent tests and documentation, rerun focused rate-limit and
+transport tests, then run the full suite and relevant Ruff and Pylance checks.
+Do not treat #63 as complete until these checks pass. The documentation build
+was not run because its normal output directories already exist.
+
+The project `.venv` is editable and loads this checkout. With the current
+shell settings and no explicit directory argument, the selected application
+directory resolves to `dev/app-dir`; the runtime stores are its `http_cache`
+and `rate_limit` directories, and schemas are in `schema_cache`. Other flags,
+environments, or processes may select different locations. No installation,
+data reset, issue closure, or live request was performed.
 
 1. **Establish the baseline (completed).** Review the existing builder and reusable tests
    (stage 1). Confirm the active development installation and project environment
