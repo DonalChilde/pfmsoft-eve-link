@@ -515,7 +515,7 @@ def test_rate_limit_cooldown_survives_reservation_release_failure(
     """A received 429 still establishes cooldown if reservation cleanup fails."""
 
     async def scenario() -> None:
-        deadline = datetime.now(UTC) + timedelta(seconds=60)
+        deadline = (datetime.now(UTC) + timedelta(seconds=60)).isoformat()
 
         class LimitedTransport(_FakeTransport):
             async def send(self, request: HttpRequest) -> HttpResponse:
@@ -558,7 +558,9 @@ def test_rate_limit_cooldown_survives_reservation_release_failure(
         assert len(transport.requests) == 1
         assert isinstance(results[0].result, EsiFailure)
         assert results[0].result.error.http_status == 429
-        assert rate_limit.cooldowns == [("esi:public:GetStatus", deadline)]
+        assert rate_limit.cooldowns == [
+            ("esi:public:GetStatus", Instant.parse_iso(deadline).format_iso())
+        ]
 
     asyncio.run(scenario())
 
@@ -569,7 +571,7 @@ def test_malformed_rate_limited_response_still_persists_cooldown(
     """A 429 remains rate-limited even when its response body cannot be decoded."""
 
     async def scenario() -> None:
-        deadline = datetime.now(UTC) + timedelta(seconds=60)
+        deadline = Instant.now().add(seconds=60)
 
         class InvalidBodyTransport(_FakeTransport):
             async def send(self, request: HttpRequest) -> HttpResponse:
@@ -600,7 +602,7 @@ def test_malformed_rate_limited_response_still_persists_cooldown(
         assert isinstance(results[0].result, EsiFailure)
         assert results[0].result.error.code == "rate_limit_error"
         assert results[0].result.error.http_status == 429
-        assert rate_limit.cooldowns == [("esi:public:GetStatus", deadline)]
+        assert rate_limit.cooldowns == [("esi:public:GetStatus", deadline.format_iso())]
 
     asyncio.run(scenario())
 
@@ -609,7 +611,7 @@ def test_authenticated_malformed_429_uses_authenticated_cooldown_bucket(
     tmp_path: Path,
 ) -> None:
     """Decode failures retain the resolved protected request identity."""
-    deadline = datetime.now(UTC) + timedelta(seconds=60)
+    deadline = Instant.now().add(seconds=60)
 
     async def scenario() -> None:
         class InvalidBodyTransport(_FakeTransport):
@@ -650,7 +652,7 @@ def test_authenticated_malformed_429_uses_authenticated_cooldown_bucket(
         assert rate_limit.cooldowns == [
             (
                 "esi:credential:credential:eve-link:character:90000001:GetStatus",
-                deadline,
+                deadline.format_iso(),
             )
         ]
 
@@ -659,7 +661,7 @@ def test_authenticated_malformed_429_uses_authenticated_cooldown_bucket(
 
 def test_generic_authenticated_429_preserves_character_bucket(tmp_path: Path) -> None:
     """Generic auth backends do not collapse character rate state into public."""
-    deadline = datetime.now(UTC) + timedelta(seconds=60)
+    deadline = Instant.now().add(seconds=60).format_iso()
 
     async def scenario() -> None:
         class GenericAuth:
@@ -751,7 +753,7 @@ def test_monolith_520_never_retries_and_persists_cooldown(tmp_path: Path) -> Non
     """Recognized Monolith throttling is not handled as an ordinary 5xx."""
 
     async def scenario() -> None:
-        deadline = datetime.now(UTC) + timedelta(seconds=30)
+        deadline = Instant.now().add(seconds=30).format_iso()
 
         class LimitedTransport(_FakeTransport):
             async def send(self, request: HttpRequest) -> HttpResponse:
@@ -824,8 +826,8 @@ def test_429_without_retry_after_uses_one_minute_fallback(tmp_path: Path) -> Non
         assert len(rate_limit.cooldowns) == 1
         bucket, deadline = rate_limit.cooldowns[0]
         assert bucket == "esi:public:GetStatus"
-        assert isinstance(deadline, datetime)
-        assert deadline > datetime.now(UTC)
+        assert isinstance(deadline, str)
+        assert Instant.parse_iso(deadline) > Instant.now()
 
     asyncio.run(scenario())
 
@@ -883,7 +885,7 @@ def test_first_429_result_has_warning_and_repeated_counts_aggregate(
                         group_header: "market",
                         "X-Ratelimit-Remaining": "0",
                     },
-                    retry_after=datetime.now(UTC) + timedelta(seconds=30),
+                    retry_after=(datetime.now(UTC) + timedelta(seconds=30)).isoformat(),
                 )
 
         eve_link = EveLink(
@@ -921,7 +923,7 @@ def test_run_429_sets_retry_cooldown(tmp_path: Path) -> None:
         class RateLimitedTransport(_FakeTransport):
             async def send(self, request: HttpRequest) -> HttpResponse:
                 self.requests.append(request)
-                deadline = datetime.now(UTC) + timedelta(seconds=30)
+                deadline = Instant.now().add(seconds=30).format_iso()
                 return HttpResponse(
                     status=429,
                     data=None,
@@ -963,7 +965,7 @@ def test_429_applies_cooldown_to_learned_group_and_route(tmp_path: Path) -> None
     """A valid group observation cannot leave either known scope unpaused."""
 
     async def scenario() -> None:
-        deadline = datetime.now(UTC) + timedelta(seconds=30)
+        deadline = Instant.now().add(seconds=30).format_iso()
 
         class LimitedTransport(_FakeTransport):
             async def send(self, request: HttpRequest) -> HttpResponse:
@@ -1015,7 +1017,7 @@ def test_run_420_requires_error_limit_reset(tmp_path: Path) -> None:
                     status=420,
                     data=None,
                     headers={},
-                    retry_after=datetime.now(UTC) + timedelta(seconds=30),
+                    retry_after=(datetime.now(UTC) + timedelta(seconds=30)).isoformat(),
                 )
 
         eve_link = EveLink(
@@ -1053,7 +1055,9 @@ def test_420_reset_blocks_other_routes_in_shared_state(tmp_path: Path) -> None:
                 return HttpResponse(
                     status=420,
                     data=None,
-                    error_limit_reset=datetime.now(UTC) + timedelta(seconds=30),
+                    error_limit_reset=(
+                        datetime.now(UTC) + timedelta(seconds=30)
+                    ).isoformat(),
                 )
 
         transport = LimitedTransport()
@@ -1076,7 +1080,7 @@ def test_420_reset_blocks_other_routes_in_shared_state(tmp_path: Path) -> None:
             item async for item in second.run(EsiRequest(operation_id="two")).results()
         ]
 
-        assert len(transport.requests) == 1
+        assert len(transport.requests) == 1, first_results
         assert isinstance(first_results[0].result, EsiFailure)
         assert first_results[0].result.error.http_status == 420
         assert isinstance(second_results[0].result, EsiFailure)
@@ -1133,7 +1137,7 @@ def test_job_progress_aggregates_429_and_420(tmp_path: Path) -> None:
             async def send(self, request: HttpRequest) -> HttpResponse:
                 self.requests.append(request)
                 status = next(self.statuses)
-                deadline = datetime.now(UTC) + timedelta(seconds=10)
+                deadline = Instant.now().add(seconds=10).format_iso()
                 return HttpResponse(
                     status=status,
                     data=None,

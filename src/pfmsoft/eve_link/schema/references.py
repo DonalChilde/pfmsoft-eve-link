@@ -59,6 +59,17 @@ def _pointer_target(
     return current
 
 
+def resolve_reference_target(
+    root: object, *, reference: str, reject_schema_scopes: bool = False
+) -> object:
+    """Resolve one local JSON pointer without following a target reference."""
+    return _pointer_target(
+        root,
+        reference,
+        reject_schema_scopes=reject_schema_scopes,
+    )
+
+
 def resolve_reference_object(
     root: object, *, value: object, reject_schema_scopes: bool = False
 ) -> dict[str, object]:
@@ -87,6 +98,8 @@ def resolve_reference_object(
         if reference in seen:
             raise SchemaReferenceError("Cyclic schema reference chain")
         seen.add(reference)
-        current = _pointer_target(
-            root, reference, reject_schema_scopes=reject_schema_scopes
+        current = resolve_reference_target(
+            root,
+            reference=reference,
+            reject_schema_scopes=reject_schema_scopes,
         )

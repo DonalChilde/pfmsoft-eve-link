@@ -31,4 +31,9 @@ their original receipt time on a cache hit.
 
 ## Shared rate limits
 
+Custom `RateLimitBackend` implementations must accept an aware `datetime`, a
+`whenever.Instant`, or an offset ISO 8601 string for cooldown deadlines.
+Transport responses can provide deadlines as strings. The built-in backend
+normalizes them to UTC ISO strings before persistence.
+
 ::: pfmsoft.eve_link.RateLimitBackend

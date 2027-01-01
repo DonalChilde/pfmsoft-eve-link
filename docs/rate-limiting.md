@@ -29,6 +29,8 @@ The built-in persistent rate-limit and response-cache backends use local disk.
 The Python API can use other protocol-compatible backends. Processes coordinate
 only when they share compatible persistent rate-limit state; coordination does
 not extend to other machines or incompatible diskcache-oxide storage formats.
+Custom rate-limit backends must accept cooldown deadlines as aware `datetime`
+values, `whenever.Instant` values, or offset ISO 8601 strings.
 
 Scheduler concurrency and pacing are configured in the `[scheduler]` section of
 `config.toml` with `max_in_flight` and `starts_per_minute`. These are local

@@ -3,7 +3,7 @@
 import math
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import cast
 
@@ -34,10 +34,16 @@ class RateLimitOperationError(RateLimitStateError):
 class RateLimitCapacityError(RateLimitStateError):
     """Report temporary bucket exhaustion with its next known opportunity."""
 
-    def __init__(self, message: str, *, available_at: datetime) -> None:
+    def __init__(self, message: str, *, available_at: object) -> None:
         """Retain the earliest UTC deadline that may release capacity."""
         super().__init__(message)
-        self.available_at = available_at
+        try:
+            available_at_instant = as_instant(available_at)
+        except (TypeError, ValueError) as error:
+            raise RateLimitStateError(
+                "Rate-limit availability deadline must identify an instant"
+            ) from error
+        self.available_at: Instant = available_at_instant
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -47,11 +53,11 @@ class RateLimitReservation:
     reservation_id: str
     bucket: str
     cost: int
-    admitted_at: datetime
-    deadline: datetime
+    admitted_at: Instant
+    deadline: Instant
 
 
-def _format_timestamp(value: datetime) -> str:
+def _format_timestamp(value: object) -> str:
     return as_instant(value).format_iso()
 
 
@@ -76,10 +82,6 @@ def _validated_instant(value: object, *, label: str) -> Instant:
         raise RateLimitStateError(f"Invalid {label}") from error
 
 
-def _validated_datetime(value: object, *, label: str) -> datetime:
-    return _validated_instant(value, label=label).to_stdlib()
-
-
 def _validated_ledger(value: object, *, bucket: str) -> dict[str, tuple[str, int]]:
     if not isinstance(value, dict):
         raise RateLimitStateError(f"Invalid reservation ledger for '{bucket}'")
@@ -102,7 +104,7 @@ def _validated_ledger(value: object, *, bucket: str) -> dict[str, tuple[str, int
             cost = record_items[1]
         else:
             raise RateLimitStateError(f"Invalid reservation ledger for '{bucket}'")
-        _validated_datetime(deadline, label=f"reservation ledger for '{bucket}'")
+        _validated_instant(deadline, label=f"reservation ledger for '{bucket}'")
         reservations[key] = (deadline, cost)
     return reservations
 
@@ -124,7 +126,7 @@ def _validated_usage(value: object, *, bucket: str) -> list[tuple[str, int]]:
             raise RateLimitStateError(f"Invalid usage ledger for '{bucket}'")
         timestamp = item_values[0]
         cost = item_values[1]
-        _validated_datetime(timestamp, label=f"usage ledger for '{bucket}'")
+        _validated_instant(timestamp, label=f"usage ledger for '{bucket}'")
         usage.append((timestamp, cost))
     return usage
 
@@ -167,7 +169,7 @@ def _validated_policy(value: object, *, bucket: str) -> tuple[int, float]:
     )
 
 
-def _validated_remaining(value: object, *, bucket: str) -> tuple[datetime, int]:
+def _validated_remaining(value: object, *, bucket: str) -> tuple[Instant, int]:
     if not isinstance(value, (list, tuple)):
         raise RateLimitStateError(f"Invalid remaining observation for '{bucket}'")
     values = cast(list[object] | tuple[object, ...], value)
@@ -178,7 +180,7 @@ def _validated_remaining(value: object, *, bucket: str) -> tuple[datetime, int]:
         or values[1] < 0
     ):
         raise RateLimitStateError(f"Invalid remaining observation for '{bucket}'")
-    observed_at = _validated_datetime(
+    observed_at = _validated_instant(
         values[0], label=f"remaining observation for '{bucket}'"
     )
     return observed_at, values[1]
@@ -239,8 +241,10 @@ class PersistentRateLimitState:
             raise RateLimitStateError("Attempt timeout is out of range") from error
         if attempt_timeout <= timedelta(0):
             raise RateLimitStateError("Attempt timeout is too short to represent")
-        if attempt_timeout > datetime.max.replace(tzinfo=UTC) - datetime.now(UTC):
-            raise RateLimitStateError("Attempt timeout is out of range")
+        try:
+            Instant.now().add(seconds=attempt_timeout.total_seconds())
+        except (OverflowError, ValueError) as error:
+            raise RateLimitStateError("Attempt timeout is out of range") from error
         path = Path(directory)
         path.mkdir(parents=True, exist_ok=True)
         self._attempt_timeout = attempt_timeout
@@ -332,20 +336,23 @@ class PersistentRateLimitState:
             policy_key = f"eve-link:rate-limit:policy:{bucket}"
             usage_key = f"eve-link:rate-limit:usage:{bucket}"
             remaining_key = f"eve-link:rate-limit:remaining:{bucket}"
-            deadline: datetime | None = None
+            deadline: Instant | None = None
             with self._cache.transact():
-                now = datetime.now(UTC)
+                now = Instant.now()
                 missing = object()
                 for cooldown_bucket in (GLOBAL_ERROR_LIMIT_BUCKET, bucket):
                     cooldown_key = f"eve-link:rate-limit:cooldown:{cooldown_bucket}"
                     value = self._cache.get(cooldown_key, missing)
-                    if value is not missing and _validated_cooldown(
-                        value, bucket=cooldown_bucket
-                    ) > as_instant(now):
+                    if (
+                        value is not missing
+                        and _validated_cooldown(value, bucket=cooldown_bucket) > now
+                    ):
                         raise RateLimitStateError(
                             f"Rate-limit cooldown active for '{cooldown_bucket}'"
                         )
-                candidate_deadline = now + self._attempt_timeout
+                candidate_deadline = now.add(
+                    seconds=self._attempt_timeout.total_seconds()
+                )
                 policy_value = self._cache.get(policy_key, None)
                 policy = (
                     None
@@ -358,7 +365,7 @@ class PersistentRateLimitState:
                 reservations = {
                     key: value
                     for key, value in reservations.items()
-                    if _validated_datetime(
+                    if _validated_instant(
                         value[0], label=f"reservation ledger for '{bucket}'"
                     )
                     > now
@@ -370,10 +377,9 @@ class PersistentRateLimitState:
                         item
                         for item in usage
                         if (
-                            _validated_datetime(
+                            _validated_instant(
                                 item[0], label=f"usage ledger for '{bucket}'"
-                            )
-                            + timedelta(seconds=window_seconds)
+                            ).add(seconds=window_seconds)
                             > now
                         )
                     ]
@@ -396,14 +402,14 @@ class PersistentRateLimitState:
                     observation_since = None
                     if observation is not None:
                         observation_since, remaining = observation
-                        if observation_since + timedelta(seconds=window_seconds) <= now:
+                        if observation_since.add(seconds=window_seconds) <= now:
                             observation = None
                             self._cache.delete(remaining_key)
                         else:
                             later_usage = sum(
                                 item[1]
                                 for item in usage
-                                if _validated_datetime(
+                                if _validated_instant(
                                     item[0],
                                     label=f"usage ledger for '{bucket}'",
                                 )
@@ -417,14 +423,13 @@ class PersistentRateLimitState:
                             )
                     if consumed + cost > usable or cost > observation_limit:
                         candidates = [
-                            _validated_datetime(
+                            _validated_instant(
                                 item[0], label=f"usage ledger for '{bucket}'"
-                            )
-                            + timedelta(seconds=window_seconds)
+                            ).add(seconds=window_seconds)
                             for item in usage
                         ]
                         candidates.extend(
-                            _validated_datetime(
+                            _validated_instant(
                                 item[0],
                                 label=f"reservation ledger for '{bucket}'",
                             )
@@ -432,17 +437,15 @@ class PersistentRateLimitState:
                         )
                         if observation_since is not None and observation is not None:
                             candidates.append(
-                                observation_since + timedelta(seconds=window_seconds)
+                                observation_since.add(seconds=window_seconds)
                             )
                         available_at = min(candidates) if candidates else now
                         raise RateLimitCapacityError(
                             f"Rate-limit capacity unavailable for '{bucket}'",
                             available_at=max(now, available_at),
                         )
-                    retained_deadline = (
-                        candidate_deadline
-                        + timedelta(seconds=window_seconds)
-                        + timedelta(seconds=5)
+                    retained_deadline = candidate_deadline.add(
+                        seconds=window_seconds + 5
                     )
                 else:
                     retained_deadline = candidate_deadline
@@ -484,7 +487,9 @@ class PersistentRateLimitState:
                 reservation_id=reservation_id,
                 bucket=bucket,
                 cost=cost,
-                admitted_at=deadline - self._attempt_timeout,
+                admitted_at=deadline.subtract(
+                    seconds=self._attempt_timeout.total_seconds()
+                ),
                 deadline=deadline,
             )
 
@@ -514,16 +519,22 @@ class PersistentRateLimitState:
 
         def reserve_sync() -> tuple[RateLimitReservation, ...]:
             with self._cache.transact():
-                now = datetime.now(UTC)
-                candidate_deadline = now + self._attempt_timeout
+                now = Instant.now()
+                candidate_deadline = now.add(
+                    seconds=self._attempt_timeout.total_seconds()
+                )
                 missing = object()
                 global_value = self._cache.get(
                     f"eve-link:rate-limit:cooldown:{GLOBAL_ERROR_LIMIT_BUCKET}",
                     missing,
                 )
-                if global_value is not missing and _validated_cooldown(
-                    global_value, bucket=GLOBAL_ERROR_LIMIT_BUCKET
-                ) > as_instant(now):
+                if (
+                    global_value is not missing
+                    and _validated_cooldown(
+                        global_value, bucket=GLOBAL_ERROR_LIMIT_BUCKET
+                    )
+                    > now
+                ):
                     raise RateLimitStateError(
                         f"Rate-limit cooldown active for '{GLOBAL_ERROR_LIMIT_BUCKET}'"
                     )
@@ -532,9 +543,10 @@ class PersistentRateLimitState:
                     cooldown_value = self._cache.get(
                         f"eve-link:rate-limit:cooldown:{bucket}", missing
                     )
-                    if cooldown_value is not missing and _validated_cooldown(
-                        cooldown_value, bucket=bucket
-                    ) > as_instant(now):
+                    if (
+                        cooldown_value is not missing
+                        and _validated_cooldown(cooldown_value, bucket=bucket) > now
+                    ):
                         raise RateLimitStateError(
                             f"Rate-limit cooldown active for '{bucket}'"
                         )
@@ -552,7 +564,7 @@ class PersistentRateLimitState:
                         for key, value in _validated_ledger(
                             self._cache.get(ledger_key, {}), bucket=bucket
                         ).items()
-                        if _validated_datetime(
+                        if _validated_instant(
                             value[0], label=f"reservation ledger for '{bucket}'"
                         )
                         > now
@@ -567,10 +579,9 @@ class PersistentRateLimitState:
                         usage = [
                             item
                             for item in usage
-                            if _validated_datetime(
+                            if _validated_instant(
                                 item[0], label=f"usage ledger for '{bucket}'"
-                            )
-                            + timedelta(seconds=window_seconds)
+                            ).add(seconds=window_seconds)
                             > now
                         ]
                         usable = math.floor(max_tokens * 0.95)
@@ -590,7 +601,7 @@ class PersistentRateLimitState:
                             observed_at, remaining = _validated_remaining(
                                 observation, bucket=bucket
                             )
-                            if observed_at + timedelta(seconds=window_seconds) <= now:
+                            if observed_at.add(seconds=window_seconds) <= now:
                                 self._cache.delete(
                                     f"eve-link:rate-limit:remaining:{bucket}"
                                 )
@@ -601,7 +612,7 @@ class PersistentRateLimitState:
                                     - sum(
                                         item[1]
                                         for item in usage
-                                        if _validated_datetime(
+                                        if _validated_instant(
                                             item[0],
                                             label=f"usage ledger for '{bucket}'",
                                         )
@@ -612,15 +623,14 @@ class PersistentRateLimitState:
                         if consumed + cost > usable or cost > observation_limit:
                             available = min(
                                 [
-                                    _validated_datetime(
+                                    _validated_instant(
                                         item[0],
                                         label=f"usage ledger for '{bucket}'",
-                                    )
-                                    + timedelta(seconds=window_seconds)
+                                    ).add(seconds=window_seconds)
                                     for item in usage
                                 ]
                                 + [
-                                    _validated_datetime(
+                                    _validated_instant(
                                         item[0],
                                         label=f"reservation ledger for '{bucket}'",
                                     )
@@ -632,7 +642,7 @@ class PersistentRateLimitState:
                                 f"Rate-limit capacity unavailable for '{bucket}'",
                                 available_at=max(now, available),
                             )
-                        retained_deadline = candidate_deadline + timedelta(
+                        retained_deadline = candidate_deadline.add(
                             seconds=window_seconds + 5
                         )
                     reservation_id = str(uuid.uuid4())
@@ -728,11 +738,11 @@ class PersistentRateLimitState:
                 present = typed_reservation.reservation_id in ledger
                 if present:
                     del ledger[typed_reservation.reservation_id]
-                    now = datetime.now(UTC)
+                    now = Instant.now()
                     live = {
                         key: value
                         for key, value in ledger.items()
-                        if _validated_datetime(
+                        if _validated_instant(
                             value[0],
                             label=(
                                 f"reservation ledger for '{typed_reservation.bucket}'"
@@ -795,11 +805,10 @@ class PersistentRateLimitState:
                             item
                             for item in usage
                             if (
-                                _validated_datetime(
+                                _validated_instant(
                                     item[0],
                                     label=f"usage ledger for '{target}'",
-                                )
-                                + timedelta(seconds=window_seconds)
+                                ).add(seconds=window_seconds)
                                 > now
                             )
                         ]
@@ -911,11 +920,11 @@ class PersistentRateLimitState:
                             "Rate-limit reservation was missing during release"
                         )
                     del ledger[reservation.reservation_id]
-                    now = datetime.now(UTC)
+                    now = Instant.now()
                     live = {
                         key: value
                         for key, value in ledger.items()
-                        if _validated_datetime(
+                        if _validated_instant(
                             value[0],
                             label=f"reservation ledger for '{reservation.bucket}'",
                         )
@@ -977,11 +986,10 @@ class PersistentRateLimitState:
                             item
                             for item in usage
                             if (
-                                _validated_datetime(
+                                _validated_instant(
                                     item[0],
                                     label=f"usage ledger for '{target}'",
-                                )
-                                + timedelta(seconds=window_seconds)
+                                ).add(seconds=window_seconds)
                                 > now
                             )
                         ]
@@ -1094,12 +1102,16 @@ class PersistentRateLimitState:
         bucket: str,
         deadline: object,
     ) -> None:
-        """Persist a UTC cooldown deadline."""
-        if not isinstance(deadline, datetime) or deadline.utcoffset() is None:
-            raise RateLimitStateError("Cooldown deadline must be timezone-aware")
+        """Persist a timezone-aware deadline as a canonical UTC ISO string."""
+        try:
+            deadline_instant = as_instant(deadline)
+        except (TypeError, ValueError) as error:
+            raise RateLimitStateError(
+                "Cooldown deadline must be an aware datetime, Instant, or "
+                "offset ISO 8601 string"
+            ) from error
         key = f"eve-link:rate-limit:cooldown:{bucket}"
-        deadline = deadline.astimezone(UTC)
-        deadline_instant = as_instant(deadline)
+        deadline_string = deadline_instant.format_iso()
 
         def persist_cooldown() -> None:
             completed = False
@@ -1116,9 +1128,7 @@ class PersistentRateLimitState:
                         - Instant.now().timestamp(unit="nanosecond")
                     ) / 1_000_000_000
                     if seconds > 0:
-                        self._cache.set(
-                            key, _format_timestamp(deadline), expire=seconds
-                        )
+                        self._cache.set(key, deadline_string, expire=seconds)
                     completed = True
             if not completed:
                 raise RateLimitStateError(

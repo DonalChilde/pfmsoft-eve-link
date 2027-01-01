@@ -41,11 +41,19 @@ under `dev/tmp` is ignored temporary output, not a maintained fixture.
 
 ## Status and Decisions
 
-**Current status:** Paused during the #63 timestamp refactor. The #61
-date-selection and #62 success-status fixes are committed locally. The #63
-worktree is incomplete and has a known rate-limit regression; do not use it for
-live requests. The generator remains pending. The initial response support and
-ownership of shared validation types are approved.
+**Current status:** The #63 timestamp refactor passed full-suite, Ruff, and
+Pylance checks, and the user-action reset checkpoint is confirmed complete.
+Stage 2 has added safe response-schema analysis and metadata. Stage 4 model
+generation is complete locally. Stage 5 shared validation and tag-grouped
+validator generation are implemented locally and pass focused tests. The
+generated package smoke test compiles and imports all 208 response models and
+208 validators from the cached `2026-11-19` schema. The full project suite has
+passed with 1,107 tests. Full integration into the unified generator remains;
+rerun the suite after that integration. The user-approved exceptions for
+`GetCorporationsProjectsDetail` and `GetFreelanceJobsDetail` remain narrowly
+guarded; other unsupported schemas still fail closed. Issues #61 and #62 are
+committed locally. The initial response support and ownership of shared
+validation types are approved.
 
 - **Dependency:** Issue #61 tracks a runtime compatibility-date mismatch. Its
   fix must be verified before claiming end-to-end date pinning.
@@ -120,6 +128,13 @@ ownership of shared validation types are approved.
 - **Approved:** For the known `2026-11-19` freelance parameters schema, validate
   only the parameter map and object shapes. Document that the objects' contents
   and their `oneOf` variants are not validated.
+- **Approved:** For `GetCorporationsProjectsDetail` in the known `2026-11-19`
+  schema, represent only
+  `configuration.oneOf[16].unknown.data` as `object`. Preserve its decoded JSON
+  value without validating its inner shape. Verify that the schema still has
+  the approved description/examples-only shape at the exact path; otherwise
+  fail generation. Document this limited guarantee. Other unsupported shapes
+  continue to fail generation.
 - **Approved:** Enforce `uniqueItems` using JSON value equality while retaining
   arrays as ordered lists. Include this constraint when checking `oneOf` branches.
 - **Approved:** Treat response `format` values as type annotations initially;
@@ -736,6 +751,18 @@ Document the reduced guarantee in the generated package and the affected
 validator, as well as in maintained usage documentation. Continue normal
 validation of all other response fields and retain the original `EsiSuccess`.
 
+#### Corporation Project Data Exception
+
+For `GetCorporationsProjectsDetail` in the known `2026-11-19` schema, the
+`configuration.oneOf[16].unknown.data` schema declares only `description` and
+`examples`. Represent that field as `object`, preserving its decoded JSON value
+without validating its inner shape. Apply the exception only when the operation,
+compatibility date, exact schema path, and annotation-only shape match. If the
+schema changes, fail generation rather than broadening the exception. Other
+fields and `oneOf` branches retain normal validation. Document the reduced
+guarantee in the generated model and validator and in maintained usage
+documentation. The original `EsiSuccess` body remains available separately.
+
 Use these approved representations for schema-defined additional properties:
 
 - If the object is map-only, use a typed dictionary such as
@@ -1007,7 +1034,7 @@ test files passed 216 tests. The #62 model and facade test files passed 245
 tests. The full suite passed 1,055 tests after those changes. These checks did
 not sync dependencies.
 
-### Paused implementation checkpoint: 2027-01-01
+### Historical pause checkpoint: 2027-01-01
 
 The #61 and #62 changes are in local commit `f183cf0`. The #63 changes are
 uncommitted and incomplete. The new
@@ -1052,12 +1079,74 @@ transport tests, then run the full suite and relevant Ruff and Pylance checks.
 Do not treat #63 as complete until these checks pass. The documentation build
 was not run because its normal output directories already exist.
 
-The project `.venv` is editable and loads this checkout. With the current
-shell settings and no explicit directory argument, the selected application
+At the historical pause, the project `.venv` was editable and loaded this checkout.
+With the shell settings and no explicit directory argument, the selected application
 directory resolves to `dev/app-dir`; the runtime stores are its `http_cache`
 and `rate_limit` directories, and schemas are in `schema_cache`. Other flags,
 environments, or processes may select different locations. No installation,
 data reset, issue closure, or live request was performed.
+
+### Resumed implementation checkpoint: 2027-01-01
+
+Resolved the cooldown integration mismatch. `HttpResponse` exposes cooldown
+deadlines as UTC ISO strings, and the `RateLimitBackend.set_cooldown` contract
+accepts aware `datetime`, `whenever.Instant`, or offset ISO 8601 strings. The
+built-in backend validates these inputs and persists canonical UTC ISO strings.
+Rate-limit reservations, capacity deadlines, persisted-ledger comparisons,
+transport retry deadlines, and HTTP date parsing now use `Instant` where
+appropriate. `RateLimitReservation` timestamps and
+`RateLimitCapacityError.available_at` are also `Instant` values. The historical
+HTTP-date parser remains in place for legacy HTTP date forms.
+
+Validation completed:
+
+- The focused rate-limit, HTTP transport, API, pagination, schema-provider,
+  and CLI adapter suites passed: 480 tests.
+- The full suite passed: 1,071 tests.
+- Ruff check and format checks passed for all changed Python files.
+- Pylance reported no errors in the changed Python files.
+- Shared-state 420 and fake-backend cooldown regressions are covered by the
+  passing focused suite.
+
+No install, data reset, issue closure, or live request was performed. The
+implementation is ready for the user-action checkpoint in step 5 below. Recheck
+the selected application and data paths before any later reset; do not clear
+shared rate-limit state or mix old and new processes without the user's
+confirmation.
+
+### Fresh environment and Stage 2 checkpoint: 2027-01-01
+
+The user confirmed the development-install replacement and runtime reset. The
+selected environment is the project `.venv` with Python 3.15. Package metadata
+reports version `0.5.1` and an editable install from this checkout; the imported
+module loads from `src/pfmsoft/eve_link`. `eve-link --version` reports `0.5.1`.
+The resolved application directory is `dev/app-dir`; `http_cache` and
+`rate_limit` are absent. The schema cache remains and contains the pinned
+`2026-11-19` schema with its recorded receipt timestamp
+`2027-01-01T15:59:23.215579821Z`. No live request was made.
+
+Stage 2 is complete locally. The internal codegen schema analyzer resolves
+supported local schema references, preserves supported reference annotations
+and provenance, rejects unsupported or cyclic references, extracts
+status-specific response metadata and object fields, groups deterministic
+operation response names, and records unsupported or skipped schemas. Analysis
+of the cached pinned schema produced 210 status-specific responses, 208
+operation-level response candidates, and no diagnostics. The focused codegen
+and schema-reference tests passed: 61 tests. Ruff and Pylance checks passed.
+
+Stage 4 response model generation is now in progress. The current code changes
+remain uncommitted; do not treat this checkpoint as a commit.
+
+The model renderer creates deterministic tag modules with strict, frozen
+`msgspec.Struct` classes, typed map-only models, optional-field
+`msgspec.UNSET`, nullable types, enums, nested models, aliases, arrays, and
+bodyless status unions. It implements the approved, guarded `object` exception
+for `GetCorporationsProjectsDetail.configuration.oneOf[16].unknown.data`.
+Focused codegen tests pass (19). The pinned schema generated 40 model files
+across 39 tag modules for all 208 operation candidates; each generated module
+compiled and imported in an isolated temporary package. The full test suite
+passed (1,090), and Ruff and Pylance checks passed. The generated modules were
+temporary validation output and were removed.
 
 1. **Establish the baseline (completed).** Review the existing builder and reusable tests
    (stage 1). Confirm the active development installation and project environment
@@ -1074,37 +1163,41 @@ data reset, issue closure, or live request was performed.
    response status, not `304` as an `EsiSuccess` status. This issue is scheduled
    before generator integration to group public-model changes; the generator's
    defensive invalid-status handling does not depend on its completion.
-4. **Refactor timestamps (#63; stage 3).** Implement the approved `Instant` and
-   serialized-string contract, including cache and rate-limit effects. Test
-   fresh initialization with isolated fixtures and document breaking changes
-   and the reset procedure. Preserve headers and response bodies. Do not reset
-   the user's development installation or stored data during these tests.
-5. **User-action checkpoint: replace the development installation.** Pause after
-   the breaking changes are ready and tested. The user will replace the
-   development installation and perform the manual reset, or explicitly approve
-   any package installation, removal, or data deletion they want assistance
-   with. Identify exact installation and data locations first; do not assume
-   removing the installed package clears separate stored data, and do not
-   delete unrelated configuration, credentials, or data. Stop all users of
-   shared state before resetting it. Clearing rate-limit state loses active
-   reservations and cooldowns: wait until relevant limits have expired, or
-   otherwise establish a safe restart before sending requests. Avoid mixing old
-   and new processes against shared state. Wait for the user to confirm the
-   reset before proceeding.
-6. **Verify the fresh environment.** Check the selected executable and
-   interpreter, the loaded eve-link location and version, and representative
-   new model behavior. A version string alone does not establish which code is
-   loaded. Verify fresh initialization and the remaining #63 acceptance
-   criteria. Confirm that a pinned schema and its genuine receipt timestamp
-   are available from an approved source; never synthesize receipt metadata or
-   assume a cleared cache still contains it.
-7. **Build the generator (#60).** Build and test the safe dereferencer before
-   response-schema analysis. Develop schema metadata, factories, response
-   models, validation, and the unified CLI in small tested increments (stages
-   2, 4, 5, and 7). The CLI and publication path must exist before testing them
-   end to end. Complete caller-owned integration and documentation (stages 6
-   and 8), including the #61 mismatch regression.
-8. **Verify the final development install and release checks.** If the
+4. **Refactor timestamps (#63; stage 3; implementation complete).** Implement
+   the approved `Instant` and serialized-string contract, including cache and
+   rate-limit effects. Focused and full tests, Ruff, and Pylance checks pass.
+   Breaking changes and reset procedures are documented. Preserve headers and
+   response bodies. Do not reset the user's development installation or stored
+   data during these tests.
+5. **User-action checkpoint (completed).** The user confirmed replacing the
+   development install and resetting runtime state. Do not repeat the reset
+   without approval. The selected paths and retained schema metadata are
+   recorded in the fresh-environment checkpoint above.
+6. **Verify the fresh environment (completed).** The `.venv`, installed package
+   metadata, imported module path, CLI version, selected application directory,
+   runtime store presence, pinned schema, and genuine receipt timestamp were
+   checked. Focused timestamp model and transport tests passed.
+7. **Build the generator (#60; in progress).** Stages 2 and 4 are complete
+   locally: schema analysis and response-model modules passed focused checks
+   against the pinned schema. Generate validation and the unified CLI in tested
+   increments (stages 5 and 7). The CLI and publication path must exist before
+   testing them end to end. Complete caller-owned integration and documentation
+   (stages 6 and 8), including the #61 mismatch regression.
+8. **Evaluate the diskcache-oxide 1.0 dependency floor.** The current minimum is
+   `diskcache-oxide>=0.5.8` in `pyproject.toml`. Review the upstream
+   [diskcache-oxide changelog](https://github.com/mikeckennedy/diskcache-oxide/blob/main/CHANGELOG.md)
+   across the 1.0 release and compare every applicable breaking change with
+   eve-link's direct `Cache` use in `http.py`, `rate_limit.py`, and
+   `cli/cache.py`, plus the corresponding cache and rate-limit tests. Include
+   constructor and method signatures, exception behavior, on-disk compatibility,
+   and any protocol or fake-cache implementations. The current 1.0.x changelog
+   calls out `FanoutCache` positional arguments and additions to `CacheLike`;
+   neither API appears to be used directly today, but verify this against all
+   call sites and type checks. If the review confirms compatibility, raise the
+   lower bound to `>=1.0.0` and update `uv.lock`; otherwise record the affected
+   behavior and decide whether to adapt eve-link or retain the older minimum.
+   Do not install or sync dependencies without user approval.
+9. **Verify the final development install and release checks.** If the
    development installation is editable, verify it sees the completed changes.
    Otherwise, pause for the user to replace or update it again before the final
    CLI and generated-package smoke tests; #60 also retires the old builder API.
@@ -1136,7 +1229,7 @@ Exit criteria:
 - Reuse and migration choices are documented and approved.
 - Selected baseline behavior is covered by tests.
 
-### Stage 2: Add Schema Metadata for Response Models
+### Stage 2: Add Schema Metadata for Response Models (completed locally)
 
 Purpose: provide model candidates from the pinned schema.
 
@@ -1159,7 +1252,7 @@ Exit criteria:
 - Unsupported schemas have explicit diagnostics.
 - Generated output is deterministic.
 
-### Stage 3: Review and Refactor Timestamps
+### Stage 3: Review and Refactor Timestamps (completed locally)
 
 Purpose: complete #63 and establish a clear UTC timestamp contract for generated
 result handling.
@@ -1178,7 +1271,7 @@ Exit criteria:
 - Timestamp values and serialized output follow the documented UTC contract.
 - The manual fresh-install reset and affected workflows are documented.
 
-### Stage 4: Generate Response Models
+### Stage 4: Generate Response Models (complete locally)
 
 Purpose: add tag-grouped msgspec models.
 
@@ -1206,29 +1299,47 @@ Exit criteria:
 - Generated struct model fields cannot be reassigned, while map-only models and
   nested lists and dictionaries remain mutable.
 
-### Stage 5: Generate Validation Functions
+Implementation checkpoint: the tag renderer and focused generated-code tests
+are present in the worktree. The pinned-schema package import smoke test covers
+all generated model modules. Stage 5 now validates exact `oneOf` matches,
+converts the selected branch, and tests the approved freelance exception.
+
+### Stage 5: Generate Validation Functions (implemented locally)
 
 Purpose: connect operations to their success response models.
 
-Tasks:
+Completed tasks:
 
-- Define the shared validation types in `pfmsoft.eve_link.validation` and
-  re-export the result types from `pfmsoft.eve_link`.
-- Add Jinja templates for `validation/__init__.py` and tag modules.
-- Generate `validate_<operation_id>` functions.
-- Generate an operation-ID lookup with the approved broad `Validator` type.
-- Use strict msgspec conversion for supported types and explicit branch
-  validation for `oneOf`, except for the approved freelance parameters
-  exception; do not rely on untagged struct-union conversion.
-- Check schema-declared array uniqueness using JSON equality before returning a
-  validated result, including during original-schema `oneOf` branch selection.
-- Accept `EsiSuccess` and return either `ValidatedSuccess` with the typed value
+- Defined the shared validation types in `pfmsoft.eve_link.validation` and
+  re-exported the result types from `pfmsoft.eve_link`.
+- Added Jinja templates for `validation/__init__.py` and tag modules.
+- Generated `validate_<operation_id>` functions.
+- Generated a read-only operation-ID lookup using the broad `Validator` type.
+- Used strict msgspec conversion with schema-aware checks, including unique
+  original-schema `oneOf` branch selection. Generated object alternatives use
+  synthetic msgspec tags to support typed unions. Validators inject the tags
+  after schema matching; callers should validate raw response bodies through
+  them. msgspec serialization may include the synthetic tag field.
+- Checked schema-declared array uniqueness using JSON equality, including during
+  `oneOf` branch selection.
+- Accepted `EsiSuccess` and returned either `ValidatedSuccess` with the typed value
   and original success or `ValidationFailure`.
-- Add clear validation error behavior.
-- Return the approved failure fields with safe messages; do not include raw
+- Added clear validation error behavior.
+- Returned the approved failure fields with safe messages; did not include raw
   response values or msgspec error text in the message.
-- Document success statuses and their shapes from the pinned schema.
-- Expose validation modules by tag.
+- Documented success statuses and their shapes in generated function docstrings.
+- Exposed validation modules by tag.
+- Added focused generated-package tests for branch conversion, lookup errors,
+  bodyless and unsupported statuses, and public result-type exports.
+- Accepted the actual pinned freelance schema shape where `additionalProperties`
+  omits an explicit `type` but declares the approved object alternatives.
+
+Remaining work:
+
+- Integrate model and validator generation into the unified package generator.
+- Extend end-to-end generated-package tests to cover the remaining approved
+  exceptions and caller-owned eve-link workflow.
+- Run the full project suite and final quality checks after integration.
 
 Exit criteria:
 

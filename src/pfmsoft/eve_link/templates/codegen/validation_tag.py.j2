@@ -1,0 +1,24 @@
+"""Generated response validators for the {{ tag }} tag."""
+
+from typing import cast
+
+import msgspec
+
+from pfmsoft.eve_link.models import EsiSuccess
+from pfmsoft.eve_link.validation import (
+    ValidatedSuccess,
+    ValidationFailure,
+    _validate_generated_response,
+)
+
+from ..models import {{ module_name }} as {{ model_module }}
+
+{% for function in functions %}
+{{ function }}
+
+{% endfor %}
+__all__ = [
+    {% for export in exports -%}
+    "{{ export }}",
+    {% endfor -%}
+]

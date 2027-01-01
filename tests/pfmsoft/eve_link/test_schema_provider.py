@@ -145,7 +145,7 @@ def test_refresh_429_error_reports_retry_after(tmp_path: Path) -> None:
             "https://esi.evetech.net/meta/compatibility-dates": HttpResponse(
                 status=429,
                 data=None,
-                retry_after=datetime.now(UTC) + timedelta(seconds=60),
+                retry_after=(datetime.now(UTC) + timedelta(seconds=60)).isoformat(),
             )
         }
     )

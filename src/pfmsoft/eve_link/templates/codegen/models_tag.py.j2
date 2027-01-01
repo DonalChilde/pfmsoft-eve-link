@@ -1,0 +1,15 @@
+{{ docstring }}
+
+from typing import Literal
+
+import msgspec
+
+{% for definition in definitions %}
+{{ definition }}
+
+{% endfor %}
+__all__ = [
+    {% for export in exports -%}
+    "{{ export }}",
+    {% endfor -%}
+]

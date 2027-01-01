@@ -293,7 +293,7 @@ def test_run_persists_rate_limit_cooldown_between_invocations(
         return HttpResponse(
             status=429,
             data={"error": "limited"},
-            retry_after=datetime.now(UTC) + timedelta(seconds=30),
+            retry_after=(datetime.now(UTC) + timedelta(seconds=30)).isoformat(),
         )
 
     monkeypatch.setattr(request_services, "send", limited)

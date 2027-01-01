@@ -36,6 +36,11 @@ return this model must use the same representation.
 
 ## Persistent rate-limit state
 
+`RateLimitReservation.admitted_at` and `deadline`, and
+`RateLimitCapacityError.available_at`, use `whenever.Instant`. Code that
+previously consumed Python `datetime` values from these APIs must handle
+`Instant` values or convert them at its boundary.
+
 ::: pfmsoft.eve_link.PersistentRateLimitState
 
 ::: pfmsoft.eve_link.RateLimitReservation

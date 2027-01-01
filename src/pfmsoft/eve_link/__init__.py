@@ -90,6 +90,7 @@ from pfmsoft.eve_link.settings import (
     reset_configuration,
 )
 from pfmsoft.eve_link.user_agent import build_eve_link_user_agent
+from pfmsoft.eve_link.validation import ValidatedSuccess, ValidationFailure
 
 __all__ = [
     "SETTINGS_KEY",
@@ -141,6 +142,8 @@ __all__ = [
     "SchemaProviderError",
     "SchemaSelection",
     "SchemaSelectionError",
+    "ValidatedSuccess",
+    "ValidationFailure",
     "XPagesCollector",
     "build_eve_link_user_agent",
     "build_runtime_http_request",

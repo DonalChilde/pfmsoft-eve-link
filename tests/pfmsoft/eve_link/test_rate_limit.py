@@ -211,7 +211,7 @@ def test_unreleased_reservation_retains_full_bucket_window(tmp_path: Path) -> No
         await asyncio.sleep(0.12)
         with pytest.raises(RateLimitCapacityError) as caught:
             await state.reserve(bucket="esi-test", cost=5)
-        assert caught.value.available_at > reservation.deadline + timedelta(seconds=0.5)
+        assert caught.value.available_at > reservation.deadline.add(seconds=0.5)
         await state.close()
 
     asyncio.run(scenario())
@@ -436,8 +436,8 @@ def test_reserve_is_restart_safe_and_explicit(tmp_path: Path) -> None:
         reservation = await state.reserve(bucket="esi-test", cost=1)
 
         assert isinstance(reservation, RateLimitReservation)
-        assert reservation.deadline > datetime.now(UTC)
-        assert reservation.deadline.tzinfo is not None
+        assert reservation.deadline > Instant.now()
+        assert reservation.deadline.format_iso().endswith("Z")
         assert await state.release(reservation) is True
         await state.close()
 
@@ -540,11 +540,11 @@ def test_shorter_handle_does_not_expire_other_reservations(tmp_path: Path) -> No
         assert isinstance(storage, Cache)
         _, expiry = storage.get(key, expire_time=True)
         assert isinstance(expiry, float)
-        assert expiry >= long_reservation.deadline.timestamp() - 0.01
+        assert expiry >= long_reservation.deadline.timestamp(unit="second") - 0.01
         assert await short_state.release(short_reservation)
         _, expiry = storage.get(key, expire_time=True)
         assert isinstance(expiry, float)
-        assert expiry >= long_reservation.deadline.timestamp() - 0.01
+        assert expiry >= long_reservation.deadline.timestamp(unit="second") - 0.01
         assert await long_state.release(long_reservation)
         await long_state.close()
         await short_state.close()
@@ -661,7 +661,7 @@ def test_invalid_backend_arguments_fail_explicitly(tmp_path: Path) -> None:
         state = PersistentRateLimitState(directory=tmp_path / "rate-limit")
         with pytest.raises(RateLimitStateError, match="reservation"):
             await state.release("not-a-reservation")
-        with pytest.raises(RateLimitStateError, match="timezone-aware"):
+        with pytest.raises(RateLimitStateError, match="Cooldown deadline"):
             await state.set_cooldown(bucket="esi-test", deadline="not-a-date")
         await state.close()
 

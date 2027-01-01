@@ -15,7 +15,7 @@ from collections.abc import (
 )
 from contextlib import AsyncExitStack
 from copy import deepcopy
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from time import monotonic
 from types import TracebackType
 from typing import Any, Protocol, Self, cast
@@ -23,7 +23,7 @@ from typing import Any, Protocol, Self, cast
 import msgspec
 from whenever import Instant
 
-from pfmsoft.eve_link._timestamps import receipt_instant
+from pfmsoft.eve_link._timestamps import as_instant, receipt_instant
 from pfmsoft.eve_link.blocking import BlockingOperationCancelled
 from pfmsoft.eve_link.errors import EveLinkError, EveLinkJobError
 from pfmsoft.eve_link.http import (
@@ -260,12 +260,14 @@ def _response_detail_headers(response: HttpResponse) -> dict[str, str]:
     }
 
 
-def _reservation_deadline(reservations: tuple[object, ...]) -> datetime | None:
+def _reservation_deadline(reservations: tuple[object, ...]) -> Instant | None:
     deadlines = [
-        deadline
+        as_instant(deadline)
         for reservation in reservations
-        if isinstance(deadline := getattr(reservation, "deadline", None), datetime)
-        and deadline.utcoffset() is not None
+        if isinstance(
+            deadline := getattr(reservation, "deadline", None),
+            (Instant, datetime, str),
+        )
     ]
     return min(deadlines) if deadlines else None
 
@@ -1646,7 +1648,11 @@ class EveLink:
                 remaining = (
                     max(
                         0.0,
-                        (reservation_deadline - datetime.now(UTC)).total_seconds(),
+                        (
+                            reservation_deadline.timestamp(unit="nanosecond")
+                            - Instant.now().timestamp(unit="nanosecond")
+                        )
+                        / 1_000_000_000,
                     )
                     if reservation_deadline is not None
                     else None
@@ -1786,7 +1792,12 @@ class EveLink:
                     )
             except RateLimitCapacityError as error:
                 delay = max(
-                    0.0, (error.available_at - datetime.now(UTC)).total_seconds()
+                    0.0,
+                    (
+                        error.available_at.timestamp(unit="nanosecond")
+                        - Instant.now().timestamp(unit="nanosecond")
+                    )
+                    / 1_000_000_000,
                 )
                 if job is not None:
                     job.rate_limit_wait_seconds += delay
@@ -1915,7 +1926,7 @@ class EveLink:
         else:
             deadline = response.retry_after
             if deadline is None and response.status == 429:
-                deadline = datetime.now(UTC) + timedelta(seconds=60)
+                deadline = Instant.now().add(seconds=60).format_iso()
             buckets = (bucket,)
             learned = _response_rate_limit(response)
             if learned is not None:

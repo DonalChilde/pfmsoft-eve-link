@@ -2,10 +2,11 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Protocol, runtime_checkable
 
 import msgspec
+from whenever import Instant
 
 from pfmsoft.eve_link._timestamps import as_instant
 from pfmsoft.eve_link.progress import PageProgress
@@ -58,7 +59,9 @@ class HttpResponse(msgspec.Struct, kw_only=True, frozen=True):
         ):
             value = getattr(self, field)
             if value is not None:
-                msgspec.structs.force_setattr(self, field, as_instant(value).format_iso())
+                msgspec.structs.force_setattr(
+                    self, field, as_instant(value).format_iso()
+                )
 
 
 @runtime_checkable
@@ -266,8 +269,10 @@ class RateLimitBackend(Protocol):
         """Atomically release and reconcile several reservations."""
         ...
 
-    async def set_cooldown(self, *, bucket: str, deadline: object) -> None:
-        """Persist a cooldown deadline."""
+    async def set_cooldown(
+        self, *, bucket: str, deadline: datetime | Instant | str
+    ) -> None:
+        """Persist an aware datetime, Instant, or offset ISO 8601 deadline."""
         ...
 
     async def remaining_cooldown(self, *, bucket: str) -> object | None:

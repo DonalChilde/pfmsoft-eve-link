@@ -24,6 +24,9 @@
 - Expose success and cache-status timestamps as UTC ISO strings instead of
   Python `datetime` objects. Cached responses use the same timestamp format.
   Schema cache check times now return `whenever.Instant`.
+- Accept `whenever.Instant` and offset ISO 8601 strings as rate-limit cooldown
+  deadlines, in addition to aware `datetime` values. Rate-limit reservation and
+  capacity deadlines now use `whenever.Instant`.
 
 ### Deprecated
 

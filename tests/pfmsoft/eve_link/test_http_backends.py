@@ -138,9 +138,9 @@ def test_retry_after_seconds_and_http_date_parse_to_utc() -> None:
     http_date = parse_retry_after("Wed, 21 Oct 2015 07:28:00 GMT")
 
     assert seconds is not None
-    assert seconds.tzinfo is not None
+    assert seconds > Instant.now()
     assert http_date is not None
-    assert http_date.tzinfo is not None
+    assert http_date == Instant.parse_iso("2015-10-21T07:28:00Z")
 
 
 def test_undecodable_429_error_reports_retry_after(
@@ -180,7 +180,7 @@ def test_documented_monolith_throttle_is_parsed(label: str) -> None:
     """Known 520 labels convert 100-nanosecond ticks without evaluation."""
     from pfmsoft.eve_link.http import parse_monolith_throttle
 
-    before = datetime.now(UTC)
+    before = Instant.now()
     parsed = parse_monolith_throttle(
         {
             "error": (
@@ -192,7 +192,9 @@ def test_documented_monolith_throttle_is_parsed(label: str) -> None:
     assert parsed is not None
     parsed_label, deadline = parsed
     assert parsed_label == label
-    assert (deadline - before).total_seconds() >= 4.9
+    assert (
+        deadline.timestamp(unit="nanosecond") - before.timestamp(unit="nanosecond")
+    ) / 1_000_000_000 >= 4.9
 
 
 @pytest.mark.parametrize(
@@ -217,20 +219,21 @@ def test_oversized_rate_limit_delays_remain_conservative() -> None:
     """Unrepresentable delays must not crash or permit an early retry."""
     from pfmsoft.eve_link.http import parse_error_limit_reset, parse_retry_after
 
+    maximum = Instant.parse_iso("9999-12-31T23:59:59.999999Z")
     for parser in (parse_retry_after, parse_error_limit_reset):
-        assert parser("9" * 5000) == datetime.max.replace(tzinfo=UTC)
-        assert parser("99999999999999999999") == datetime.max.replace(tzinfo=UTC)
+        assert parser("9" * 5000) == maximum
+        assert parser("99999999999999999999") == maximum
 
 
 def test_zero_padded_delay_remains_zero() -> None:
     """A long zero delay is valid and must not saturate to an infinite wait."""
     from pfmsoft.eve_link.http import parse_error_limit_reset, parse_retry_after
 
-    before = datetime.now(UTC)
+    before = Instant.now()
     for parser in (parse_retry_after, parse_error_limit_reset):
         deadline = parser("0" * 5000)
         assert deadline is not None
-        assert before <= deadline <= datetime.now(UTC)
+        assert before <= deadline <= Instant.now()
 
 
 @pytest.mark.parametrize("value", ["-0", "+5", "1_0", "\u0661", "1.5"])
@@ -998,14 +1001,17 @@ def test_http_adapter_preserves_cooldown_for_malformed_response(
 
     async def scenario() -> None:
         transport = HttpTransportAdapter(user_agent="test")
-        before = datetime.now(UTC)
+        before = Instant.now()
         with pytest.raises(HttpBackendError) as caught:
             await transport.send(
                 HttpRequest(method="GET", url="https://esi.evetech.net/status")
             )
         assert caught.value.http_status == 429
         assert caught.value.retry_after is not None
-        assert (caught.value.retry_after - before).total_seconds() >= 59
+        assert (
+            caught.value.retry_after.timestamp(unit="nanosecond")
+            - before.timestamp(unit="nanosecond")
+        ) / 1_000_000_000 >= 59
         await transport.close()
 
     asyncio.run(scenario())
@@ -1116,7 +1122,12 @@ def test_http_response_timestamp_remains_decodable() -> None:
         type=HttpResponse,
     )
     serialized = msgspec.json.decode(msgspec.json.encode(response))
-    for field in ("received_at", "retry_after", "error_limit_reset", "monolith_retry_after"):
+    for field in (
+        "received_at",
+        "retry_after",
+        "error_limit_reset",
+        "monolith_retry_after",
+    ):
         assert serialized[field] == "2026-12-19T00:00:00.123456789Z"
 
 

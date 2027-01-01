@@ -8,7 +8,6 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
-from math import ceil
 from pathlib import Path
 from typing import cast
 
@@ -31,8 +30,8 @@ class HttpBackendError(EveLinkError):
         message: str,
         *,
         http_status: int | None = None,
-        retry_after: datetime | None = None,
-        error_limit_reset: datetime | None = None,
+        retry_after: Instant | None = None,
+        error_limit_reset: Instant | None = None,
     ) -> None:
         """Retain response status and cooldown metadata after decoding fails."""
         super().__init__(message)
@@ -342,20 +341,20 @@ class DiskCacheBackend:
             ) from error
 
 
-def _delay_deadline(value: str) -> datetime | None:
+def _delay_deadline(value: str) -> Instant | None:
     """Convert delay seconds to a deadline, saturating on overflow."""
     if not value.isascii() or not value.isdecimal():
         return None
     digits = value.lstrip("0") or "0"
     if len(digits) > 12:
-        return datetime.max.replace(tzinfo=UTC)
+        return Instant.parse_iso("9999-12-31T23:59:59.999999Z")
     try:
-        return datetime.now(UTC) + timedelta(seconds=int(digits))
-    except OverflowError:
-        return datetime.max.replace(tzinfo=UTC)
+        return Instant.now().add(seconds=int(digits))
+    except OverflowError, ValueError:
+        return Instant.parse_iso("9999-12-31T23:59:59.999999Z")
 
 
-def parse_retry_after(value: str | None) -> datetime | None:
+def parse_retry_after(value: str | None) -> Instant | None:
     """Parse Retry-After seconds or HTTP-date into a UTC deadline."""
     if value is None:
         return None
@@ -371,7 +370,7 @@ def parse_retry_after(value: str | None) -> datetime | None:
         return None
     if parsed.tzinfo is None:
         return None
-    return parsed.astimezone(UTC)
+    return as_instant(parsed)
 
 
 def retry_after_detail(*, status: int | None, deadline: object) -> str:
@@ -394,7 +393,7 @@ def retry_after_detail(*, status: int | None, deadline: object) -> str:
     return f"; retry after {seconds} seconds ({instant.to_stdlib():%Y-%m-%dT%H:%M:%SZ})"
 
 
-def parse_error_limit_reset(value: str | None) -> datetime | None:
+def parse_error_limit_reset(value: str | None) -> Instant | None:
     """Parse ESI X-ErrorLimit-Reset seconds into a UTC deadline."""
     if value is None:
         return None
@@ -408,7 +407,7 @@ _MONOLITH_ERROR = re.compile(
 )
 
 
-def parse_monolith_throttle(data: object) -> tuple[str, datetime] | None:
+def parse_monolith_throttle(data: object) -> tuple[str, Instant] | None:
     """Parse documented ESI 520 labels and tick delays without evaluation."""
     if not isinstance(data, dict):
         return None
@@ -421,12 +420,12 @@ def parse_monolith_throttle(data: object) -> tuple[str, datetime] | None:
         return None
     digits = match.group(2).lstrip("0") or "0"
     if len(digits) > 17:
-        return match.group(1), datetime.max.replace(tzinfo=UTC)
+        return match.group(1), Instant.parse_iso("9999-12-31T23:59:59.999999Z")
     try:
-        delay = timedelta(seconds=int(digits) / 10_000_000)
-    except OverflowError:
-        return match.group(1), datetime.max.replace(tzinfo=UTC)
-    return match.group(1), datetime.now(UTC) + delay
+        deadline = Instant.now().add(nanoseconds=int(digits) * 100)
+    except OverflowError, ValueError:
+        return match.group(1), Instant.parse_iso("9999-12-31T23:59:59.999999Z")
+    return match.group(1), deadline
 
 
 type _QueryScalar = str | int | float | bool

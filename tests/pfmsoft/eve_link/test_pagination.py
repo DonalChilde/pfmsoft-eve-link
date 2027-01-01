@@ -326,7 +326,7 @@ def test_monolith_page_response_is_preserved_for_coordinator() -> None:
             status=520,
             data={"error": "throttled"},
             headers={},
-            monolith_retry_after=datetime.now(UTC),
+            monolith_retry_after=datetime.now(UTC).isoformat(),
             monolith_label="ConStopSpamming",
         )
 

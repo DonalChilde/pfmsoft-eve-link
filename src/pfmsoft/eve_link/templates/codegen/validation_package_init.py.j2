@@ -1,0 +1,53 @@
+"""Generated response validators grouped by operation tag."""
+
+from collections.abc import Mapping
+from types import MappingProxyType
+
+from pfmsoft.eve_link.validation import (
+    ValidatedSuccess,
+    ValidatedSuccessView,
+    ValidationFailure,
+    Validator,
+)
+
+{% for module, _tag in modules -%}
+from .{{ module }} import (
+{% for _operation_id, function_name in functions_by_module[module] -%}
+    {{ function_name }},
+{% endfor -%}
+)
+{% endfor %}
+VALIDATORS: Mapping[str, Validator] = MappingProxyType(
+    {
+{% for module, _tag in modules -%}
+{% for operation_id, function_name in functions_by_module[module] -%}
+        "{{ operation_id }}": {{ function_name }},
+{% endfor -%}
+{% endfor -%}
+    }
+)
+
+
+def get_validator(operation_id: str) -> Validator:
+    """Return the registered validator for an operation ID."""
+    try:
+        return VALIDATORS[operation_id]
+    except KeyError:
+        raise KeyError(
+            f"No validator is registered for operation ID {operation_id!r}"
+        ) from None
+
+
+__all__ = [
+    "VALIDATORS",
+    "ValidatedSuccess",
+    "ValidatedSuccessView",
+    "ValidationFailure",
+    "Validator",
+    "get_validator",
+{% for module, _tag in modules -%}
+{% for _operation_id, function_name in functions_by_module[module] -%}
+    "{{ function_name }}",
+{% endfor -%}
+{% endfor -%}
+]
