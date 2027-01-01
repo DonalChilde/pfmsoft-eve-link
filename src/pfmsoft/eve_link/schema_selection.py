@@ -15,7 +15,10 @@ class SchemaSelectionError(EveLinkError):
     """Report an unavailable or invalid compatibility-date selection."""
 
 
-def _validate_compatibility_date(value: str) -> None:
+def validate_compatibility_date(value: object) -> None:
+    """Reject malformed compatibility-date selectors."""
+    if not isinstance(value, str):
+        raise SchemaSelectionError("Compatibility date must be an ISO date or 'latest'")
     if value == "latest":
         return
     if value != value.strip():
@@ -50,7 +53,7 @@ def select_schema_index(
         raise SchemaSelectionError("No cached schema compatibility dates are available")
     if selector is None:
         selector = "latest"
-    _validate_compatibility_date(selector)
+    validate_compatibility_date(selector)
 
     if selector == "latest":
         resolved = max(available_dates)

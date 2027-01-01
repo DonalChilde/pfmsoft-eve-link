@@ -16,6 +16,11 @@ See [Request format](../requests.md) for JSON examples and
 
 ## Execution and validation outcomes
 
+`EsiSuccess.http_status` is required and must be an integer from 200 through
+299. A successful cache revalidation retains the cached response status, not
+304. Existing code that constructs or decodes a success without a valid status
+must supply the effective status.
+
 ::: pfmsoft.eve_link.EsiSuccess
 
 ::: pfmsoft.eve_link.EsiFailure

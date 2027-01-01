@@ -18,6 +18,11 @@ OpenAPI schema; `eve-link run` validates and executes it.
 | `authorization`      | Optional object containing a stored `credential_name` and `character_id`.                                                                      |
 | `request_body`       | Optional JSON body for operations that accept one.                                                                                             |
 
+When an application injects a single schema index without a schema selector,
+an explicit compatibility date must match that index. A different or malformed
+date returns a schema error before the request is sent. An omitted date, `null`,
+or `"latest"` uses the injected index.
+
 Unknown request fields, duplicate JSON object keys, malformed JSON, and invalid
 operation parameters are rejected. The schema defines which path, query, header,
 and body values are valid. The runtime manages pagination parameters such as

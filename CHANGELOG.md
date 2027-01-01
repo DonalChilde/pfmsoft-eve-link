@@ -18,11 +18,18 @@
 
 ### Changed
 
+- Require an integer 2xx HTTP status when constructing or decoding `EsiSuccess`.
+  Code that supplied a missing, null, or non-success status must provide the
+  effective success status instead.
+
 ### Deprecated
 
 ### Removed
 
 ### Fixed
+
+- Reject explicit request dates that do not match a directly injected schema
+  index instead of silently using the index's date.
 
 ### Security
 

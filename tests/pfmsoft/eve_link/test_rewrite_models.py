@@ -1,6 +1,8 @@
 """Tests for the rewrite request and result wire shapes."""
 
 from datetime import UTC, datetime, timedelta, timezone
+from http import HTTPStatus
+from typing import cast
 
 import msgspec
 import pytest
@@ -96,6 +98,81 @@ def test_success_envelope_preserves_metadata_and_json_null() -> None:
             "cache_status": "miss",
         },
     }
+
+
+@pytest.mark.parametrize("status", [200, 201, 204, 299, HTTPStatus.OK])
+def test_success_accepts_integer_2xx_statuses(status: int) -> None:
+    """Direct construction and decoding accept the full success range."""
+    payload: dict[str, object] = {
+        "status": "success",
+        "data": None,
+        "http_status": status,
+        "received_at": None,
+        "expires_at": None,
+        "cache_status": "not-cacheable",
+    }
+
+    direct = EsiSuccess(
+        data=None,
+        http_status=status,
+        received_at=None,
+        expires_at=None,
+        cache_status="not-cacheable",
+    )
+    converted = msgspec.convert(payload, type=EsiSuccess)
+    decoded = msgspec.json.decode(msgspec.json.encode(payload), type=EsiSuccess)
+
+    assert direct.http_status == status
+    assert converted.http_status == status
+    assert decoded.http_status == status
+
+
+@pytest.mark.parametrize(
+    "status", [None, True, False, 199, 300, 304, 500, 200.0, "200"]
+)
+def test_success_rejects_invalid_status_at_all_boundaries(status: object) -> None:
+    """Invalid statuses cannot be directly constructed or decoded."""
+    payload: dict[str, object] = {
+        "status": "success",
+        "data": None,
+        "http_status": status,
+        "received_at": None,
+        "expires_at": None,
+        "cache_status": "not-cacheable",
+    }
+
+    with pytest.raises((TypeError, ValueError)):
+        EsiSuccess(
+            data=None,
+            http_status=cast(int, status),
+            received_at=None,
+            expires_at=None,
+            cache_status="not-cacheable",
+        )
+    with pytest.raises((TypeError, ValueError)):
+        msgspec.convert(payload, type=EsiSuccess)
+    with pytest.raises((TypeError, ValueError)):
+        msgspec.json.decode(msgspec.json.encode(payload), type=EsiSuccess)
+
+
+def test_success_requires_status_at_all_boundaries() -> None:
+    """A missing status is invalid for direct construction and decoding."""
+    payload: dict[str, object] = {
+        "status": "success",
+        "data": None,
+        "received_at": None,
+        "expires_at": None,
+        "cache_status": "not-cacheable",
+    }
+
+    with pytest.raises(TypeError):
+        EsiSuccess(  # pyright: ignore[reportCallIssue]
+            data=None, received_at=None, expires_at=None, cache_status="not-cacheable"
+        )
+    with pytest.raises((TypeError, ValueError)):
+        msgspec.convert(payload, type=EsiSuccess)
+    with pytest.raises((TypeError, ValueError)):
+        msgspec.json.decode(msgspec.json.encode(payload), type=EsiSuccess)
 
 
 def test_failure_distinguishes_absent_and_null_server_error() -> None:

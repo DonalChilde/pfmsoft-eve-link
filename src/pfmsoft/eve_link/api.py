@@ -89,7 +89,11 @@ from pfmsoft.eve_link.schema.operation_index import (
 )
 from pfmsoft.eve_link.schema.request_parameters import validate_request_parameters
 from pfmsoft.eve_link.schema_provider import SchemaCacheEmptyError, SchemaProvider
-from pfmsoft.eve_link.schema_selection import SchemaSelection, SchemaSelectionError
+from pfmsoft.eve_link.schema_selection import (
+    SchemaSelection,
+    SchemaSelectionError,
+    validate_compatibility_date,
+)
 from pfmsoft.eve_link.settings import EveLinkSettings
 
 _END = object()
@@ -927,6 +931,12 @@ class EveLink:
                 return self._schema_selection.select(None)
         elif self._schema_selection is not None:
             return self._schema_selection.select(compatibility_date)
+        elif self._schema_index is not None:
+            validate_compatibility_date(compatibility_date)
+            if compatibility_date != self._schema_index.compatibility_date:
+                raise SchemaSelectionError(
+                    f"Compatibility date {compatibility_date} is unavailable"
+                )
         return self._schema_index
 
     async def _validate_job(

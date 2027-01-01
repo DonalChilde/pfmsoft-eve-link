@@ -8,6 +8,7 @@ from pfmsoft.eve_link.schema_selection import (
     SchemaSelection,
     SchemaSelectionError,
     select_schema_index,
+    validate_compatibility_date,
 )
 
 
@@ -75,6 +76,13 @@ def test_missing_date_is_explicit() -> None:
             available_dates=("2026-11-19",),
             loader=lambda date: _schema(date),
         )
+
+
+@pytest.mark.parametrize("value", [42, True, []])
+def test_compatibility_date_rejects_non_strings(value: object) -> None:
+    """Malformed programmatic selectors produce a schema-selection error."""
+    with pytest.raises(SchemaSelectionError, match="ISO date"):
+        validate_compatibility_date(value)
 
 
 def test_missing_schema_loader_reports_actionable_error(tmp_path: Path) -> None:

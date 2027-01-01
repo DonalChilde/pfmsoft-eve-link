@@ -4429,9 +4429,12 @@ def test_facade_revalidates_stale_response_without_losing_body(tmp_path: Path) -
 
         assert isinstance(first[0].result, EsiSuccess)
         assert isinstance(second[0].result, EsiSuccess)
+        assert first[0].result.http_status == 200
+        assert second[0].result.http_status == 200
         assert second[0].result.data == {"value": 42}
         assert second[0].result.cache_status == "revalidated"
         assert isinstance(third[0].result, EsiSuccess)
+        assert third[0].result.http_status == 200
         assert third[0].result.cache_status == "hit"
         assert len(transport.requests) == 2
         assert transport.requests[1].headers["If-None-Match"] == '"old"'
@@ -4989,6 +4992,134 @@ def test_cancel_waits_for_failed_cache_write_and_reports_failure(
         assert "OSError" in job.error.message
         assert "sensitive storage details" not in job.error.message
         await cache.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("workflow", ["run", "validate", "cache_check"])
+@pytest.mark.parametrize(
+    ("selector", "accepted"),
+    [
+        (msgspec.UNSET, True),
+        (None, True),
+        ("latest", True),
+        ("2026-11-19", True),
+        ("2025-01-01", False),
+        ("2026-11-31", False),
+        ("20261119", False),
+    ],
+)
+def test_injected_schema_index_respects_request_date(
+    tmp_path: Path,
+    workflow: str,
+    selector: str | None | msgspec.UnsetType,
+    accepted: bool,
+) -> None:
+    """An injected index accepts only matching or default date selectors."""
+
+    async def scenario() -> None:
+        index = build_operation_index(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "2026-11-19"},
+                "paths": {
+                    "/status": {
+                        "get": {
+                            "operationId": "GetStatus",
+                            "responses": {"200": {"description": "ok"}},
+                        }
+                    }
+                },
+            }
+        )
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=make_settings(
+                application_directory=tmp_path,
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
+            ),
+            transport=transport,
+            schema_index=index,
+        )
+        request = EsiRequest(operation_id="GetStatus", compatibility_date=selector)
+        if workflow == "run":
+            job = eve_link.run(request)
+        elif workflow == "validate":
+            job = eve_link.validate(request)
+        else:
+            job = eve_link.cache_check(request)
+        results = [result async for result in job.results()]
+
+        assert len(results) == 1
+        outcome = results[0].result
+        if accepted:
+            if workflow == "run":
+                assert isinstance(outcome, EsiSuccess)
+                assert len(transport.requests) == 1
+                assert (
+                    transport.requests[0].headers["X-Compatibility-Date"]
+                    == "2026-11-19"
+                )
+            elif workflow == "validate":
+                assert isinstance(outcome, EsiValid)
+            else:
+                assert isinstance(outcome, EsiCacheStatus)
+        else:
+            if workflow == "run":
+                assert isinstance(outcome, EsiFailure)
+                assert outcome.error.code == "schema_error"
+            else:
+                assert isinstance(outcome, EsiInvalid)
+                assert outcome.errors[0].code == "schema_error"
+            assert transport.requests == []
+
+    asyncio.run(scenario())
+
+
+def test_schema_selection_takes_precedence_over_injected_index(
+    tmp_path: Path,
+) -> None:
+    """Configured multi-date selection remains authoritative for exact dates."""
+
+    def schema(date: str) -> dict[str, object]:
+        return {
+            "openapi": "3.1.0",
+            "info": {"version": date},
+            "paths": {
+                "/status": {
+                    "get": {
+                        "operationId": "GetStatus",
+                        "responses": {"200": {"description": "ok"}},
+                    }
+                }
+            },
+        }
+
+    async def scenario() -> None:
+        transport = _FakeTransport()
+        eve_link = EveLink(
+            settings=make_settings(
+                application_directory=tmp_path,
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
+            ),
+            transport=transport,
+            schema_index=build_operation_index(schema("2026-11-19")),
+            schema_selection=SchemaSelection(
+                available_dates=("2026-11-19", "2026-12-10"),
+                loader=schema,
+            ),
+        )
+        job = eve_link.run(
+            EsiRequest(operation_id="GetStatus", compatibility_date="2026-12-10")
+        )
+        results = [result async for result in job.results()]
+
+        assert isinstance(results[0].result, EsiSuccess)
+        assert transport.requests[0].headers["X-Compatibility-Date"] == "2026-12-10"
 
     asyncio.run(scenario())
 
@@ -5629,12 +5760,14 @@ def test_run_uses_supplied_paginator_and_cache(tmp_path: Path) -> None:
         second_results = [result async for result in second.results()]
 
         assert isinstance(first_results[0].result, EsiSuccess)
+        assert first_results[0].result.http_status == 200
         assert first_results[0].result.details
         assert len(paginator.requests) == 1
         assert transport.requests == []
         assert len(cache.values) == 1
         second_result = second_results[0].result
         assert isinstance(second_result, EsiSuccess)
+        assert second_result.http_status == 200
         assert second_result.cache_status == "hit"
         assert second.progress.cache_hits == 1
         assert second_result.details

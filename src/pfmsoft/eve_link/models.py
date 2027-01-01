@@ -81,18 +81,29 @@ class EsiDetails(msgspec.Struct, kw_only=True):
     page_count: int | msgspec.UnsetType = msgspec.UNSET
 
 
+def _validate_success_status(status: object) -> None:
+    """Reject missing, non-integer, and non-success HTTP statuses."""
+    if (
+        isinstance(status, bool)
+        or not isinstance(status, int)
+        or not 200 <= status <= 299
+    ):
+        raise ValueError("http_status must be an integer from 200 through 299")
+
+
 class EsiSuccess(msgspec.Struct, kw_only=True, tag="success", tag_field="status"):
-    """A successful ESI operation and its effective cache metadata."""
+    """A successful ESI operation with an integer 2xx HTTP status."""
 
     data: JsonValue
-    http_status: int | None
+    http_status: int
     received_at: datetime | None
     expires_at: datetime | None
     cache_status: CacheStatus
     details: EsiDetails | msgspec.UnsetType = msgspec.UNSET
 
     def __post_init__(self) -> None:
-        """Validate bodyless responses and normalize timestamps to UTC."""
+        """Validate the HTTP status and normalize timestamps to UTC."""
+        _validate_success_status(self.http_status)
         if self.http_status == 204 and (
             self.data is not None or self.cache_status != "not-cacheable"
         ):

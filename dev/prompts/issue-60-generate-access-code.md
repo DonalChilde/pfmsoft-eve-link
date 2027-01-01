@@ -41,8 +41,10 @@ under `dev/tmp` is ignored temporary output, not a maintained fixture.
 
 ## Status and Decisions
 
-**Current status:** Planning. Implementation remains pending. The initial
-response support and ownership of shared validation types are approved.
+**Current status:** Implementation in progress. The request-builder baseline
+passed, and the #61 date-selection and #62 success-status fixes are implemented
+and tested locally. Issue #63 and the generator remain pending. The initial response
+support and ownership of shared validation types are approved.
 
 - **Dependency:** Issue #61 tracks a runtime compatibility-date mismatch. Its
   fix must be verified before claiming end-to-end date pinning.
@@ -993,18 +995,33 @@ be reused. Do not retain a separate command unless that is explicitly decided.
 
 The stages below group work by topic. Follow this order rather than treating
 their numbers as execution dependencies. The five issues are open as of
-2027-01-01. No issue completion or development-install reset is recorded here.
-Track #64 independently of the ordered work below.
+2027-01-01. The #61 and #62 implementations are tested locally; no issue
+closure or development-install reset is recorded here. Track #64 independently
+of the ordered work below.
 
-1. **Establish the baseline.** Review the existing builder and reusable tests
+The project `.venv` loads an editable installation from this checkout; no
+`eve-link` executable was found on the shell's current `PATH`. The focused
+request-builder baseline passed 8 tests. The #61 schema-selection and facade
+test files passed 216 tests. The #62 model and facade test files passed 245
+tests. The full suite passed 1,055 tests after those changes. These checks did
+not sync dependencies.
+
+The #63 inventory identified timestamp boundaries in result models, transport
+responses, HTTP cache entries, cache-policy calculations, and persistent
+rate-limit reservations and cooldowns. The default factory stores HTTP cache
+and rate-limit state under the selected application directory, in `http_cache`
+and `rate_limit`. The selected directory can vary by configuration. The
+timestamp implementation and its isolated tests remain pending.
+
+1. **Establish the baseline (completed).** Review the existing builder and reusable tests
    (stage 1). Confirm the active development installation and project environment
    are distinct or shared; do not assume the installation is editable. Run
    focused baseline checks without syncing or installing dependencies.
-2. **Fix date selection (#61).** Test explicit matching and mismatched dates,
+2. **Fix date selection (#61; completed locally).** Test explicit matching and mismatched dates,
    malformed dates, omitted dates, `None`, and `latest`. Verify run, validate,
    and cache-check workflows reject mismatches before HTTP transport. This is
    required before claiming that generated requests are pinned end to end.
-3. **Tighten success status (#62).** Require an integer from `200` through `299`;
+3. **Tighten success status (#62; completed locally).** Require an integer from `200` through `299`;
    reject missing, null, boolean, and non-2xx statuses at public construction
    and decoding boundaries. Keep the `204` rules and test live, cache,
    revalidation, and pagination paths. A `304` revalidation uses the cached
