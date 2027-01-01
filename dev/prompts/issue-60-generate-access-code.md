@@ -57,6 +57,9 @@ response support and ownership of shared validation types are approved.
 - **Dependency:** Issue #63 tracks the approved timestamp refactor. Implement and
   run focused isolated tests before the development-install reset; verify the
   fresh installation before final generator integration.
+- **Related issue:** Issue #64 tracks preserving non-X-Pages `page` query
+  parameters in runtime requests and cache keys. It is not a prerequisite for
+  #60 while the approved generation safeguard remains in place.
 - **Approved:** Reuse suitable existing request-builder code and templates.
 - **Approved:** The final code generator supersedes the existing builder. Retire
   its Python API without a compatibility wrapper.
@@ -76,6 +79,11 @@ response support and ownership of shared validation types are approved.
   callers; do not add another integration envelope.
 - **Approved:** Pin the compatibility date without a caller override. Include
   operation IDs in generated function docstrings.
+- **Approved:** Omit the query parameter `page` from X-Pages factories because
+  eve-link owns it. Fail generation if an operation declares `page` without a
+  recognized X-Pages contract.
+- **Approved:** Fail generation for caller-supplied nullable path, query, or
+  header parameters until their wire behavior is supported.
 - **Approved:** Create a safe dereferencer for generator input before analyzing
   response schemas. Preserve supported reference siblings and provenance;
   diagnose unsupported or cyclic references instead of losing information.
@@ -104,7 +112,11 @@ response support and ownership of shared validation types are approved.
 - **Approved:** Use `msgspec.UNSET` to distinguish an omitted optional response
   field from an explicitly null field.
 - **Approved:** Check every `oneOf` branch against the original schema, then
-  convert the sole matching branch. Zero or multiple matches are invalid.
+  convert the sole matching branch. Zero or multiple matches are invalid,
+  except for the documented freelance parameters exception.
+- **Approved:** For the known `2026-11-19` freelance parameters schema, validate
+  only the parameter map and object shapes. Document that the objects' contents
+  and their `oneOf` variants are not validated.
 - **Approved:** Enforce `uniqueItems` using JSON value equality while retaining
   arrays as ordered lists. Include this constraint when checking `oneOf` branches.
 - **Approved:** Treat response `format` values as type annotations initially;
@@ -116,7 +128,8 @@ response support and ownership of shared validation types are approved.
   `unsupported_status`, and `invalid_response`, with safe messages.
 - **Approved:** Reject undefined extra response properties. Where the schema
   defines an `additionalProperties` value schema, validate the extra values and
-  include them in the validated model.
+  include them in the validated model, except for the documented freelance
+  parameters exception.
 - **Approved:** Represent map-only objects as typed dictionaries. Represent
   objects with both declared and additional properties as frozen structs with a
   typed, collision-safe `additional_properties` field.
@@ -459,6 +472,29 @@ The new generator should use the immutable operation index and parameter schemas
 where possible. It must not infer unsupported array, object, enum, or format types
 as plain strings.
 
+For an operation whose pagination is identified as X-Pages, omit its `page`
+query parameter from the generated factory; eve-link supplies it internally.
+If an operation declares a `page` query parameter but is not identified as
+X-Pages, fail generation with a diagnostic naming the operation. Do not
+silently omit the parameter or publish a partial package. The cached
+`2026-11-19` schema has 38 operations with a `page` query parameter, all
+identified as X-Pages.
+
+Issue #64 tracks the separate runtime fix for non-X-Pages `page` values. Keep
+the generation safeguard unless a later decision changes this plan after that
+runtime behavior is verified.
+
+For caller-supplied path, query, and header parameters, fail generation when
+the schema permits `null`. Name the operation, parameter, and location in the
+diagnostic, and leave existing output untouched. Do not silently omit an
+explicit null or serialize it as the Python string `"None"`. Preserve the
+existing omission behavior for optional, non-nullable parameters. The cached
+`2026-11-19` schema has no nullable request parameters.
+
+Future support requires an agreed wire encoding and a way to distinguish
+omission from an explicit null, such as `msgspec.UNSET`. It is not part of the
+first generator implementation.
+
 Generated request factories must let callers supply the optional `user_data`
 string and pass it to `EsiRequest` without inventing an identifier or requiring
 one. When omitted, preserve the request model's omitted-field semantics.
@@ -475,9 +511,10 @@ type OrderType = Literal["buy", "sell"]
 
 Callers pass the underlying values directly. Type hints do not enforce values at
 runtime: retain schema-based request validation and surface invalid values.
-Handle optional and nullable arguments according to their schema, and report
-unsupported literal values or naming collisions explicitly. This decision applies
-to request arguments; response model representation remains a separate decision.
+Handle supported optional parameters according to their schema and the policy
+above. Report unsupported literal values or naming collisions explicitly. This
+decision applies to request arguments; response model representation remains
+a separate decision.
 
 Generated factory and validation function docstrings must identify the original
 ESI operation ID.
@@ -624,7 +661,7 @@ body; it must not guess the status from the shape.
 ### Additional Properties
 
 Generated validators must apply this policy to response objects at every nesting
-level:
+level, except for the documented freelance parameters exception below:
 
 - If `additionalProperties` is omitted, reject extra properties with
   `ValidationFailure`; do not ignore or silently discard them.
@@ -663,16 +700,38 @@ omit the keyword and two schema-valued declarations:
 - `FreelanceJobsDetailConfiguration.parameters` maps arbitrary keys to values
   described by `oneOf`.
 
-The `oneOf` alternatives in the latter can overlap. Evaluate exactly-one-match
-semantics against the original schema; do not make alternatives artificially
-exclusive by applying the stricter omitted-property policy during branch
-selection. Validate all branches individually against the original schema and
-convert the sole matching branch to its typed model. Return an
-`invalid_response` failure for zero or multiple matches. Do not rely on direct
-msgspec conversion of unions of untagged structs. Apply the documented
-format-as-annotation policy when checking branches. If a construct cannot be
-supported faithfully within this scope, fail generation explicitly rather than
-claiming the response is fully validated.
+The `oneOf` alternatives in the latter overlap. Under the general
+exactly-one-match and strict extra-property rules, no value in a nonempty
+`parameters` map can pass. Apply the approved exception below to that known
+schema rather than silently producing an unusable validator.
+
+Elsewhere, evaluate exactly-one-match semantics against the original schema;
+do not make alternatives artificially exclusive by applying the stricter
+omitted-property policy during branch selection. Validate all branches
+individually against the original schema and convert the sole matching branch
+to its typed model. Return an `invalid_response` failure for zero or multiple
+matches. Do not rely on direct msgspec conversion of unions of untagged structs.
+Apply the documented format-as-annotation policy when checking branches. If a
+construct cannot be supported faithfully within this scope, fail generation
+explicitly rather than claiming the response is fully validated.
+
+#### Freelance Parameters Exception
+
+For `FreelanceJobsDetailConfiguration.parameters` in the known `2026-11-19`
+schema, represent the value as `dict[str, dict[str, object]]`. Require a
+string-keyed map whose values are string-keyed objects, but do not validate the
+contents of those objects or select among their `oneOf` branches. Preserve those
+contents without mutating the original response. Return `invalid_response` if
+the map or one of its values does not have the required shape.
+
+Limit this exception to that compatibility date and component path. Verify that
+the schema matches the known component and variant structure before applying
+the exception; if it differs, fail generation with a clear diagnostic instead
+of applying it blindly. Other schemas retain the normal `oneOf` rules.
+
+Document the reduced guarantee in the generated package and the affected
+validator, as well as in maintained usage documentation. Continue normal
+validation of all other response fields and retain the original `EsiSuccess`.
 
 Use these approved representations for schema-defined additional properties:
 
@@ -933,8 +992,9 @@ be reused. Do not retain a separate command unless that is explicitly decided.
 ## Proposed Order of Work
 
 The stages below group work by topic. Follow this order rather than treating
-their numbers as execution dependencies. The four issues are open as of
+their numbers as execution dependencies. The five issues are open as of
 2027-01-01. No issue completion or development-install reset is recorded here.
+Track #64 independently of the ordered work below.
 
 1. **Establish the baseline.** Review the existing builder and reusable tests
    (stage 1). Confirm the active development installation and project environment
@@ -1064,7 +1124,8 @@ Tasks:
 - Add Jinja templates for `models/__init__.py` and tag modules.
 - Generate scalar, enum, array, object, and nullable models.
 - Preserve schema-defined and validated additional property values in the
-  generated model; reject undefined extras.
+  generated model; reject undefined extras except inside the documented
+  freelance parameters exception.
 - Skip schemas with `additionalProperties: true` and affected dependent
   artifacts, and include the skipped-schema report in the package docstring.
 - Use `msgspec.field(name=...)` for Python-invalid or renamed fields.
@@ -1094,7 +1155,8 @@ Tasks:
 - Generate `validate_<operation_id>` functions.
 - Generate an operation-ID lookup with the approved broad `Validator` type.
 - Use strict msgspec conversion for supported types and explicit branch
-  validation for `oneOf`; do not rely on untagged struct-union conversion.
+  validation for `oneOf`, except for the approved freelance parameters
+  exception; do not rely on untagged struct-union conversion.
 - Check schema-declared array uniqueness using JSON equality before returning a
   validated result, including during original-schema `oneOf` branch selection.
 - Accept `EsiSuccess` and return either `ValidatedSuccess` with the typed value
@@ -1110,7 +1172,8 @@ Exit criteria:
 - Valid fixtures decode to the typed model.
 - Invalid fixtures surface validation errors in the approved form.
 - Defined additional property values are validated and retained; undefined
-  extra properties fail, including in nested objects.
+  extra properties fail, including in nested objects, except inside the
+  documented freelance parameters exception.
 - An invalid success with `http_status=None` returns `ValidationFailure` if it
   reaches the validator, even if its body otherwise matches. After #62, also
   verify rejection at the public model boundary without weakening that boundary.
@@ -1280,6 +1343,19 @@ Required test categories:
     applicable, cover missing and null timestamps, explicit timestamps,
     equivalent offsets, conflicting instants, and malformed values. Verify the
     loader does not silently discard an explicit timestamp.
+43. Verify X-Pages factories omit `page`. Verify an operation with a `page`
+    query parameter and no recognized X-Pages contract fails generation with an
+    operation-specific diagnostic and leaves existing output untouched.
+44. Verify nullable caller-supplied path, query, and header parameters fail
+    generation with an operation- and parameter-specific diagnostic and leave
+    existing output untouched. Verify optional non-nullable parameters retain
+    their omission behavior.
+45. Verify the freelance parameters exception accepts object values without
+    validating their contents, rejects non-map and non-object values, preserves
+    the original response, and leaves other response fields and unrelated
+    `oneOf` schemas under their normal validation rules. Verify changed
+    component or variant structure fails generation instead of applying the
+    exception blindly.
 
 Tests must use mock or fixture schemas. They must not make network requests.
 
@@ -1383,7 +1459,8 @@ Issue 60 is complete when:
   migration approach.
 - Supported response schemas become tag-grouped msgspec models.
 - Operation-named validation functions accept successful responses, return
-  validated output, and reject invalid payloads.
+  validated output, and reject payloads that violate their documented
+  validation scope.
 - Direct validators expose specific types; dynamic lookup provides the broader
   read-only success interface and reports unknown operations.
 - Maintained integration examples show caller-owned execution, validation, and
