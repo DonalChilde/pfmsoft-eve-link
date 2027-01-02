@@ -8,6 +8,7 @@ from types import MappingProxyType
 
 from whenever import Instant
 
+from pfmsoft.eve_link.codegen._docstrings import render_docstring
 from pfmsoft.eve_link.codegen.input import GenerationInput
 from pfmsoft.eve_link.codegen.models import (
     generate_response_models,
@@ -119,7 +120,9 @@ def generate_package(
         f"{skipped_schema_report(context.diagnostics)}"
     )
     init = (
-        f"{notes!r}\n\n"
+        f"{render_docstring(notes)}\n\n"
+        "from typing import Literal\n\n"
+        f"type AcceptLanguage = Literal[{', '.join(repr(value) for value in languages)}]\n\n"
         f"COMPATIBILITY_DATE = {context.compatibility_date!r}\n"
         f"SCHEMA_RECEIVED_AT = {received_at!r}\n"
         f"AVAILABLE_LANGUAGES = {languages!r}\n"

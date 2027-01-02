@@ -1,15 +1,17 @@
 """Tests for complete generated access-code packages."""
 
+import ast
 import asyncio
 import importlib
 import importlib.util
 import json
 import pkgutil
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from copy import deepcopy
 from importlib.resources import files
+from inspect import cleandoc, signature
 from pathlib import Path
-from typing import Self
+from typing import Self, get_args
 
 import msgspec
 import pytest
@@ -23,6 +25,7 @@ from pfmsoft.eve_link import (
     ValidatedSuccess,
     ValidationFailure,
 )
+from pfmsoft.eve_link.codegen._docstrings import render_docstring
 from pfmsoft.eve_link.codegen.generator import (
     GenerationError,
     generate_package,
@@ -119,6 +122,92 @@ def test_generate_complete_package_and_validate_response(
     assert result.validated_model.players == 12
 
 
+def test_generated_modules_and_functions_use_triple_quoted_docstrings() -> None:
+    """Emit real, consistently quoted docstrings throughout generated code."""
+    generated = generate_package(schema=_schema())
+    _assert_generated_docstrings(generated.files)
+
+
+def test_generated_factories_share_one_language_type(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use the package-level language alias across operation modules."""
+    schema = _schema()
+    assert schema.raw_schema is not None
+    status = schema.raw_schema["paths"]["/status/"]["get"]
+    other = deepcopy(status)
+    other["operationId"] = "GetOther"
+    other["tags"] = ["Other"]
+    schema.raw_schema["paths"]["/other/"] = {"get": other}
+    generated = generate_package(schema=schema, package_name="shared_language_test")
+    publish_package(package=generated, parent=tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    package = importlib.import_module("shared_language_test")
+    status_module = importlib.import_module(
+        "shared_language_test.request_factory.status"
+    )
+    other_module = importlib.import_module("shared_language_test.request_factory.other")
+    assert get_args(package.AcceptLanguage.__value__) == ("en", "de")
+    assert package.AcceptLanguage in get_args(
+        signature(status_module.get_status).parameters["accept_language"].annotation
+    )
+    assert package.AcceptLanguage in get_args(
+        signature(other_module.get_other).parameters["accept_language"].annotation
+    )
+    assert not hasattr(status_module, "GetStatusAcceptLanguage")
+    assert not hasattr(other_module, "GetOtherAcceptLanguage")
+
+
+def test_shared_language_type_rejects_conflicting_parameter_alias() -> None:
+    """Do not shadow the shared language type with another parameter enum."""
+    schema = _schema()
+    assert schema.raw_schema is not None
+    operation = schema.raw_schema["paths"]["/status/"]["get"]
+    operation["operationId"] = "Accept"
+    operation["parameters"].append(
+        {
+            "name": "Language",
+            "in": "header",
+            "schema": {"type": "string", "enum": ["other"]},
+        }
+    )
+    with pytest.raises(ValueError, match="Shared language type conflicts"):
+        generate_package(schema=schema)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'Use """quoted""" text.',
+        'Text ending with """',
+        r"Keep a literal \n sequence.",
+        "Keep a terminal backslash \\",
+        "Control characters: \x00\nNext line.",
+    ],
+)
+def test_generated_docstring_literals_preserve_schema_text(text: str) -> None:
+    """Keep arbitrary schema text safe and readable in generated Python."""
+    rendered = render_docstring(text)
+    parsed = ast.parse(rendered)
+    assert ast.get_docstring(parsed) == cleandoc(text)
+
+
+def _assert_generated_docstrings(sources: Mapping[str, str]) -> None:
+    for path, source in sources.items():
+        module = ast.parse(source, filename=path)
+        assert ast.get_docstring(module), path
+        module_doc = ast.get_source_segment(source, module.body[0])
+        assert module_doc is not None and module_doc.lstrip("r").startswith('"""'), path
+        for node in ast.walk(module):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                assert ast.get_docstring(node), f"{path}:{node.name}"
+                function_doc = ast.get_source_segment(source, node.body[0])
+                assert function_doc is not None and function_doc.lstrip("r").startswith(
+                    '"""'
+                ), f"{path}:{node.name}"
+
+
 def test_generate_and_import_package_from_pinned_esi_schema(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -126,6 +215,7 @@ def test_generate_and_import_package_from_pinned_esi_schema(
     snapshot = files("tests.resources").joinpath("esi_schema_2026-11-19.json")
     schema = resolve_generation_input(json.loads(snapshot.read_bytes()))
     generated = generate_package(schema=schema, package_name="snapshot_generated")
+    _assert_generated_docstrings(generated.files)
     publish_package(package=generated, parent=tmp_path)
     monkeypatch.syspath_prepend(str(tmp_path))
 

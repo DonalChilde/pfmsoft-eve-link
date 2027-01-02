@@ -38,6 +38,10 @@ not the time of an ESI response. It is an offset ISO timestamp normalized to
 UTC. The generator version records provenance; it does not guarantee
 compatibility with other eve-link versions.
 
+The package root also exposes `AcceptLanguage`, a shared `Literal` type for
+the schema's supported languages. Request factories use this type for their
+`accept_language` argument.
+
 Factories pin every request to the generated compatibility date. They do not
 accept an override for that date. Eve-link must have that exact schema available
 when it runs the request. A newer cached schema does not replace the pinned

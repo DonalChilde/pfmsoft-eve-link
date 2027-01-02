@@ -58,7 +58,7 @@ floors and environment, including diskcache-oxide 1.0.12; the full suite passes.
 The maintained integration guide and expanded mocked integration coverage are
 in place. A pinned full-schema test resource exercises offline generation and
 imports. One live status response passed its generated validator. The full
-suite passed 1,172 tests; focused Ruff and whitespace checks passed. The user-approved
+suite passed 1,186 tests; focused Ruff and whitespace checks passed. The user-approved
 exceptions for
 `GetCorporationsProjectsDetail` and `GetFreelanceJobsDetail` remain narrowly
 guarded; other unsupported schemas still fail closed. Issues #61 and #62 are
@@ -112,6 +112,10 @@ validation types are approved.
   diagnose unsupported or cyclic references instead of losing information.
 - **Approved:** Use named `Literal` type aliases rather than enums for request
   arguments with finite schema-defined values.
+- **Approved:** Expose a single package-level `AcceptLanguage` literal type
+  for request factories instead of per-operation language aliases.
+- **Approved:** Generate triple-double-quoted docstrings, including schema
+  operation and parameter descriptions where available.
 - **Approved:** Document each success status and its result shape in generated
   request factory and validation function docstrings.
 - **Approved:** All release metadata constants are required. Fail generation
@@ -1487,6 +1491,29 @@ Exit criteria:
 ### Stage 8: Document the Generated API
 
 Purpose: make the release-pinned package usable.
+
+Latest checkpoint: generated modules, functions, and response classes have
+triple-double-quoted docstrings. Factory docstrings include available schema
+descriptions and generated arguments. Factories share the package-level
+`AcceptLanguage` type. A full-schema package generated under `dev/tmp` passes
+the configured Ruff checks; the full project suite passes 1,186 tests.
+
+Follow-up: removed redundant casts from generated validators while retaining
+explicit result annotations. The focused validator and access-code tests pass
+33 cases. The regenerated package in
+`dev/tmp/issue60-docstring-check/generated-typed/` passes Ruff and Ty.
+For Ty, use `--no-respect-ignore-files` and add the generated package's parent
+with `--extra-search-path` so its relative imports resolve.
+
+Public script example: generated the latest cached schema (`2026-11-19`) into
+`dev/proof-scripts/access-code-example/generated_esi/`, alongside
+`example.py`. The script has a PEP 723 dependency header using this checkout.
+It checks the existing schema cache before running and needs no authorized
+characters. A live run validated all three responses: status, Tritanium market
+history in Lonetrek, and a read-only universe name lookup. Ruff and Ty pass for
+the script and generated package. The user moved the example directory out of
+`proof-output/`: executable scripts belong in the proof-scripts directory or
+named script subdirectories, while `proof-output/` is reserved for script output.
 
 Tasks:
 

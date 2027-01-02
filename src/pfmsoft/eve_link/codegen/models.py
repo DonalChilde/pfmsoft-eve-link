@@ -10,6 +10,7 @@ from urllib.parse import unquote
 
 from jinja2 import Environment, PackageLoader
 
+from pfmsoft.eve_link.codegen._docstrings import render_docstring
 from pfmsoft.eve_link.codegen.schema import (
     ReferenceProvenance,
     ResponseModelCandidate,
@@ -33,6 +34,16 @@ _SUPPORTED_ANNOTATIONS = frozenset(
         "xml",
     }
 )
+
+
+def natural_sort_key(value: str) -> tuple[tuple[int, int | str], ...]:
+    """Sort generated names numerically within otherwise textual names."""
+    return tuple(
+        (0, int(part)) if part.isascii() and part.isdecimal() else (1, part)
+        for part in re.split(r"([0-9]+)", value)
+    )
+
+
 _SUPPORTED_SCHEMA_KEYWORDS = _SUPPORTED_ANNOTATIONS | {
     "additionalProperties",
     "enum",
@@ -166,6 +177,8 @@ class _TagRenderer:
     tag: str
     compatibility_date: str
     definitions: list[str] = field(default_factory=list)
+    uses_literal: bool = False
+    uses_msgspec: bool = False
     registered: dict[str, tuple[str, object]] = field(default_factory=dict)
     one_of_types: dict[OneOfTypeKey, str] = field(default_factory=dict)
     one_of_tags: dict[OneOfTypeKey, OneOfTag] = field(default_factory=dict)
@@ -194,6 +207,7 @@ class _TagRenderer:
         if not isinstance(values, (list, tuple)) or not values:
             raise ModelGenerationError("Enum schemas must declare at least one value")
         alias = f"{name}Enum"
+        self.uses_literal = True
         expression = f"Literal[{', '.join(_literal_value(item) for item in values)}]"
         return self._emit_alias(name=alias, expression=expression)
 
@@ -544,6 +558,7 @@ class _TagRenderer:
         )
         if not self._reserve(name=model_name, kind="struct", shape=struct_shape):
             return model_name
+        self.uses_msgspec = True
         used_attributes: set[str] = set()
         fields: list[tuple[str, str]] = []
         sorted_properties = sorted(properties)
@@ -613,9 +628,17 @@ class _TagRenderer:
                 + "):"
             )
         ]
+        description = schema.get("description")
+        documentation = f"Response object for {operation_id}."
+        if isinstance(description, str) and description.strip():
+            documentation += f"\n\n{description.strip()}"
+        lines.append(
+            render_docstring(
+                documentation,
+                indent="    ",
+            )
+        )
         lines.extend(line for _, line in sorted(fields))
-        if not fields:
-            lines.append("    pass")
         self.definitions.append("\n".join(lines))
         return model_name
 
@@ -739,12 +762,16 @@ class _TagRenderer:
             loader=PackageLoader("pfmsoft.eve_link.templates", "codegen"),
             autoescape=False,
             keep_trailing_newline=True,
+            trim_blocks=True,
+            lstrip_blocks=True,
         )
         template = environment.get_template("models_tag.py.j2")
         return template.render(
-            docstring=repr("\n\n".join(notes)),
+            docstring=render_docstring("\n\n".join(notes)),
+            uses_literal=self.uses_literal,
+            uses_msgspec=self.uses_msgspec,
             definitions=self.definitions,
-            exports=sorted(set(exports) | set(self.registered)),
+            exports=sorted(set(exports) | set(self.registered), key=natural_sort_key),
         )
 
 
@@ -831,6 +858,8 @@ def generate_response_models(*, context: ResponseSchemaContext) -> GeneratedMode
         loader=PackageLoader("pfmsoft.eve_link.templates", "codegen"),
         autoescape=False,
         keep_trailing_newline=True,
+        trim_blocks=True,
+        lstrip_blocks=True,
     )
     exception_report = _opaque_json_exception_report(
         compatibility_date=context.compatibility_date,
@@ -877,7 +906,7 @@ def generate_response_models(*, context: ResponseSchemaContext) -> GeneratedMode
         )
     package_template = environment.get_template("models_package_init.py.j2")
     files["models/__init__.py"] = package_template.render(
-        docstring=repr("\n\n".join(package_notes)),
+        docstring=render_docstring("\n\n".join(package_notes)),
         modules=[module for module, _ in modules],
     )
     return GeneratedModels(

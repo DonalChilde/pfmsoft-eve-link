@@ -1,11 +1,17 @@
 {{ docstring }}
 
-{% for module in modules -%}
-from . import {{ module }}
+{% if modules|length == 1 %}
+from . import {{ modules[0] }}
+{% elif modules %}
+from . import (
+{% for module in modules %}
+    {{ module }},
+{% endfor %}
+)
+{% endif %}
 
-{% endfor -%}
 __all__ = [
-    {% for module in modules -%}
+{% for module in modules %}
     "{{ module }}",
-    {% endfor -%}
+{% endfor %}
 ]

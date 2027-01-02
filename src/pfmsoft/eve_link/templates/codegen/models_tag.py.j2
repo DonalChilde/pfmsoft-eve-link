@@ -1,15 +1,22 @@
 {{ docstring }}
 
+{% if uses_literal %}
 from typing import Literal
 
+{% endif %}
+{% if uses_msgspec %}
 import msgspec
+{% endif %}
 
+{% if definitions and definitions[0].startswith("class ") %}
+
+{% endif %}
 {% for definition in definitions %}
 {{ definition }}
 
 {% endfor %}
 __all__ = [
-    {% for export in exports -%}
+{% for export in exports %}
     "{{ export }}",
-    {% endfor -%}
+{% endfor %}
 ]

@@ -10,20 +10,21 @@ from pfmsoft.eve_link.validation import (
     Validator,
 )
 
-{% for module, _tag in modules -%}
+{% for module, _tag in modules %}
 from .{{ module }} import (
-{% for _operation_id, function_name in functions_by_module[module] -%}
+{% for _operation_id, function_name in functions_by_module[module] %}
     {{ function_name }},
-{% endfor -%}
+{% endfor %}
 )
 {% endfor %}
+
 VALIDATORS: Mapping[str, Validator] = MappingProxyType(
     {
-{% for module, _tag in modules -%}
-{% for operation_id, function_name in functions_by_module[module] -%}
+{% for module, _tag in modules %}
+{% for operation_id, function_name in functions_by_module[module] %}
         "{{ operation_id }}": {{ function_name }},
-{% endfor -%}
-{% endfor -%}
+{% endfor %}
+{% endfor %}
     }
 )
 
@@ -45,9 +46,7 @@ __all__ = [
     "ValidationFailure",
     "Validator",
     "get_validator",
-{% for module, _tag in modules -%}
-{% for _operation_id, function_name in functions_by_module[module] -%}
+{% for function_name in exports %}
     "{{ function_name }}",
-{% endfor -%}
-{% endfor -%}
+{% endfor %}
 ]

@@ -9,6 +9,7 @@ from typing import cast
 
 from jinja2 import Environment, PackageLoader
 
+from pfmsoft.eve_link.codegen._docstrings import render_docstring
 from pfmsoft.eve_link.codegen.input import GenerationInput
 from pfmsoft.eve_link.codegen.models import class_part, tag_module_name
 from pfmsoft.eve_link.codegen.schema import (
@@ -115,16 +116,23 @@ def _parameter(
     operation_id: str,
     index: OperationIndex,
     aliases: dict[str, str],
-) -> tuple[str, str, str, bool]:
+) -> tuple[str, str, str, bool, bool]:
     try:
         resolved = safe_dereference_schema(
             root=index.schema_document, schema=parameter.schema
         ).schema
+        shared_language = (
+            parameter.location == "header"
+            and parameter.name.casefold() == "accept-language"
+            and resolved.get("enum") is not None
+        )
         hint = _parameter_type(
             resolved,
             alias=f"{class_part(operation_id)}{class_part(parameter.name)}",
-            aliases=aliases,
+            aliases={} if shared_language else aliases,
         )
+        if shared_language:
+            hint = "AcceptLanguage"
     except ValueError as error:
         raise RequestFactoryGenerationError(
             f"{operation_id} {parameter.location} parameter {parameter.name!r}: {error}"
@@ -139,7 +147,67 @@ def _parameter(
         parameter.name,
         hint,
         parameter.required and not has_header_default,
+        shared_language,
     )
+
+
+def _parameter_descriptions(
+    *,
+    root: Mapping[str, object],
+    path_item: Mapping[str, object],
+    operation: Mapping[str, object],
+) -> dict[tuple[str, str], str]:
+    descriptions: dict[tuple[str, str], str] = {}
+    for source in (path_item, operation):
+        parameters = source.get("parameters", ())
+        if not isinstance(parameters, (list, tuple)):
+            continue
+        for value in parameters:
+            parameter = resolve_reference_object(root, value=value)
+            name, location = parameter.get("name"), parameter.get("in")
+            if not isinstance(name, str) or not isinstance(location, str):
+                continue
+            key = (location, name.casefold() if location == "header" else name)
+            description = parameter.get("description")
+            descriptions[key] = (
+                description.strip() if isinstance(description, str) else ""
+            )
+    return descriptions
+
+
+def _factory_docstring(
+    *,
+    operation_id: str,
+    compatibility_date: str,
+    raw_operation: Mapping[str, object],
+    arguments: list[tuple[str, str]],
+    response_doc: str | None,
+) -> str:
+    lines = [f"Build a request for {operation_id}."]
+    details: list[str] = []
+    for field in ("summary", "description"):
+        value = raw_operation.get(field)
+        if isinstance(value, str) and value.strip() and value.strip() not in details:
+            details.append(value.strip())
+    for detail in details:
+        lines.extend(("", detail))
+    lines.extend(("", "Args:"))
+    for name, description in arguments:
+        description_lines = description.splitlines()
+        lines.append(f"    {name}: {description_lines[0]}")
+        lines.extend(
+            f"        {line}" if line else "" for line in description_lines[1:]
+        )
+    lines.extend(
+        (
+            "",
+            "Returns:",
+            f"    A request pinned to compatibility date `{compatibility_date}`.",
+        )
+    )
+    if response_doc is not None:
+        lines.extend(("", response_doc))
+    return "\n".join(lines)
 
 
 def generate_request_factories(
@@ -157,6 +225,8 @@ def generate_request_factories(
     aliases: dict[str, dict[str, str]] = {}
     functions: dict[str, list[str]] = {}
     tags: dict[str, str] = {}
+    authenticated_modules: set[str] = set()
+    language_modules: set[str] = set()
     used_functions: set[str] = set()
     for operation in sorted(
         index.operations.values(), key=lambda item: item.operation_id
@@ -173,6 +243,11 @@ def generate_request_factories(
                 f"{operation.operation_id}: invalid operation"
             )
         raw_operation = cast(Mapping[str, object], operation_value)
+        descriptions = _parameter_descriptions(
+            root=index.schema_document,
+            path_item=path_item,
+            operation=raw_operation,
+        )
         raw_tags = raw_operation.get("tags", ())
         if not isinstance(raw_tags, (tuple, list)):
             raise RequestFactoryGenerationError(
@@ -200,6 +275,7 @@ def generate_request_factories(
             )
         used_functions.add(function_name)
         arguments: list[str] = []
+        argument_docs: list[tuple[str, str]] = []
         assignments: dict[str, list[str]] = {"path": [], "query": [], "header": []}
         used_names = {
             "user_data",
@@ -218,12 +294,14 @@ def generate_request_factories(
                         f"{operation.operation_id} query page requires X-Pages pagination"
                     )
                 continue
-            name, wire_name, hint, required = _parameter(
+            name, wire_name, hint, required, shared_language = _parameter(
                 parameter=parameter,
                 operation_id=operation.operation_id,
                 index=index,
                 aliases=module_aliases,
             )
+            if shared_language:
+                language_modules.add(module)
             if name in used_names:
                 raise RequestFactoryGenerationError(
                     f"{operation.operation_id}: parameter name collision for {name!r}"
@@ -232,6 +310,14 @@ def generate_request_factories(
             arguments.append(
                 f"{name}: {hint}" if required else f"{name}: {hint} | None = None"
             )
+            description_key = (
+                parameter.location,
+                wire_name.casefold() if parameter.location == "header" else wire_name,
+            )
+            description = descriptions.get(description_key) or (
+                f"{parameter.location.capitalize()} parameter `{wire_name}`."
+            )
+            argument_docs.append((name, description))
             value = f"{wire_name!r}: {name}"
             assignments[parameter.location].append(value)
         security = raw_operation.get(
@@ -252,7 +338,17 @@ def generate_request_factories(
             )
         authenticated = bool(security_items) and any(security_items)
         if authenticated:
+            authenticated_modules.add(module)
             arguments.extend(("auth_character_id: int", "credential_name: str"))
+            argument_docs.extend(
+                (
+                    ("auth_character_id", "Character ID used for authorization."),
+                    (
+                        "credential_name",
+                        "Name of the credential used for authorization.",
+                    ),
+                )
+            )
         has_body = "requestBody" in raw_operation
         if has_body:
             arguments.append(
@@ -260,18 +356,37 @@ def generate_request_factories(
                 if operation.request_body_required
                 else "request_body: object = msgspec.UNSET"
             )
-        arguments.append("user_data: str | msgspec.UnsetType = msgspec.UNSET")
-        candidate = candidates.get(operation.operation_id)
-        docstring = (
-            validator_docstring(candidate).replace(
-                "Validate successful responses", "Build a request"
+            body = resolve_reference_object(
+                index.schema_document, value=raw_operation["requestBody"]
             )
-            if candidate is not None
-            else f"Build a request for {operation.operation_id}."
+            body_description = body.get("description")
+            argument_docs.append(
+                (
+                    "request_body",
+                    body_description.strip()
+                    if isinstance(body_description, str) and body_description.strip()
+                    else "JSON request body.",
+                )
+            )
+        arguments.append("user_data: str | msgspec.UnsetType = msgspec.UNSET")
+        argument_docs.append(
+            ("user_data", "Optional caller-provided correlation value.")
+        )
+        candidate = candidates.get(operation.operation_id)
+        docstring = _factory_docstring(
+            operation_id=operation.operation_id,
+            compatibility_date=index.compatibility_date,
+            raw_operation=raw_operation,
+            arguments=argument_docs,
+            response_doc=(
+                validator_docstring(candidate).split("\n", 1)[1].strip()
+                if candidate is not None
+                else None
+            ),
         )
         lines = [
             f"def {function_name}(*, {', '.join(arguments)}) -> EsiRequest:",
-            f"    {docstring!r}",
+            render_docstring(docstring, indent="    "),
             "    return EsiRequest(",
             f"        operation_id={operation.operation_id!r},",
             f"        compatibility_date={index.compatibility_date!r},",
@@ -292,23 +407,34 @@ def generate_request_factories(
             lines.append("        request_body=request_body,")
         lines.append("    )")
         functions.setdefault(module, []).append("\n".join(lines))
+    for module in language_modules:
+        if "AcceptLanguage" in aliases[module]:
+            raise RequestFactoryGenerationError(
+                f"Shared language type conflicts with an alias in {module}"
+            )
     environment = Environment(
         loader=PackageLoader("pfmsoft.eve_link.templates", "codegen"),
         autoescape=False,
         keep_trailing_newline=True,
+        trim_blocks=True,
+        lstrip_blocks=True,
     )
     template = environment.get_template("request_factory_tag.py.j2")
     files = {
         f"request_factory/{module}.py": template.render(
-            docstring=repr(f"Generated request factories for {tags[module]}."),
+            docstring=render_docstring(
+                f"Generated request factories for {tags[module]}."
+            ),
             aliases=sorted(aliases[module].items()),
+            authenticated=module in authenticated_modules,
+            shared_language=module in language_modules,
             functions=functions[module],
         )
         for module in sorted(functions)
     }
     init_template = environment.get_template("models_package_init.py.j2")
     files["request_factory/__init__.py"] = init_template.render(
-        docstring=repr("Generated schema-pinned request factories."),
+        docstring=render_docstring("Generated schema-pinned request factories."),
         modules=sorted(functions),
     )
     return GeneratedRequestFactories(files=files)

@@ -8,7 +8,12 @@ from types import MappingProxyType
 
 from jinja2 import Environment, PackageLoader
 
-from pfmsoft.eve_link.codegen.models import GeneratedModels, tag_module_name
+from pfmsoft.eve_link.codegen._docstrings import render_docstring
+from pfmsoft.eve_link.codegen.models import (
+    GeneratedModels,
+    natural_sort_key,
+    tag_module_name,
+)
 from pfmsoft.eve_link.codegen.schema import (
     ResponseModelCandidate,
     ResponseSchemaContext,
@@ -127,11 +132,9 @@ def _status_decoder(
             f"{operation_id} response {status_code} has no generated model type"
         )
     decoder = (
-        "lambda value: cast("
-        f"{model_module}.{model_type}, "
-        "msgspec.convert("
+        "lambda value: msgspec.convert("
         f"value, type={model_module}.{model_type}, strict=True"
-        "))"
+        ")"
     )
     if model_status_code is None:
         raise ValidatorGenerationError(
@@ -153,11 +156,9 @@ def _status_decoder(
     tagged = []
     for path, branches in sorted(branch_groups.items()):
         callbacks = ", ".join(
-            f"{index}: lambda value: cast("
-            f"{model_module}.{branch_type}, "
-            "msgspec.convert("
+            f"{index}: lambda value: msgspec.convert("
             f"value, type={model_module}.{branch_type}, strict=True"
-            "))"
+            ")"
             for index, branch_type in sorted(branches.items())
         )
         nested.append(f"{path!r}: {{{callbacks}}}")
@@ -235,8 +236,9 @@ def _render_validator(
     return (
         f"def {function_name}(success: EsiSuccess) -> "
         f"ValidatedSuccess[{return_type}] | ValidationFailure:\n"
-        f"    {validator_docstring(candidate)!r}\n"
-        "    result = _validate_generated_response(\n"
+        f"{render_docstring(validator_docstring(candidate), indent='    ')}\n"
+        f"    result: ValidatedSuccess[{return_type}] | ValidationFailure = "
+        "_validate_generated_response(\n"
         "        success=success,\n"
         f"        operation_id={candidate.operation_id!r},\n"
         f"        compatibility_date={compatibility_date!r},\n"
@@ -245,7 +247,7 @@ def _render_validator(
         "        one_of_decoders={" + ", ".join(status_one_of_decoders) + "},\n"
         "        one_of_tags={" + ", ".join(status_one_of_tags) + "},\n"
         "    )\n"
-        f"    return cast(ValidatedSuccess[{return_type}] | ValidationFailure, result)"
+        "    return result"
     )
 
 
@@ -294,6 +296,8 @@ def generate_response_validators(
         loader=PackageLoader("pfmsoft.eve_link.templates", "codegen"),
         autoescape=False,
         keep_trailing_newline=True,
+        trim_blocks=True,
+        lstrip_blocks=True,
     )
     files: dict[str, str] = {}
     for module_name, tag in modules:
@@ -313,17 +317,29 @@ def generate_response_validators(
             operation_function_name(candidate.operation_id) for candidate in candidates
         ]
         files[f"validation/{module_name}.py"] = template.render(
-            tag=tag,
+            docstring=render_docstring(
+                f"Generated response validators for the {tag} tag."
+            ),
             module_name=module_name,
             model_module=model_module,
+            uses_msgspec=any(
+                response.schema is not None
+                for candidate in candidates
+                for response in candidate.responses
+            ),
             functions=functions,
-            exports=sorted(exports),
+            exports=sorted(exports, key=natural_sort_key),
         )
 
     functions_by_module = {
         module: [
             (candidate.operation_id, operation_function_name(candidate.operation_id))
-            for candidate in sorted(by_tag[tag], key=lambda item: item.name)
+            for candidate in sorted(
+                by_tag[tag],
+                key=lambda item: natural_sort_key(
+                    operation_function_name(item.operation_id)
+                ),
+            )
         ]
         for module, tag in modules
     }
@@ -331,5 +347,9 @@ def generate_response_validators(
     files["validation/__init__.py"] = package_template.render(
         modules=modules,
         functions_by_module=functions_by_module,
+        exports=sorted(
+            (name for entries in functions_by_module.values() for _, name in entries),
+            key=natural_sort_key,
+        ),
     )
     return GeneratedValidators(files=files)

@@ -1,13 +1,23 @@
 {{ docstring }}
 
+{% if aliases %}
 from typing import Literal
 
+{% endif %}
 import msgspec
 
-from pfmsoft.eve_link.models import EsiAuthorization, EsiRequest
+from pfmsoft.eve_link.models import {% if authenticated %}EsiAuthorization, {% endif %}EsiRequest
+{% if shared_language %}
 
+from .. import AcceptLanguage
+{% endif %}
+
+{% if not aliases %}
+
+{% endif %}
 {% for name, expression in aliases %}
 type {{ name }} = {{ expression }}
+
 {% endfor %}
 {% for function in functions %}
 {{ function }}

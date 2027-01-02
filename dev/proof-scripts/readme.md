@@ -25,6 +25,9 @@ Check the script itself for any specific arguments or prerequisites.
 
 ## Directory layout
 
+Keep executable scripts here or in named script subdirectories. Use
+`proof-output/` for files produced by scripts, not for the scripts themselves.
+
 - `tests/` - Tests specific to the proof scripts. Put durable application
   regression tests in the project-level `tests/` directory instead.
 - `logging/` - Log files produced by proof scripts.

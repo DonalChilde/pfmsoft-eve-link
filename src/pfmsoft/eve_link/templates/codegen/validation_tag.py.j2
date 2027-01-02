@@ -1,9 +1,9 @@
-"""Generated response validators for the {{ tag }} tag."""
+{{ docstring }}
 
-from typing import cast
-
+{% if uses_msgspec %}
 import msgspec
 
+{% endif %}
 from pfmsoft.eve_link.models import EsiSuccess
 from pfmsoft.eve_link.validation import (
     ValidatedSuccess,
@@ -13,12 +13,13 @@ from pfmsoft.eve_link.validation import (
 
 from ..models import {{ module_name }} as {{ model_module }}
 
+
 {% for function in functions %}
 {{ function }}
 
 {% endfor %}
 __all__ = [
-    {% for export in exports -%}
+{% for export in exports %}
     "{{ export }}",
-    {% endfor -%}
+{% endfor %}
 ]

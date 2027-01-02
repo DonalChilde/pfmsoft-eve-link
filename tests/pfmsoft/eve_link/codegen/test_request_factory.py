@@ -1,6 +1,7 @@
 """Tests for schema-pinned request factory generation."""
 
 import importlib
+import inspect
 from pathlib import Path
 
 import msgspec
@@ -130,6 +131,76 @@ def test_factory_pins_date_and_preserves_optional_correlation(
         module.get_item(item_id=42, compatibility_date="latest")
     with pytest.raises(TypeError):
         module.get_item(item_id=42, x_compatibility_date="2026-12-10")
+
+
+def test_factory_documents_schema_and_generated_arguments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Include operation details and resolved parameter descriptions safely."""
+    schema = _schema(security=[{"oauth": ["scope"]}], with_body=True)
+    assert schema.raw_schema is not None
+    root = schema.raw_schema
+    item = root["paths"]["/items/{item_id}/"]
+    operation = item["get"]
+    operation["summary"] = "Find items"
+    operation["description"] = (
+        'Search for """items""" using a \\literal value.\n'
+        "Text after the embedded quotes."
+    )
+    root["components"] = {
+        "parameters": {
+            "ItemId": {
+                "name": "item_id",
+                "in": "path",
+                "required": True,
+                "description": "The requested item.",
+                "schema": {"type": "integer"},
+            }
+        }
+    }
+    operation["parameters"][0] = {"$ref": "#/components/parameters/ItemId"}
+    item["parameters"] = [
+        {
+            "name": "order_type",
+            "in": "query",
+            "description": "Inherited order description.",
+            "schema": {"type": "string"},
+        },
+        {
+            "name": "scope",
+            "in": "query",
+            "description": "Inherited filter.",
+            "schema": {"type": "string"},
+        },
+    ]
+    operation["parameters"][1]["description"] = "The selected order."
+    operation["requestBody"]["description"] = "A JSON request body."
+
+    generated = generate_request_factories(schema=schema)
+    package = tmp_path / "factory_documentation_test"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    for path, source in generated.files.items():
+        target = package / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(source, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    module = importlib.import_module("factory_documentation_test.request_factory.items")
+    doc = inspect.getdoc(module.get_item)
+    assert doc is not None
+    assert "Find items" in doc
+    assert 'Search for """items""" using a \\literal value.' in doc
+    assert "Text after the embedded quotes." in doc
+    assert "GetItem" in doc
+    assert "item_id: The requested item." in doc
+    assert "order_type: The selected order." in doc
+    assert "Inherited order description." not in doc
+    assert "scope: Inherited filter." in doc
+    assert "auth_character_id:" in doc
+    assert "credential_name:" in doc
+    assert "request_body: A JSON request body." in doc
+    assert "user_data:" in doc
+    assert "Success response shapes:" in doc
 
 
 def test_factory_rejects_non_paginated_page_parameter() -> None:
