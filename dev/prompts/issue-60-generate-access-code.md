@@ -12,6 +12,61 @@ The final code-generation capability will supersede that builder. Its API,
 generated layout, and implementation may change as needed for the unified
 design.
 
+## Travel Checkpoint
+
+**Status:** Paused for travel. The worktree was clean before this checkpoint
+update. The latest commit was `879c1a9` (`Refactor request factory parameter
+handling`). This checkpoint update is uncommitted.
+
+Completed:
+
+- The unified schema generator, CLI, safe publication, generated models and
+  validators, caller-owned integration guide, and retirement of the old builder
+  are implemented. The user updated dependency floors, including
+  diskcache-oxide 1.0.12.
+- Generated factory docstrings include schema descriptions and use
+  triple-double quotes. Factories share `AcceptLanguage`; required parameter
+  maps use direct dictionaries, empty maps use `{}`, and optional values are
+  omitted only when `None`.
+- The pinned `2026-11-19` full-schema test resource supports offline generation
+  and import checks. The user confirmed that keeping it in the repository is
+  acceptable.
+- The tracked public example and its generated package are in
+  `dev/proof-scripts/access-code-example/`. Commit `879c1a9` also updated its
+  generated factory files. Before that change, a live run validated status,
+  Lonetrek Tritanium market history, and a read-only universe name lookup.
+  No authorized characters were used.
+- The full suite passed 1,186 tests before the later validator and parameter-map
+  changes. After those changes, the focused factory, access-code, and schema CLI
+  checks passed 54 tests. A freshly generated full-schema package passed Ruff
+  and Ty. A full-suite run after the latest changes is still needed.
+
+Resume:
+
+1. Review the current worktree and commit history before changing anything.
+   The example's generated package is tracked; preserve user changes.
+2. Run focused code-generation checks, then the full suite and applicable
+   Ruff, formatting, and type checks. Verify any final package smoke test
+   without overwriting existing output. For ignored output, Ruff needs
+   `--no-respect-gitignore`; Ty needs `--no-respect-ignore-files` and the
+   generated package's parent as an `--extra-search-path`.
+3. Update the Unreleased changelog for verified user-facing changes, including
+   the generator, retired builder API, and relevant dependency changes.
+4. Reconcile this plan's historical stage checkpoints with current results.
+   Issues #60, #61, #62, and #63 were open at this checkpoint; #58 and #59
+   were closed. Review issue status again before taking any GitHub action.
+   Issue #64 is separate and remains deferred. Ask before pushing or opening
+   pull requests; do not close issues without an explicit decision.
+5. Cache-format compatibility across older diskcache-oxide releases is based
+   on the upstream changelog, not an independently tested rolling upgrade or
+   a cache written by 0.5.8. Do not claim those tests were performed. Ask before
+   installing, removing, or syncing dependencies.
+
+Live checks are optional unless the remaining verification requires them. Use
+only a reasonable number of requests; for paginated market endpoints, select a
+small region rather than The Forge. Keep executable scripts under
+`dev/proof-scripts/` or a named script subdirectory, not in `proof-output/`.
+
 ## Planning Checkpoint: 2026-12-31
 
 **Historical status:** Planning paused on 2026-12-31. No issue 60 application code, tests, or
@@ -41,8 +96,9 @@ under `dev/tmp` is ignored temporary output, not a maintained fixture.
 
 ## Status and Decisions
 
-**Current status:** The #63 timestamp refactor passed full-suite, Ruff, and
-Pylance checks, and the user-action reset checkpoint is confirmed complete.
+**Historical status before the travel checkpoint:** The #63 timestamp refactor
+passed full-suite, Ruff, and Pylance checks, and the user-action reset
+checkpoint is confirmed complete.
 Stage 2 has added safe response-schema analysis and metadata. Stage 4 model
 generation is complete locally. Stage 5 shared validation and tag-grouped
 validator generation are implemented locally and pass focused tests. The
@@ -1194,11 +1250,11 @@ temporary validation output and were removed.
    metadata, imported module path, CLI version, selected application directory,
    runtime store presence, pinned schema, and genuine receipt timestamp were
    checked. Focused timestamp model and transport tests passed.
-7. **Build the generator (#60; in progress).** Schema analysis, renderers,
+7. **Build the generator (#60; implemented).** Schema analysis, renderers,
    the unified CLI, safe publication, and builder retirement are implemented
    locally. The #61 mismatch regression is verified for a published factory.
-   Complete expanded caller-owned integration (stage 6), maintained
-   documentation (stage 8), and live verification.
+   Expanded caller-owned integration, maintained documentation, and public live
+   verification are complete. Final regression and release checks remain.
 8. **Evaluate the diskcache-oxide 1.0 dependency floor.** The current minimum is
    `diskcache-oxide>=1.0.12` in `pyproject.toml`, updated by the user. Review the upstream
    [diskcache-oxide changelog](https://github.com/mikeckennedy/diskcache-oxide/blob/main/CHANGELOG.md)
@@ -1357,7 +1413,8 @@ Completed tasks:
 - Accepted the actual pinned freelance schema shape where `additionalProperties`
   omits an explicit `type` but declares the approved object alternatives.
 
-Remaining work:
+Historical remaining work at the Stage 5 checkpoint, superseded by later
+implementation and the travel checkpoint:
 
 - Complete the unified CLI and safe package publication.
 - Extend end-to-end generated-package tests to cover the remaining approved
@@ -1429,8 +1486,8 @@ Exit criteria:
 
 Purpose: provide one access-code generation entry point.
 
-Latest checkpoint: schema-generation input now accepts raw OpenAPI documents
-and both schema envelope forms without first dereferencing their contents.
+Historical Stage 7 checkpoint: schema-generation input now accepts raw OpenAPI
+documents and both schema envelope forms without first dereferencing their contents.
 Embedded and supplied receipt timestamps are validated, compared as instants,
 and normalized to UTC. The in-memory generator accepts this input directly,
 and a regression test confirms unsupported reference siblings are rejected.
