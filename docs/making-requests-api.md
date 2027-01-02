@@ -50,6 +50,9 @@ embedding application. Eve-sd settings are available as
 `settings.eve_sd_settings`; use eve-sd's public factories to create the desired
 client or database rather than opening SDE storage implicitly through EveLink.
 
+For typed request factories and response models pinned to one schema version,
+see [Generated access code](./generated-access-code.md).
+
 ## Jobs and resource ownership
 
 `EveLink.run()` and `EveLink.validate()` return a job. Read `job.progress` for an

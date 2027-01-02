@@ -55,8 +55,9 @@ against the cached schema. The unified CLI and staged publication are now
 implemented and tested locally. The old builder API, templates, and unregistered
 command have been retired with user approval. The user updated the dependency
 floors and environment, including diskcache-oxide 1.0.12; the full suite passes.
-Broader integration coverage, complete maintained documentation, and live
-verification remain. The user-approved
+The maintained integration guide and expanded mocked integration coverage are
+in place. A pinned full-schema test resource now exercises offline generation
+and imports. Final verification and live request validation remain. The user-approved
 exceptions for
 `GetCorporationsProjectsDetail` and `GetFreelanceJobsDetail` remain narrowly
 guarded; other unsupported schemas still fail closed. Issues #61 and #62 are
@@ -1378,9 +1379,24 @@ Exit criteria:
 Purpose: verify that generated factories and validators work with eve-link
 without generating execution helpers.
 
-Local checkpoint: a generated factory and validator passed a mocked eve-link
-success workflow with `user_data` and a newer available schema. Failure paths,
-missing context, the CLI, and live verification remain.
+Latest checkpoint: generated factories and validators pass mocked success,
+request-failure, invalid-response, omitted `user_data`, and missing-context
+workflows. The maintained guide includes executable examples. An isolated
+strict documentation build passed and rendered the guide and navigation.
+The focused access-code test file passes 22 tests.
+
+A versioned copy of the `2026-11-19` cached schema is in `tests/resources/`.
+Its raw and derived documents and receipt timestamp are preserved. A new
+offline test generates and imports the full package and validates a status
+response. ESI's advertised compatibility-date list confirmed that
+`2026-11-19` was the newest version on 2027-01-02. Review the EVE Developer
+License before committing or sharing the schema resource.
+
+The bounded live status proof did not reach ESI: its transport guard rejected
+the constructed request URL before sending it. Inspect the actual request URL
+and correct the proof guard before retrying. The only network request in this
+checkpoint fetched the public compatibility-date list. Live response validation
+remains unverified.
 
 Tasks:
 

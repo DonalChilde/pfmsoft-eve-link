@@ -215,6 +215,9 @@ API has been removed. Use `schema generate` and update imports to use the new
 package's `request_factory`, `models`, and `validation` subpackages. The old
 parameter-exclusion option has no equivalent.
 
+For package layout and a complete integration example, see
+[Generated access code](./generated-access-code.md).
+
 `schema export` options:
 
 | Option                             | Description                                                                                                   |

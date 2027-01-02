@@ -2,19 +2,36 @@
 
 import asyncio
 import importlib
+import importlib.util
+import json
+import pkgutil
+from collections.abc import AsyncIterator
 from copy import deepcopy
+from importlib.resources import files
 from pathlib import Path
+from typing import Self
 
+import msgspec
 import pytest
 
-from pfmsoft.eve_link import EsiFailure, EsiSuccess, EveLink, ValidatedSuccess
+from pfmsoft.eve_link import (
+    EsiFailure,
+    EsiInvalid,
+    EsiResult,
+    EsiSuccess,
+    EveLink,
+    ValidatedSuccess,
+    ValidationFailure,
+)
 from pfmsoft.eve_link.codegen.generator import (
     GenerationError,
     generate_package,
 )
 from pfmsoft.eve_link.codegen.input import resolve_generation_input
 from pfmsoft.eve_link.codegen.publication import publish_package
+from pfmsoft.eve_link.models import EsiError, EsiWarning
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
+from pfmsoft.eve_link.request_decoding import decode_request_record
 from pfmsoft.eve_link.schema.models import EsiSchema
 from pfmsoft.eve_link.schema.operation_index import build_operation_index
 from pfmsoft.eve_link.schema_selection import SchemaSelection
@@ -98,6 +115,42 @@ def test_generate_complete_package_and_validate_response(
     assert package.SCHEMA_RECEIVED_AT == "2026-11-20T00:00:00Z"
     assert package.AVAILABLE_LANGUAGES == ("en", "de")
     assert request.compatibility_date == package.COMPATIBILITY_DATE
+    assert isinstance(result, ValidatedSuccess)
+    assert result.validated_model.players == 12
+
+
+def test_generate_and_import_package_from_pinned_esi_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Generate an importable package from the complete ESI schema offline."""
+    snapshot = files("tests.resources").joinpath("esi_schema_2026-11-19.json")
+    schema = resolve_generation_input(json.loads(snapshot.read_bytes()))
+    generated = generate_package(schema=schema, package_name="snapshot_generated")
+    publish_package(package=generated, parent=tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    package = importlib.import_module(generated.package_name)
+    for module in pkgutil.walk_packages(package.__path__, f"{package.__name__}."):
+        importlib.import_module(module.name)
+
+    factory = importlib.import_module("snapshot_generated.request_factory.status")
+    validation = importlib.import_module("snapshot_generated.validation.status")
+    request = factory.get_status()
+    result = validation.validate_get_status(
+        EsiSuccess(
+            data={
+                "players": 12,
+                "server_version": "1132976",
+                "start_time": "2017-01-02T12:34:56Z",
+                "vip": False,
+            },
+            http_status=200,
+            received_at=None,
+            expires_at=None,
+            cache_status="miss",
+        )
+    )
+    assert request.compatibility_date == schema.compatibility_date
     assert isinstance(result, ValidatedSuccess)
     assert result.validated_model.players == 12
 
@@ -258,6 +311,209 @@ def test_published_factory_rejects_mismatched_runtime_schema(
         assert not transport.requests
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("outcome", ["request_failure", "invalid_response", "success"])
+def test_generated_factory_handles_distinct_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    """Keep request errors distinct from response validation and correlation."""
+    schema = _schema()
+    name = f"result_{outcome}"
+    publish_package(
+        package=generate_package(schema=schema, package_name=name), parent=tmp_path
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    factory = importlib.import_module(f"{name}.request_factory.status")
+    validators = importlib.import_module(f"{name}.validation")
+
+    class Transport:
+        async def send(self, request: HttpRequest) -> HttpResponse:
+            if outcome == "request_failure":
+                return HttpResponse(status=403, data={"error": "denied"}, headers={})
+            data = (
+                {"players": "sensitive-invalid-value"}
+                if outcome == "invalid_response"
+                else {"players": 12}
+            )
+            return HttpResponse(status=200, data=data, headers={})
+
+        async def close(self) -> None:
+            pass
+
+    async def scenario() -> None:
+        request = (
+            factory.get_status()
+            if outcome == "success"
+            else factory.get_status(user_data="batch-1")
+        )
+        async with (
+            EveLink(
+                settings=make_settings(
+                    application_directory=tmp_path / "app",
+                    max_in_flight=10,
+                    starts_per_minute=600,
+                    log_level="INFO",
+                ),
+                transport=Transport(),
+                schema_index=build_operation_index(schema.dereferenced_schema),
+            ) as client,
+            client.run(request) as job,
+        ):
+            results = [item async for item in job.results()]
+        assert len(results) == 1
+        result = results[0]
+        assert result.input_index == 0
+        assert result.request is not None
+        assert result.request["operation_id"] == request.operation_id
+        assert result.request["compatibility_date"] == "2026-11-19"
+        if outcome == "success":
+            assert request.user_data is msgspec.UNSET
+            assert "user_data" not in result.request
+        else:
+            assert result.request["user_data"] == "batch-1"
+        if outcome == "request_failure":
+            assert isinstance(result.result, EsiFailure)
+            assert result.result.error.http_status == 403
+            return
+        assert isinstance(result.result, EsiSuccess)
+        validated = validators.get_validator(request.operation_id)(result.result)
+        if outcome == "invalid_response":
+            assert isinstance(validated, ValidationFailure)
+            assert validated.code == "invalid_response"
+            assert "sensitive-invalid-value" not in validated.message
+            assert validated.success is result.result
+        else:
+            assert isinstance(validated, ValidatedSuccess)
+            assert validated.validated_model.players == 12
+
+    asyncio.run(scenario())
+
+
+def test_invalid_record_can_have_no_request_context(tmp_path: Path) -> None:
+    """An unsafe submitted record has no operation ID for validator selection."""
+    schema = _schema()
+
+    class Transport:
+        async def send(self, request: HttpRequest) -> HttpResponse:
+            raise AssertionError("Invalid input must not reach transport")
+
+        async def close(self) -> None:
+            pass
+
+    async def scenario() -> None:
+        record = decode_request_record(
+            '{"operation_id":"GetStatus","operation_id":"GetStatus"}'
+        )
+        async with (
+            EveLink(
+                settings=make_settings(application_directory=tmp_path),
+                transport=Transport(),
+                schema_index=build_operation_index(schema.dereferenced_schema),
+            ) as client,
+            client.run(record) as job,
+        ):
+            results = [item async for item in job.results()]
+        assert len(results) == 1
+        assert results[0].request is None
+        assert isinstance(results[0].result, EsiInvalid)
+        assert results[0].result.errors[0].code == "duplicate_key"
+
+    asyncio.run(scenario())
+
+
+def test_documented_batch_handles_success_and_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Run the maintained example against generated validators and mock results."""
+    publish_package(
+        package=generate_package(schema=_schema(), package_name="generated_esi"),
+        parent=tmp_path,
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    docs = (Path(__file__).parents[4] / "docs" / "generated-access-code.md").read_text(
+        encoding="utf-8"
+    )
+    example = docs.split("```python\n", 1)[1].split("\n```", 1)[0]
+    example_path = tmp_path / "example.py"
+    example_path.write_text(example, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("generated_example", example_path)
+    assert spec is not None and spec.loader is not None
+    example_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(example_module)
+
+    def success(data: object) -> EsiSuccess:
+        return EsiSuccess(
+            data=data,
+            http_status=200,
+            received_at=None,
+            expires_at=None,
+            cache_status="miss",
+        )
+
+    context: dict[str, object] = {
+        "operation_id": "GetStatus",
+        "compatibility_date": "2026-11-19",
+        "user_data": "batch-1",
+    }
+
+    class Job:
+        async def __aenter__(self) -> Self:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            pass
+
+        async def results(self) -> AsyncIterator[EsiResult]:
+            yield EsiResult(
+                input_index=0,
+                request=context,
+                result=success({"players": 12}),
+                warnings=[EsiWarning(code="example_warning", message="warning")],
+            )
+            yield EsiResult(
+                input_index=1,
+                request=context,
+                result=success({"players": "bad"}),
+            )
+            yield EsiResult(
+                input_index=2,
+                request=context,
+                result=EsiFailure(error=EsiError(code="http_error", message="failed")),
+            )
+            yield EsiResult(
+                input_index=3,
+                request=None,
+                result=EsiInvalid(
+                    errors=[EsiError(code="duplicate_key", message="invalid")]
+                ),
+            )
+
+    class Client:
+        def run(self, requests: object) -> Job:
+            return Job()
+
+    asyncio.run(example_module.run_batch(Client(), []))
+    output = capsys.readouterr().out
+    assert "user_data batch-1" in output
+    assert "warning: example_warning" in output
+    assert "validated: GetStatusResponse" in output
+    assert "response validation failed: invalid_response" in output
+    assert "request failed: http_error" in output
+    assert "request context is unavailable" in output
+    assert "invalid request: ['duplicate_key']" in output
+
+    direct_example = docs.split("```python\n", 2)[2].split("\n```", 1)[0]
+    example_path.write_text(direct_example, encoding="utf-8")
+    direct_spec = importlib.util.spec_from_file_location("direct_example", example_path)
+    assert direct_spec is not None and direct_spec.loader is not None
+    direct_module = importlib.util.module_from_spec(direct_spec)
+    direct_spec.loader.exec_module(direct_module)
+    direct_module.show_players(success({"players": 12}))
+    direct_module.show_players(success({"players": "bad"}))
+    direct_output = capsys.readouterr().out
+    assert "players: 12" in direct_output
+    assert "response validation failed: invalid_response" in direct_output
 
 
 @pytest.mark.parametrize("name", ["../outside", "bad-name", "class", ""])

@@ -17,6 +17,7 @@ nav = [
     { "Request format" = "requests.md" },
     { "Using the CLI" = "making-requests-cli.md" },
     { "Using the Python API" = "making-requests-api.md" },
+    { "Generated access code" = "generated-access-code.md" },
     { "Concurrent requests" = "concurrent-requests.md" },
   ] },
   { "Operations" = [
