@@ -41,14 +41,10 @@ def post_route(
         compatibility_date="2026-11-19",
         user_data=user_data,
         path_parameters={
-            key: value
-            for key, value in {
-                "origin_system_id": origin_system_id,
-                "destination_system_id": destination_system_id,
-            }.items()
-            if value is not None
+            "origin_system_id": origin_system_id,
+            "destination_system_id": destination_system_id,
         },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

@@ -36,7 +36,7 @@ def get_wars(
         operation_id="GetWars",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
         query_parameters={
             key: value
             for key, value in {"max_war_id": max_war_id}.items()
@@ -82,10 +82,8 @@ def get_wars_war_id(
         operation_id="GetWarsWarId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value for key, value in {"war_id": war_id}.items() if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"war_id": war_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -126,10 +124,8 @@ def get_wars_war_id_killmails(
         operation_id="GetWarsWarIdKillmails",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value for key, value in {"war_id": war_id}.items() if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"war_id": war_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

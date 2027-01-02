@@ -1,7 +1,9 @@
 """Tests for schema-pinned request factory generation."""
 
+import ast
 import importlib
 import inspect
+import runpy
 from pathlib import Path
 
 import msgspec
@@ -12,6 +14,62 @@ from pfmsoft.eve_link.codegen.request_factory import (
     generate_request_factories,
 )
 from pfmsoft.eve_link.schema.models import EsiSchema
+
+
+def test_factory_uses_direct_required_and_empty_parameter_maps() -> None:
+    """Avoid filtering dictionaries containing no optional parameters."""
+    source = generate_request_factories(schema=_schema()).files[
+        "request_factory/items.py"
+    ]
+    module = ast.parse(source)
+    function = next(node for node in module.body if isinstance(node, ast.FunctionDef))
+    returned = function.body[-1]
+    assert isinstance(returned, ast.Return)
+    assert isinstance(returned.value, ast.Call)
+    keywords = {keyword.arg: keyword.value for keyword in returned.value.keywords}
+    assert isinstance(keywords["path_parameters"], ast.Dict)
+    assert ast.unparse(keywords["path_parameters"]) == "{'item_id': item_id}"
+    assert isinstance(keywords["header_parameters"], ast.Dict)
+    assert ast.unparse(keywords["header_parameters"]) == "{}"
+
+
+def test_factory_preserves_required_and_filters_optional_parameters(
+    tmp_path: Path,
+) -> None:
+    """Keep required values and supplied optional zero or false values."""
+    schema = _schema()
+    assert schema.raw_schema is not None
+    parameters = schema.raw_schema["paths"]["/items/{item_id}/"]["get"]["parameters"]
+    parameters.extend(
+        [
+            {
+                "name": "count",
+                "in": "query",
+                "required": True,
+                "schema": {"type": "integer"},
+            },
+            {"name": "enabled", "in": "query", "schema": {"type": "boolean"}},
+            {
+                "name": "X-Required",
+                "in": "header",
+                "required": True,
+                "schema": {"type": "string"},
+            },
+            {"name": "X-Optional", "in": "header", "schema": {"type": "integer"}},
+        ]
+    )
+    generated = generate_request_factories(schema=schema)
+    path = tmp_path / "factory.py"
+    path.write_text(generated.files["request_factory/items.py"], encoding="utf-8")
+    factory = runpy.run_path(str(path))["get_item"]
+    omitted = factory(item_id=1, count=0, x_required="required")
+    supplied = factory(
+        item_id=1, count=0, x_required="required", enabled=False, x_optional=0
+    )
+    assert omitted.query_parameters == {"count": 0}
+    assert omitted.header_parameters == {"X-Required": "required"}
+    assert supplied.query_parameters == {"count": 0, "enabled": False}
+    assert supplied.header_parameters == {"X-Required": "required", "X-Optional": 0}
 
 
 def _schema(

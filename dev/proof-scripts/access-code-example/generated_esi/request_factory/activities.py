@@ -42,15 +42,8 @@ def get_characters_mercenary_tactical_operations_detail(
         operation_id="GetCharactersMercenaryTacticalOperationsDetail",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "operation_id": operation_id,
-                "character_id": character_id,
-            }.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"operation_id": operation_id, "character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -98,12 +91,8 @@ def get_characters_mercenary_tactical_operations_listing(
         operation_id="GetCharactersMercenaryTacticalOperationsListing",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -145,8 +134,8 @@ def get_skyhooks_raidable(
         operation_id="GetSkyhooksRaidable",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

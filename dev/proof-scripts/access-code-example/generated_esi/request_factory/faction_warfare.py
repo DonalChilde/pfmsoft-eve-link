@@ -42,12 +42,8 @@ def get_characters_character_id_fw_stats(
         operation_id="GetCharactersCharacterIdFwStats",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -97,12 +93,8 @@ def get_corporations_corporation_id_fw_stats(
         operation_id="GetCorporationsCorporationIdFwStats",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -146,8 +138,8 @@ def get_fw_leaderboards(
         operation_id="GetFwLeaderboards",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -188,8 +180,8 @@ def get_fw_leaderboards_characters(
         operation_id="GetFwLeaderboardsCharacters",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -230,8 +222,8 @@ def get_fw_leaderboards_corporations(
         operation_id="GetFwLeaderboardsCorporations",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -272,8 +264,8 @@ def get_fw_stats(
         operation_id="GetFwStats",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -312,8 +304,8 @@ def get_fw_systems(
         operation_id="GetFwSystems",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -354,8 +346,8 @@ def get_fw_wars(
         operation_id="GetFwWars",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

@@ -42,12 +42,8 @@ def delete_fleets_fleet_id_members_member_id(
         operation_id="DeleteFleetsFleetIdMembersMemberId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"fleet_id": fleet_id, "member_id": member_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"fleet_id": fleet_id, "member_id": member_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -97,12 +93,8 @@ def delete_fleets_fleet_id_squads_squad_id(
         operation_id="DeleteFleetsFleetIdSquadsSquadId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"fleet_id": fleet_id, "squad_id": squad_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"fleet_id": fleet_id, "squad_id": squad_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -152,12 +144,8 @@ def delete_fleets_fleet_id_wings_wing_id(
         operation_id="DeleteFleetsFleetIdWingsWingId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"fleet_id": fleet_id, "wing_id": wing_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"fleet_id": fleet_id, "wing_id": wing_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -205,12 +193,8 @@ def get_characters_character_id_fleet(
         operation_id="GetCharactersCharacterIdFleet",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -258,12 +242,8 @@ def get_fleets_fleet_id(
         operation_id="GetFleetsFleetId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"fleet_id": fleet_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"fleet_id": fleet_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -311,12 +291,8 @@ def get_fleets_fleet_id_members(
         operation_id="GetFleetsFleetIdMembers",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"fleet_id": fleet_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"fleet_id": fleet_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -364,12 +340,8 @@ def get_fleets_fleet_id_wings(
         operation_id="GetFleetsFleetIdWings",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"fleet_id": fleet_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"fleet_id": fleet_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -419,12 +391,8 @@ def post_fleets_fleet_id_members(
         operation_id="PostFleetsFleetIdMembers",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"fleet_id": fleet_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"fleet_id": fleet_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -473,12 +441,8 @@ def post_fleets_fleet_id_wings(
         operation_id="PostFleetsFleetIdWings",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"fleet_id": fleet_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"fleet_id": fleet_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -528,12 +492,8 @@ def post_fleets_fleet_id_wings_wing_id_squads(
         operation_id="PostFleetsFleetIdWingsWingIdSquads",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"fleet_id": fleet_id, "wing_id": wing_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"fleet_id": fleet_id, "wing_id": wing_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -583,12 +543,8 @@ def put_fleets_fleet_id(
         operation_id="PutFleetsFleetId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"fleet_id": fleet_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"fleet_id": fleet_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -641,12 +597,8 @@ def put_fleets_fleet_id_members_member_id(
         operation_id="PutFleetsFleetIdMembersMemberId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"fleet_id": fleet_id, "member_id": member_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"fleet_id": fleet_id, "member_id": member_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -699,12 +651,8 @@ def put_fleets_fleet_id_squads_squad_id(
         operation_id="PutFleetsFleetIdSquadsSquadId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"fleet_id": fleet_id, "squad_id": squad_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"fleet_id": fleet_id, "squad_id": squad_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -757,12 +705,8 @@ def put_fleets_fleet_id_wings_wing_id(
         operation_id="PutFleetsFleetIdWingsWingId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"fleet_id": fleet_id, "wing_id": wing_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"fleet_id": fleet_id, "wing_id": wing_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

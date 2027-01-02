@@ -49,15 +49,11 @@ def get_corporations_projects_contribution(
         compatibility_date="2026-11-19",
         user_data=user_data,
         path_parameters={
-            key: value
-            for key, value in {
-                "corporation_id": corporation_id,
-                "project_id": project_id,
-                "character_id": character_id,
-            }.items()
-            if value is not None
+            "corporation_id": corporation_id,
+            "project_id": project_id,
+            "character_id": character_id,
         },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -113,14 +109,7 @@ def get_corporations_projects_contributors(
         operation_id="GetCorporationsProjectsContributors",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "corporation_id": corporation_id,
-                "project_id": project_id,
-            }.items()
-            if value is not None
-        },
+        path_parameters={"corporation_id": corporation_id, "project_id": project_id},
         query_parameters={
             key: value
             for key, value in {"after": after, "before": before, "limit": limit}.items()
@@ -175,15 +164,8 @@ def get_corporations_projects_detail(
         operation_id="GetCorporationsProjectsDetail",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "corporation_id": corporation_id,
-                "project_id": project_id,
-            }.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id, "project_id": project_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -239,11 +221,7 @@ def get_corporations_projects_listing(
         operation_id="GetCorporationsProjectsListing",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
+        path_parameters={"corporation_id": corporation_id},
         query_parameters={
             key: value
             for key, value in {

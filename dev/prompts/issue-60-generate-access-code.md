@@ -1505,6 +1505,12 @@ explicit result annotations. The focused validator and access-code tests pass
 For Ty, use `--no-respect-ignore-files` and add the generated package's parent
 with `--extra-search-path` so its relative imports resolve.
 
+Parameter-map follow-up: factories now emit direct dictionaries for required
+parameters and empty maps. Only optional values are filtered for `None`;
+supplied zero and false values remain. The focused factory, access-code, and
+CLI tests pass 54 cases. The full-schema output under
+`dev/proof-scripts/proof-output/parameter-map-check/` passes Ruff and Ty.
+
 Public script example: generated the latest cached schema (`2026-11-19`) into
 `dev/proof-scripts/access-code-example/generated_esi/`, alongside
 `example.py`. The script has a PEP 723 dependency header using this checkout.

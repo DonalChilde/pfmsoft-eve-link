@@ -34,8 +34,8 @@ def get_alliances(
         operation_id="GetAlliances",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -76,12 +76,8 @@ def get_alliances_alliance_id(
         operation_id="GetAlliancesAllianceId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"alliance_id": alliance_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"alliance_id": alliance_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -122,12 +118,8 @@ def get_alliances_alliance_id_corporations(
         operation_id="GetAlliancesAllianceIdCorporations",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"alliance_id": alliance_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"alliance_id": alliance_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -170,12 +162,8 @@ def get_alliances_alliance_id_icons(
         operation_id="GetAlliancesAllianceIdIcons",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"alliance_id": alliance_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"alliance_id": alliance_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

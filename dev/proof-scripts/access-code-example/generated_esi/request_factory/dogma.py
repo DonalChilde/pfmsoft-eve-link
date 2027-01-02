@@ -36,8 +36,8 @@ def get_dogma_attributes(
         operation_id="GetDogmaAttributes",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -80,12 +80,8 @@ def get_dogma_attributes_attribute_id(
         operation_id="GetDogmaAttributesAttributeId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"attribute_id": attribute_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"attribute_id": attribute_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -130,12 +126,8 @@ def get_dogma_dynamic_items_type_id_item_id(
         operation_id="GetDogmaDynamicItemsTypeIdItemId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"item_id": item_id, "type_id": type_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"item_id": item_id, "type_id": type_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -176,8 +168,8 @@ def get_dogma_effects(
         operation_id="GetDogmaEffects",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -220,12 +212,8 @@ def get_dogma_effects_effect_id(
         operation_id="GetDogmaEffectsEffectId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"effect_id": effect_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"effect_id": effect_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

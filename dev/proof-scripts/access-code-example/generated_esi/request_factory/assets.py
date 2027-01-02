@@ -40,12 +40,8 @@ def get_characters_character_id_assets(
         operation_id="GetCharactersCharacterIdAssets",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -93,12 +89,8 @@ def get_corporations_corporation_id_assets(
         operation_id="GetCorporationsCorporationIdAssets",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -148,12 +140,8 @@ def post_characters_character_id_assets_locations(
         operation_id="PostCharactersCharacterIdAssetsLocations",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -204,12 +192,8 @@ def post_characters_character_id_assets_names(
         operation_id="PostCharactersCharacterIdAssetsNames",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -260,12 +244,8 @@ def post_corporations_corporation_id_assets_locations(
         operation_id="PostCorporationsCorporationIdAssetsLocations",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -316,12 +296,8 @@ def post_corporations_corporation_id_assets_names(
         operation_id="PostCorporationsCorporationIdAssetsNames",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

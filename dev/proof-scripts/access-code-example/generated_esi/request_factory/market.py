@@ -44,12 +44,8 @@ def get_characters_character_id_orders(
         operation_id="GetCharactersCharacterIdOrders",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -97,12 +93,8 @@ def get_characters_character_id_orders_history(
         operation_id="GetCharactersCharacterIdOrdersHistory",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -150,12 +142,8 @@ def get_corporations_corporation_id_orders(
         operation_id="GetCorporationsCorporationIdOrders",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -203,12 +191,8 @@ def get_corporations_corporation_id_orders_history(
         operation_id="GetCorporationsCorporationIdOrdersHistory",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -252,8 +236,8 @@ def get_markets_groups(
         operation_id="GetMarketsGroups",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -296,12 +280,8 @@ def get_markets_groups_market_group_id(
         operation_id="GetMarketsGroupsMarketGroupId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"market_group_id": market_group_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"market_group_id": market_group_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -340,8 +320,8 @@ def get_markets_prices(
         operation_id="GetMarketsPrices",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -386,16 +366,8 @@ def get_markets_region_id_history(
         operation_id="GetMarketsRegionIdHistory",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"region_id": region_id}.items()
-            if value is not None
-        },
-        query_parameters={
-            key: value
-            for key, value in {"type_id": type_id}.items()
-            if value is not None
-        },
+        path_parameters={"region_id": region_id},
+        query_parameters={"type_id": type_id},
         header_parameters={
             key: value
             for key, value in {
@@ -440,15 +412,14 @@ def get_markets_region_id_orders(
         operation_id="GetMarketsRegionIdOrders",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"region_id": region_id}.items()
-            if value is not None
-        },
+        path_parameters={"region_id": region_id},
         query_parameters={
-            key: value
-            for key, value in {"order_type": order_type, "type_id": type_id}.items()
-            if value is not None
+            "order_type": order_type,
+            **{
+                key: value
+                for key, value in {"type_id": type_id}.items()
+                if value is not None
+            },
         },
         header_parameters={
             key: value
@@ -490,12 +461,8 @@ def get_markets_region_id_types(
         operation_id="GetMarketsRegionIdTypes",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"region_id": region_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"region_id": region_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -540,12 +507,8 @@ def get_markets_structures_structure_id(
         operation_id="GetMarketsStructuresStructureId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"structure_id": structure_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"structure_id": structure_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

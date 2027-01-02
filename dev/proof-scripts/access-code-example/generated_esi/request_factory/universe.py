@@ -38,7 +38,7 @@ def get_universe_structures(
         operation_id="GetUniverseStructures",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
         query_parameters={
             key: value for key, value in {"filter": filter}.items() if value is not None
         },
@@ -86,12 +86,8 @@ def get_universe_structures_structure_id(
         operation_id="GetUniverseStructuresStructureId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"structure_id": structure_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"structure_id": structure_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -133,8 +129,8 @@ def get_universe_system_jumps(
         operation_id="GetUniverseSystemJumps",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -173,8 +169,8 @@ def get_universe_system_kills(
         operation_id="GetUniverseSystemKills",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -215,8 +211,8 @@ def post_universe_ids(
         operation_id="PostUniverseIds",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -258,8 +254,8 @@ def post_universe_names(
         operation_id="PostUniverseNames",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

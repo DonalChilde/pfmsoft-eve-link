@@ -40,12 +40,8 @@ def get_characters_character_id_planets(
         operation_id="GetCharactersCharacterIdPlanets",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -95,15 +91,8 @@ def get_characters_character_id_planets_planet_id(
         operation_id="GetCharactersCharacterIdPlanetsPlanetId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "character_id": character_id,
-                "planet_id": planet_id,
-            }.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id, "planet_id": planet_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -151,12 +140,8 @@ def get_corporations_corporation_id_customs_offices(
         operation_id="GetCorporationsCorporationIdCustomsOffices",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

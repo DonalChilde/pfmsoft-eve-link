@@ -40,12 +40,8 @@ def get_characters_cosmetics_skinr(
         operation_id="GetCharactersCosmeticsSkinr",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -93,12 +89,8 @@ def get_characters_cosmetics_skinr_components(
         operation_id="GetCharactersCosmeticsSkinrComponents",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -142,12 +134,8 @@ def get_cosmetics_skinr(
         operation_id="GetCosmeticsSkinr",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"skinr_id": skinr_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"skinr_id": skinr_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

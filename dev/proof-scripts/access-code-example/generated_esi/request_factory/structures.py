@@ -43,14 +43,10 @@ def get_characters_structures_mercenary_dens_detail(
         compatibility_date="2026-11-19",
         user_data=user_data,
         path_parameters={
-            key: value
-            for key, value in {
-                "mercenary_den_id": mercenary_den_id,
-                "character_id": character_id,
-            }.items()
-            if value is not None
+            "mercenary_den_id": mercenary_den_id,
+            "character_id": character_id,
         },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -98,12 +94,8 @@ def get_characters_structures_mercenary_dens_listing(
         operation_id="GetCharactersStructuresMercenaryDensListing",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -153,15 +145,8 @@ def get_corporations_structures_skyhooks_detail(
         operation_id="GetCorporationsStructuresSkyhooksDetail",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "skyhook_id": skyhook_id,
-                "corporation_id": corporation_id,
-            }.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"skyhook_id": skyhook_id, "corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -209,12 +194,8 @@ def get_corporations_structures_skyhooks_listing(
         operation_id="GetCorporationsStructuresSkyhooksListing",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -265,14 +246,10 @@ def get_corporations_structures_sovereignty_hubs_detail(
         compatibility_date="2026-11-19",
         user_data=user_data,
         path_parameters={
-            key: value
-            for key, value in {
-                "sovereignty_hub_id": sovereignty_hub_id,
-                "corporation_id": corporation_id,
-            }.items()
-            if value is not None
+            "sovereignty_hub_id": sovereignty_hub_id,
+            "corporation_id": corporation_id,
         },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -320,12 +297,8 @@ def get_corporations_structures_sovereignty_hubs_listing(
         operation_id="GetCorporationsStructuresSovereigntyHubsListing",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

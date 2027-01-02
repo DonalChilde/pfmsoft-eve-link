@@ -46,11 +46,7 @@ def get_characters_paragon_hub_skinr(
         operation_id="GetCharactersParagonHubSkinr",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
+        path_parameters={"character_id": character_id},
         query_parameters={
             key: value
             for key, value in {"after": after, "before": before, "limit": limit}.items()
@@ -103,7 +99,7 @@ def get_paragon_hub_skinr(
         operation_id="GetParagonHubSkinr",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
         query_parameters={
             key: value
             for key, value in {"after": after, "before": before, "limit": limit}.items()
@@ -159,11 +155,7 @@ def get_paragon_hub_skinr_alliances(
         operation_id="GetParagonHubSkinrAlliances",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"alliance_id": alliance_id}.items()
-            if value is not None
-        },
+        path_parameters={"alliance_id": alliance_id},
         query_parameters={
             key: value
             for key, value in {"after": after, "before": before, "limit": limit}.items()
@@ -222,11 +214,7 @@ def get_paragon_hub_skinr_characters(
         operation_id="GetParagonHubSkinrCharacters",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
+        path_parameters={"character_id": character_id},
         query_parameters={
             key: value
             for key, value in {"after": after, "before": before, "limit": limit}.items()
@@ -285,11 +273,7 @@ def get_paragon_hub_skinr_corporations(
         operation_id="GetParagonHubSkinrCorporations",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
+        path_parameters={"corporation_id": corporation_id},
         query_parameters={
             key: value
             for key, value in {"after": after, "before": before, "limit": limit}.items()

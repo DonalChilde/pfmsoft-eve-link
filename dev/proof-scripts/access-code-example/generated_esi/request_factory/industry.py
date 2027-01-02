@@ -42,11 +42,7 @@ def get_characters_character_id_industry_jobs(
         operation_id="GetCharactersCharacterIdIndustryJobs",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
+        path_parameters={"character_id": character_id},
         query_parameters={
             key: value
             for key, value in {"include_completed": include_completed}.items()
@@ -99,12 +95,8 @@ def get_characters_character_id_mining(
         operation_id="GetCharactersCharacterIdMining",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -152,12 +144,8 @@ def get_corporation_corporation_id_mining_extractions(
         operation_id="GetCorporationCorporationIdMiningExtractions",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -205,12 +193,8 @@ def get_corporation_corporation_id_mining_observers(
         operation_id="GetCorporationCorporationIdMiningObservers",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -260,15 +244,8 @@ def get_corporation_corporation_id_mining_observers_observer_id(
         operation_id="GetCorporationCorporationIdMiningObserversObserverId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "corporation_id": corporation_id,
-                "observer_id": observer_id,
-            }.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id, "observer_id": observer_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -318,11 +295,7 @@ def get_corporations_corporation_id_industry_jobs(
         operation_id="GetCorporationsCorporationIdIndustryJobs",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
+        path_parameters={"corporation_id": corporation_id},
         query_parameters={
             key: value
             for key, value in {"include_completed": include_completed}.items()
@@ -369,8 +342,8 @@ def get_industry_facilities(
         operation_id="GetIndustryFacilities",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -409,8 +382,8 @@ def get_industry_systems(
         operation_id="GetIndustrySystems",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

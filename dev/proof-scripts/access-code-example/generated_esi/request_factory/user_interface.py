@@ -44,15 +44,11 @@ def post_ui_autopilot_waypoint(
         operation_id="PostUiAutopilotWaypoint",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
         query_parameters={
-            key: value
-            for key, value in {
-                "add_to_beginning": add_to_beginning,
-                "clear_other_waypoints": clear_other_waypoints,
-                "destination_id": destination_id,
-            }.items()
-            if value is not None
+            "add_to_beginning": add_to_beginning,
+            "clear_other_waypoints": clear_other_waypoints,
+            "destination_id": destination_id,
         },
         header_parameters={
             key: value
@@ -101,12 +97,8 @@ def post_ui_openwindow_contract(
         operation_id="PostUiOpenwindowContract",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={
-            key: value
-            for key, value in {"contract_id": contract_id}.items()
-            if value is not None
-        },
+        path_parameters={},
+        query_parameters={"contract_id": contract_id},
         header_parameters={
             key: value
             for key, value in {
@@ -154,12 +146,8 @@ def post_ui_openwindow_information(
         operation_id="PostUiOpenwindowInformation",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={
-            key: value
-            for key, value in {"target_id": target_id}.items()
-            if value is not None
-        },
+        path_parameters={},
+        query_parameters={"target_id": target_id},
         header_parameters={
             key: value
             for key, value in {
@@ -207,12 +195,8 @@ def post_ui_openwindow_marketdetails(
         operation_id="PostUiOpenwindowMarketdetails",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={
-            key: value
-            for key, value in {"type_id": type_id}.items()
-            if value is not None
-        },
+        path_parameters={},
+        query_parameters={"type_id": type_id},
         header_parameters={
             key: value
             for key, value in {
@@ -260,8 +244,8 @@ def post_ui_openwindow_newmail(
         operation_id="PostUiOpenwindowNewmail",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

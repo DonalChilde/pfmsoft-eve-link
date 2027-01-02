@@ -42,11 +42,7 @@ def get_characters_character_id_calendar(
         operation_id="GetCharactersCharacterIdCalendar",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
+        path_parameters={"character_id": character_id},
         query_parameters={
             key: value
             for key, value in {"from_event": from_event}.items()
@@ -101,15 +97,8 @@ def get_characters_character_id_calendar_event_id(
         operation_id="GetCharactersCharacterIdCalendarEventId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "character_id": character_id,
-                "event_id": event_id,
-            }.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id, "event_id": event_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -159,15 +148,8 @@ def get_characters_character_id_calendar_event_id_attendees(
         operation_id="GetCharactersCharacterIdCalendarEventIdAttendees",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "character_id": character_id,
-                "event_id": event_id,
-            }.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id, "event_id": event_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -219,15 +201,8 @@ def put_characters_character_id_calendar_event_id(
         operation_id="PutCharactersCharacterIdCalendarEventId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "character_id": character_id,
-                "event_id": event_id,
-            }.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id, "event_id": event_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

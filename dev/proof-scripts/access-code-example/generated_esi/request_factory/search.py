@@ -62,19 +62,15 @@ def get_characters_character_id_search(
         operation_id="GetCharactersCharacterIdSearch",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
+        path_parameters={"character_id": character_id},
         query_parameters={
-            key: value
-            for key, value in {
-                "categories": categories,
-                "search": search,
-                "strict": strict,
-            }.items()
-            if value is not None
+            "categories": categories,
+            "search": search,
+            **{
+                key: value
+                for key, value in {"strict": strict}.items()
+                if value is not None
+            },
         },
         header_parameters={
             key: value

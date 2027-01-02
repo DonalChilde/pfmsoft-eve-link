@@ -40,15 +40,8 @@ def delete_characters_character_id_mail_labels_label_id(
         operation_id="DeleteCharactersCharacterIdMailLabelsLabelId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "character_id": character_id,
-                "label_id": label_id,
-            }.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id, "label_id": label_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -96,12 +89,8 @@ def delete_characters_character_id_mail_mail_id(
         operation_id="DeleteCharactersCharacterIdMailMailId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id, "mail_id": mail_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id, "mail_id": mail_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -153,11 +142,7 @@ def get_characters_character_id_mail(
         operation_id="GetCharactersCharacterIdMail",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
+        path_parameters={"character_id": character_id},
         query_parameters={
             key: value
             for key, value in {"labels": labels, "last_mail_id": last_mail_id}.items()
@@ -210,12 +195,8 @@ def get_characters_character_id_mail_labels(
         operation_id="GetCharactersCharacterIdMailLabels",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -263,12 +244,8 @@ def get_characters_character_id_mail_lists(
         operation_id="GetCharactersCharacterIdMailLists",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -318,12 +295,8 @@ def get_characters_character_id_mail_mail_id(
         operation_id="GetCharactersCharacterIdMailMailId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id, "mail_id": mail_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id, "mail_id": mail_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -373,12 +346,8 @@ def post_characters_character_id_mail(
         operation_id="PostCharactersCharacterIdMail",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -427,12 +396,8 @@ def post_characters_character_id_mail_labels(
         operation_id="PostCharactersCharacterIdMailLabels",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -483,12 +448,8 @@ def put_characters_character_id_mail_mail_id(
         operation_id="PutCharactersCharacterIdMailMailId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id, "mail_id": mail_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id, "mail_id": mail_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

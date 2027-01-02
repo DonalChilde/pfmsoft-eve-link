@@ -40,12 +40,8 @@ def get_characters_character_id_contracts(
         operation_id="GetCharactersCharacterIdContracts",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -95,15 +91,8 @@ def get_characters_character_id_contracts_contract_id_bids(
         operation_id="GetCharactersCharacterIdContractsContractIdBids",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "character_id": character_id,
-                "contract_id": contract_id,
-            }.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id, "contract_id": contract_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -153,15 +142,8 @@ def get_characters_character_id_contracts_contract_id_items(
         operation_id="GetCharactersCharacterIdContractsContractIdItems",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "character_id": character_id,
-                "contract_id": contract_id,
-            }.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id, "contract_id": contract_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -206,12 +188,8 @@ def get_contracts_public_bids_contract_id(
         operation_id="GetContractsPublicBidsContractId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"contract_id": contract_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"contract_id": contract_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -253,12 +231,8 @@ def get_contracts_public_items_contract_id(
         operation_id="GetContractsPublicItemsContractId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"contract_id": contract_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"contract_id": contract_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -299,12 +273,8 @@ def get_contracts_public_region_id(
         operation_id="GetContractsPublicRegionId",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"region_id": region_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"region_id": region_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -349,12 +319,8 @@ def get_corporations_corporation_id_contracts(
         operation_id="GetCorporationsCorporationIdContracts",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -404,15 +370,8 @@ def get_corporations_corporation_id_contracts_contract_id_bids(
         operation_id="GetCorporationsCorporationIdContractsContractIdBids",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "contract_id": contract_id,
-                "corporation_id": corporation_id,
-            }.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"contract_id": contract_id, "corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -462,15 +421,8 @@ def get_corporations_corporation_id_contracts_contract_id_items(
         operation_id="GetCorporationsCorporationIdContractsContractIdItems",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "contract_id": contract_id,
-                "corporation_id": corporation_id,
-            }.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"contract_id": contract_id, "corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {

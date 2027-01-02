@@ -40,12 +40,8 @@ def get_characters_character_id_wallet(
         operation_id="GetCharactersCharacterIdWallet",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -93,12 +89,8 @@ def get_characters_character_id_wallet_journal(
         operation_id="GetCharactersCharacterIdWalletJournal",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -148,11 +140,7 @@ def get_characters_character_id_wallet_transactions(
         operation_id="GetCharactersCharacterIdWalletTransactions",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
+        path_parameters={"character_id": character_id},
         query_parameters={
             key: value
             for key, value in {"from_id": from_id}.items()
@@ -205,12 +193,8 @@ def get_corporations_corporation_id_wallets(
         operation_id="GetCorporationsCorporationIdWallets",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -260,15 +244,8 @@ def get_corporations_corporation_id_wallets_division_journal(
         operation_id="GetCorporationsCorporationIdWalletsDivisionJournal",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "corporation_id": corporation_id,
-                "division": division,
-            }.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id, "division": division},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -320,14 +297,7 @@ def get_corporations_corporation_id_wallets_division_transactions(
         operation_id="GetCorporationsCorporationIdWalletsDivisionTransactions",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "corporation_id": corporation_id,
-                "division": division,
-            }.items()
-            if value is not None
-        },
+        path_parameters={"corporation_id": corporation_id, "division": division},
         query_parameters={
             key: value
             for key, value in {"from_id": from_id}.items()

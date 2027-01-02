@@ -46,11 +46,7 @@ def get_characters_military_campaigns_objectives_listing(
         operation_id="GetCharactersMilitaryCampaignsObjectivesListing",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
+        path_parameters={"character_id": character_id},
         query_parameters={
             key: value
             for key, value in {"after": after, "before": before, "limit": limit}.items()
@@ -105,15 +101,8 @@ def get_characters_military_campaigns_objectives_participation(
         operation_id="GetCharactersMilitaryCampaignsObjectivesParticipation",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "character_id": character_id,
-                "objective_id": objective_id,
-            }.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id, "objective_id": objective_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -157,12 +146,8 @@ def get_military_campaigns_detail(
         operation_id="GetMilitaryCampaignsDetail",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"campaign_id": campaign_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"campaign_id": campaign_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -201,8 +186,8 @@ def get_military_campaigns_listing(
         operation_id="GetMilitaryCampaignsListing",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -245,15 +230,8 @@ def get_military_campaigns_objectives_detail(
         operation_id="GetMilitaryCampaignsObjectivesDetail",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "campaign_id": campaign_id,
-                "objective_id": objective_id,
-            }.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"campaign_id": campaign_id, "objective_id": objective_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -300,11 +278,7 @@ def get_military_campaigns_objectives_listing(
         operation_id="GetMilitaryCampaignsObjectivesListing",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"campaign_id": campaign_id}.items()
-            if value is not None
-        },
+        path_parameters={"campaign_id": campaign_id},
         query_parameters={
             key: value
             for key, value in {"after": after, "before": before, "limit": limit}.items()

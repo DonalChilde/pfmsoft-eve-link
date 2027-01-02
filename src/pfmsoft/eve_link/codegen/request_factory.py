@@ -277,6 +277,11 @@ def generate_request_factories(
         arguments: list[str] = []
         argument_docs: list[tuple[str, str]] = []
         assignments: dict[str, list[str]] = {"path": [], "query": [], "header": []}
+        optional_assignments: dict[str, list[str]] = {
+            "path": [],
+            "query": [],
+            "header": [],
+        }
         used_names = {
             "user_data",
             "request_body",
@@ -319,7 +324,8 @@ def generate_request_factories(
             )
             argument_docs.append((name, description))
             value = f"{wire_name!r}: {name}"
-            assignments[parameter.location].append(value)
+            target = assignments if required else optional_assignments
+            target[parameter.location].append(value)
         security = raw_operation.get(
             "security", index.schema_document.get("security", ())
         )
@@ -393,11 +399,21 @@ def generate_request_factories(
             "        user_data=user_data,",
         ]
         for location in ("path", "query", "header"):
-            values = ", ".join(assignments[location])
-            lines.append(
-                f"        {location}_parameters={{key: value for key, value in "
-                f"{{{values}}}.items() if value is not None}},"
-            )
+            entries = list(assignments[location])
+            if optional_assignments[location]:
+                optional_values = ", ".join(optional_assignments[location])
+                filtered = (
+                    f"{{key: value for key, value in {{{optional_values}}}.items() "
+                    "if value is not None}"
+                )
+                if entries:
+                    entries.append(f"**{filtered}")
+                    expression = "{" + ", ".join(entries) + "}"
+                else:
+                    expression = filtered
+            else:
+                expression = "{" + ", ".join(entries) + "}"
+            lines.append(f"        {location}_parameters={expression},")
         if authenticated:
             lines.append(
                 "        authorization=EsiAuthorization("

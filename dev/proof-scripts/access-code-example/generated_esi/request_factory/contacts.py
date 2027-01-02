@@ -42,16 +42,8 @@ def delete_characters_character_id_contacts(
         operation_id="DeleteCharactersCharacterIdContacts",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={
-            key: value
-            for key, value in {"contact_ids": contact_ids}.items()
-            if value is not None
-        },
+        path_parameters={"character_id": character_id},
+        query_parameters={"contact_ids": contact_ids},
         header_parameters={
             key: value
             for key, value in {
@@ -99,12 +91,8 @@ def get_alliances_alliance_id_contacts(
         operation_id="GetAlliancesAllianceIdContacts",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"alliance_id": alliance_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"alliance_id": alliance_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -152,12 +140,8 @@ def get_alliances_alliance_id_contacts_labels(
         operation_id="GetAlliancesAllianceIdContactsLabels",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"alliance_id": alliance_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"alliance_id": alliance_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -205,12 +189,8 @@ def get_characters_character_id_contacts(
         operation_id="GetCharactersCharacterIdContacts",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -258,12 +238,8 @@ def get_characters_character_id_contacts_labels(
         operation_id="GetCharactersCharacterIdContactsLabels",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -311,12 +287,8 @@ def get_corporations_corporation_id_contacts(
         operation_id="GetCorporationsCorporationIdContacts",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -364,12 +336,8 @@ def get_corporations_corporation_id_contacts_labels(
         operation_id="GetCorporationsCorporationIdContactsLabels",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"corporation_id": corporation_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -425,19 +393,14 @@ def post_characters_character_id_contacts(
         operation_id="PostCharactersCharacterIdContacts",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
+        path_parameters={"character_id": character_id},
         query_parameters={
-            key: value
-            for key, value in {
-                "label_ids": label_ids,
-                "standing": standing,
-                "watched": watched,
-            }.items()
-            if value is not None
+            "standing": standing,
+            **{
+                key: value
+                for key, value in {"label_ids": label_ids, "watched": watched}.items()
+                if value is not None
+            },
         },
         header_parameters={
             key: value
@@ -495,19 +458,14 @@ def put_characters_character_id_contacts(
         operation_id="PutCharactersCharacterIdContacts",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
+        path_parameters={"character_id": character_id},
         query_parameters={
-            key: value
-            for key, value in {
-                "label_ids": label_ids,
-                "standing": standing,
-                "watched": watched,
-            }.items()
-            if value is not None
+            "standing": standing,
+            **{
+                key: value
+                for key, value in {"label_ids": label_ids, "watched": watched}.items()
+                if value is not None
+            },
         },
         header_parameters={
             key: value

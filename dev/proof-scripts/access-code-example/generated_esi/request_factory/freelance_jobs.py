@@ -40,12 +40,8 @@ def get_characters_freelance_jobs_listing(
         operation_id="GetCharactersFreelanceJobsListing",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -95,12 +91,8 @@ def get_characters_freelance_jobs_participation(
         operation_id="GetCharactersFreelanceJobsParticipation",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"character_id": character_id, "job_id": job_id}.items()
-            if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"character_id": character_id, "job_id": job_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -154,11 +146,7 @@ def get_corporations_freelance_jobs_listing(
         operation_id="GetCorporationsFreelanceJobsListing",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {"corporation_id": corporation_id}.items()
-            if value is not None
-        },
+        path_parameters={"corporation_id": corporation_id},
         query_parameters={
             key: value
             for key, value in {"after": after, "before": before, "limit": limit}.items()
@@ -219,14 +207,7 @@ def get_corporations_freelance_jobs_participants(
         operation_id="GetCorporationsFreelanceJobsParticipants",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value
-            for key, value in {
-                "corporation_id": corporation_id,
-                "job_id": job_id,
-            }.items()
-            if value is not None
-        },
+        path_parameters={"corporation_id": corporation_id, "job_id": job_id},
         query_parameters={
             key: value
             for key, value in {"after": after, "before": before, "limit": limit}.items()
@@ -281,10 +262,8 @@ def get_freelance_jobs_detail(
         operation_id="GetFreelanceJobsDetail",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={
-            key: value for key, value in {"job_id": job_id}.items() if value is not None
-        },
-        query_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={"job_id": job_id},
+        query_parameters={},
         header_parameters={
             key: value
             for key, value in {
@@ -331,7 +310,7 @@ def get_freelance_jobs_listing(
         operation_id="GetFreelanceJobsListing",
         compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {}.items() if value is not None},
+        path_parameters={},
         query_parameters={
             key: value
             for key, value in {
