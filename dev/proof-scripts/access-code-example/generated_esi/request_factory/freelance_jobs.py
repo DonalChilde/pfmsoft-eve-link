@@ -7,7 +7,15 @@ from pfmsoft.eve_link.models import EsiAuthorization, EsiRequest
 from .. import AcceptLanguage
 
 
-def get_characters_freelance_jobs_listing(*, character_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+def get_characters_freelance_jobs_listing(
+    *,
+    character_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCharactersFreelanceJobsListing.
 
     List character freelance jobs
@@ -29,16 +37,39 @@ def get_characters_freelance_jobs_listing(*, character_id: int, accept_language:
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetCharactersFreelanceJobsListing',
-        compatibility_date='2026-11-19',
+        operation_id="GetCharactersFreelanceJobsListing",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'character_id': character_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"character_id": character_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_characters_freelance_jobs_participation(*, character_id: int, job_id: str, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_characters_freelance_jobs_participation(
+    *,
+    character_id: int,
+    job_id: str,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCharactersFreelanceJobsParticipation.
 
     Get character freelance job participation
@@ -61,16 +92,41 @@ def get_characters_freelance_jobs_participation(*, character_id: int, job_id: st
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetCharactersFreelanceJobsParticipation',
-        compatibility_date='2026-11-19',
+        operation_id="GetCharactersFreelanceJobsParticipation",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'character_id': character_id, 'job_id': job_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"character_id": character_id, "job_id": job_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_freelance_jobs_listing(*, after: str | None = None, before: str | None = None, limit: int | None = None, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_freelance_jobs_listing(
+    *,
+    after: str | None = None,
+    before: str | None = None,
+    limit: int | None = None,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsFreelanceJobsListing.
 
     List corporation freelance jobs
@@ -95,16 +151,46 @@ def get_corporations_freelance_jobs_listing(*, after: str | None = None, before:
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsFreelanceJobsListing',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsFreelanceJobsListing",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
-        query_parameters={key: value for key, value in {'after': after, 'before': before, 'limit': limit}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
+        query_parameters={
+            key: value
+            for key, value in {"after": after, "before": before, "limit": limit}.items()
+            if value is not None
+        },
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_freelance_jobs_participants(*, after: str | None = None, before: str | None = None, limit: int | None = None, corporation_id: int, job_id: str, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_freelance_jobs_participants(
+    *,
+    after: str | None = None,
+    before: str | None = None,
+    limit: int | None = None,
+    corporation_id: int,
+    job_id: str,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsFreelanceJobsParticipants.
 
     List participants of a freelance job
@@ -130,16 +216,43 @@ def get_corporations_freelance_jobs_participants(*, after: str | None = None, be
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsFreelanceJobsParticipants',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsFreelanceJobsParticipants",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id, 'job_id': job_id}.items() if value is not None},
-        query_parameters={key: value for key, value in {'after': after, 'before': before, 'limit': limit}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        path_parameters={
+            key: value
+            for key, value in {
+                "corporation_id": corporation_id,
+                "job_id": job_id,
+            }.items()
+            if value is not None
+        },
+        query_parameters={
+            key: value
+            for key, value in {"after": after, "before": before, "limit": limit}.items()
+            if value is not None
+        },
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_freelance_jobs_detail(*, job_id: str, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_freelance_jobs_detail(
+    *,
+    job_id: str,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetFreelanceJobsDetail.
 
     Get freelance job details
@@ -165,15 +278,34 @@ def get_freelance_jobs_detail(*, job_id: str, accept_language: AcceptLanguage | 
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetFreelanceJobsDetail',
-        compatibility_date='2026-11-19',
+        operation_id="GetFreelanceJobsDetail",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'job_id': job_id}.items() if value is not None},
+        path_parameters={
+            key: value for key, value in {"job_id": job_id}.items() if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
 
-def get_freelance_jobs_listing(*, after: str | None = None, before: str | None = None, limit: int | None = None, corporation_id: int | None = None, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_freelance_jobs_listing(
+    *,
+    after: str | None = None,
+    before: str | None = None,
+    limit: int | None = None,
+    corporation_id: int | None = None,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetFreelanceJobsListing.
 
     List freelance jobs
@@ -196,11 +328,26 @@ def get_freelance_jobs_listing(*, after: str | None = None, before: str | None =
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetFreelanceJobsListing',
-        compatibility_date='2026-11-19',
+        operation_id="GetFreelanceJobsListing",
+        compatibility_date="2026-11-19",
         user_data=user_data,
         path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {'after': after, 'before': before, 'limit': limit, 'corporation_id': corporation_id}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        query_parameters={
+            key: value
+            for key, value in {
+                "after": after,
+                "before": before,
+                "limit": limit,
+                "corporation_id": corporation_id,
+            }.items()
+            if value is not None
+        },
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
-

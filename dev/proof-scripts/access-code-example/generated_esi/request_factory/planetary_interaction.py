@@ -7,7 +7,15 @@ from pfmsoft.eve_link.models import EsiAuthorization, EsiRequest
 from .. import AcceptLanguage
 
 
-def get_characters_character_id_planets(*, character_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+def get_characters_character_id_planets(
+    *,
+    character_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCharactersCharacterIdPlanets.
 
     Get colonies
@@ -29,16 +37,39 @@ def get_characters_character_id_planets(*, character_id: int, accept_language: A
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCharactersCharacterIdPlanets',
-        compatibility_date='2026-11-19',
+        operation_id="GetCharactersCharacterIdPlanets",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'character_id': character_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"character_id": character_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_characters_character_id_planets_planet_id(*, character_id: int, planet_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_characters_character_id_planets_planet_id(
+    *,
+    character_id: int,
+    planet_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCharactersCharacterIdPlanetsPlanetId.
 
     Get colony layout
@@ -61,16 +92,41 @@ def get_characters_character_id_planets_planet_id(*, character_id: int, planet_i
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetCharactersCharacterIdPlanetsPlanetId',
-        compatibility_date='2026-11-19',
+        operation_id="GetCharactersCharacterIdPlanetsPlanetId",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'character_id': character_id, 'planet_id': planet_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {
+                "character_id": character_id,
+                "planet_id": planet_id,
+            }.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_customs_offices(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_customs_offices(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdCustomsOffices.
 
     List corporation customs offices
@@ -92,12 +148,24 @@ def get_corporations_corporation_id_customs_offices(*, corporation_id: int, acce
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdCustomsOffices',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdCustomsOffices",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
-

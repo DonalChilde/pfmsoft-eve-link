@@ -7,7 +7,18 @@ from pfmsoft.eve_link.models import EsiAuthorization, EsiRequest
 from .. import AcceptLanguage
 
 
-def get_characters_military_campaigns_objectives_listing(*, after: str | None = None, before: str | None = None, limit: int | None = None, character_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+def get_characters_military_campaigns_objectives_listing(
+    *,
+    after: str | None = None,
+    before: str | None = None,
+    limit: int | None = None,
+    character_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCharactersMilitaryCampaignsObjectivesListing.
 
     List character participation in military campaigns
@@ -32,16 +43,43 @@ def get_characters_military_campaigns_objectives_listing(*, after: str | None = 
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetCharactersMilitaryCampaignsObjectivesListing',
-        compatibility_date='2026-11-19',
+        operation_id="GetCharactersMilitaryCampaignsObjectivesListing",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'character_id': character_id}.items() if value is not None},
-        query_parameters={key: value for key, value in {'after': after, 'before': before, 'limit': limit}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        path_parameters={
+            key: value
+            for key, value in {"character_id": character_id}.items()
+            if value is not None
+        },
+        query_parameters={
+            key: value
+            for key, value in {"after": after, "before": before, "limit": limit}.items()
+            if value is not None
+        },
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_characters_military_campaigns_objectives_participation(*, character_id: int, objective_id: str, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_characters_military_campaigns_objectives_participation(
+    *,
+    character_id: int,
+    objective_id: str,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCharactersMilitaryCampaignsObjectivesParticipation.
 
     Get character military campaign objective participation
@@ -64,16 +102,39 @@ def get_characters_military_campaigns_objectives_participation(*, character_id: 
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetCharactersMilitaryCampaignsObjectivesParticipation',
-        compatibility_date='2026-11-19',
+        operation_id="GetCharactersMilitaryCampaignsObjectivesParticipation",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'character_id': character_id, 'objective_id': objective_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {
+                "character_id": character_id,
+                "objective_id": objective_id,
+            }.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_military_campaigns_detail(*, campaign_id: str, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_military_campaigns_detail(
+    *,
+    campaign_id: str,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetMilitaryCampaignsDetail.
 
     Get military campaign details
@@ -93,15 +154,32 @@ def get_military_campaigns_detail(*, campaign_id: str, accept_language: AcceptLa
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetMilitaryCampaignsDetail',
-        compatibility_date='2026-11-19',
+        operation_id="GetMilitaryCampaignsDetail",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'campaign_id': campaign_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"campaign_id": campaign_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
 
-def get_military_campaigns_listing(*, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_military_campaigns_listing(
+    *,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetMilitaryCampaignsListing.
 
     List military campaigns
@@ -120,15 +198,30 @@ def get_military_campaigns_listing(*, accept_language: AcceptLanguage | None = N
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetMilitaryCampaignsListing',
-        compatibility_date='2026-11-19',
+        operation_id="GetMilitaryCampaignsListing",
+        compatibility_date="2026-11-19",
         user_data=user_data,
         path_parameters={key: value for key, value in {}.items() if value is not None},
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
 
-def get_military_campaigns_objectives_detail(*, campaign_id: str, objective_id: str, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_military_campaigns_objectives_detail(
+    *,
+    campaign_id: str,
+    objective_id: str,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetMilitaryCampaignsObjectivesDetail.
 
     Get military campaign objective details
@@ -149,15 +242,39 @@ def get_military_campaigns_objectives_detail(*, campaign_id: str, objective_id: 
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetMilitaryCampaignsObjectivesDetail',
-        compatibility_date='2026-11-19',
+        operation_id="GetMilitaryCampaignsObjectivesDetail",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'campaign_id': campaign_id, 'objective_id': objective_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {
+                "campaign_id": campaign_id,
+                "objective_id": objective_id,
+            }.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
 
-def get_military_campaigns_objectives_listing(*, after: str | None = None, before: str | None = None, limit: int | None = None, campaign_id: str, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_military_campaigns_objectives_listing(
+    *,
+    after: str | None = None,
+    before: str | None = None,
+    limit: int | None = None,
+    campaign_id: str,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetMilitaryCampaignsObjectivesListing.
 
     List military campaign objectives
@@ -180,11 +297,25 @@ def get_military_campaigns_objectives_listing(*, after: str | None = None, befor
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetMilitaryCampaignsObjectivesListing',
-        compatibility_date='2026-11-19',
+        operation_id="GetMilitaryCampaignsObjectivesListing",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'campaign_id': campaign_id}.items() if value is not None},
-        query_parameters={key: value for key, value in {'after': after, 'before': before, 'limit': limit}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"campaign_id": campaign_id}.items()
+            if value is not None
+        },
+        query_parameters={
+            key: value
+            for key, value in {"after": after, "before": before, "limit": limit}.items()
+            if value is not None
+        },
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
-

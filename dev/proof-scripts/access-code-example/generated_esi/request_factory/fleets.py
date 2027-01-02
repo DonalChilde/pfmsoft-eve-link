@@ -7,7 +7,16 @@ from pfmsoft.eve_link.models import EsiAuthorization, EsiRequest
 from .. import AcceptLanguage
 
 
-def delete_fleets_fleet_id_members_member_id(*, fleet_id: int, member_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+def delete_fleets_fleet_id_members_member_id(
+    *,
+    fleet_id: int,
+    member_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for DeleteFleetsFleetIdMembersMemberId.
 
     Kick fleet member
@@ -30,16 +39,39 @@ def delete_fleets_fleet_id_members_member_id(*, fleet_id: int, member_id: int, a
     - 204: no body - Fleet member kicked
     """
     return EsiRequest(
-        operation_id='DeleteFleetsFleetIdMembersMemberId',
-        compatibility_date='2026-11-19',
+        operation_id="DeleteFleetsFleetIdMembersMemberId",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'fleet_id': fleet_id, 'member_id': member_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"fleet_id": fleet_id, "member_id": member_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def delete_fleets_fleet_id_squads_squad_id(*, fleet_id: int, squad_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def delete_fleets_fleet_id_squads_squad_id(
+    *,
+    fleet_id: int,
+    squad_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for DeleteFleetsFleetIdSquadsSquadId.
 
     Delete fleet squad
@@ -62,16 +94,39 @@ def delete_fleets_fleet_id_squads_squad_id(*, fleet_id: int, squad_id: int, acce
     - 204: no body - Squad deleted
     """
     return EsiRequest(
-        operation_id='DeleteFleetsFleetIdSquadsSquadId',
-        compatibility_date='2026-11-19',
+        operation_id="DeleteFleetsFleetIdSquadsSquadId",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'fleet_id': fleet_id, 'squad_id': squad_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"fleet_id": fleet_id, "squad_id": squad_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def delete_fleets_fleet_id_wings_wing_id(*, fleet_id: int, wing_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def delete_fleets_fleet_id_wings_wing_id(
+    *,
+    fleet_id: int,
+    wing_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for DeleteFleetsFleetIdWingsWingId.
 
     Delete fleet wing
@@ -94,16 +149,38 @@ def delete_fleets_fleet_id_wings_wing_id(*, fleet_id: int, wing_id: int, accept_
     - 204: no body - Wing deleted
     """
     return EsiRequest(
-        operation_id='DeleteFleetsFleetIdWingsWingId',
-        compatibility_date='2026-11-19',
+        operation_id="DeleteFleetsFleetIdWingsWingId",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'fleet_id': fleet_id, 'wing_id': wing_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"fleet_id": fleet_id, "wing_id": wing_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_characters_character_id_fleet(*, character_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_characters_character_id_fleet(
+    *,
+    character_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCharactersCharacterIdFleet.
 
     Get character fleet info
@@ -125,16 +202,38 @@ def get_characters_character_id_fleet(*, character_id: int, accept_language: Acc
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetCharactersCharacterIdFleet',
-        compatibility_date='2026-11-19',
+        operation_id="GetCharactersCharacterIdFleet",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'character_id': character_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"character_id": character_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_fleets_fleet_id(*, fleet_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_fleets_fleet_id(
+    *,
+    fleet_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetFleetsFleetId.
 
     Get fleet information
@@ -156,16 +255,38 @@ def get_fleets_fleet_id(*, fleet_id: int, accept_language: AcceptLanguage | None
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetFleetsFleetId',
-        compatibility_date='2026-11-19',
+        operation_id="GetFleetsFleetId",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'fleet_id': fleet_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"fleet_id": fleet_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_fleets_fleet_id_members(*, fleet_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_fleets_fleet_id_members(
+    *,
+    fleet_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetFleetsFleetIdMembers.
 
     Get fleet members
@@ -187,16 +308,38 @@ def get_fleets_fleet_id_members(*, fleet_id: int, accept_language: AcceptLanguag
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetFleetsFleetIdMembers',
-        compatibility_date='2026-11-19',
+        operation_id="GetFleetsFleetIdMembers",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'fleet_id': fleet_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"fleet_id": fleet_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_fleets_fleet_id_wings(*, fleet_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_fleets_fleet_id_wings(
+    *,
+    fleet_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetFleetsFleetIdWings.
 
     Get fleet wings
@@ -218,16 +361,39 @@ def get_fleets_fleet_id_wings(*, fleet_id: int, accept_language: AcceptLanguage 
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetFleetsFleetIdWings',
-        compatibility_date='2026-11-19',
+        operation_id="GetFleetsFleetIdWings",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'fleet_id': fleet_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"fleet_id": fleet_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def post_fleets_fleet_id_members(*, fleet_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, request_body: object, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def post_fleets_fleet_id_members(
+    *,
+    fleet_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    request_body: object,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for PostFleetsFleetIdMembers.
 
     Create fleet invitation
@@ -250,17 +416,39 @@ def post_fleets_fleet_id_members(*, fleet_id: int, accept_language: AcceptLangua
     - 204: no body - Fleet invitation sent
     """
     return EsiRequest(
-        operation_id='PostFleetsFleetIdMembers',
-        compatibility_date='2026-11-19',
+        operation_id="PostFleetsFleetIdMembers",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'fleet_id': fleet_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"fleet_id": fleet_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
         request_body=request_body,
     )
 
-def post_fleets_fleet_id_wings(*, fleet_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def post_fleets_fleet_id_wings(
+    *,
+    fleet_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for PostFleetsFleetIdWings.
 
     Create fleet wing
@@ -282,16 +470,39 @@ def post_fleets_fleet_id_wings(*, fleet_id: int, accept_language: AcceptLanguage
     - 201: JSON object - Created
     """
     return EsiRequest(
-        operation_id='PostFleetsFleetIdWings',
-        compatibility_date='2026-11-19',
+        operation_id="PostFleetsFleetIdWings",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'fleet_id': fleet_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"fleet_id": fleet_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def post_fleets_fleet_id_wings_wing_id_squads(*, fleet_id: int, wing_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def post_fleets_fleet_id_wings_wing_id_squads(
+    *,
+    fleet_id: int,
+    wing_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for PostFleetsFleetIdWingsWingIdSquads.
 
     Create fleet squad
@@ -314,16 +525,39 @@ def post_fleets_fleet_id_wings_wing_id_squads(*, fleet_id: int, wing_id: int, ac
     - 201: JSON object - Created
     """
     return EsiRequest(
-        operation_id='PostFleetsFleetIdWingsWingIdSquads',
-        compatibility_date='2026-11-19',
+        operation_id="PostFleetsFleetIdWingsWingIdSquads",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'fleet_id': fleet_id, 'wing_id': wing_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"fleet_id": fleet_id, "wing_id": wing_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def put_fleets_fleet_id(*, fleet_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, request_body: object, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def put_fleets_fleet_id(
+    *,
+    fleet_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    request_body: object,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for PutFleetsFleetId.
 
     Update fleet
@@ -346,17 +580,41 @@ def put_fleets_fleet_id(*, fleet_id: int, accept_language: AcceptLanguage | None
     - 204: no body - Fleet updated
     """
     return EsiRequest(
-        operation_id='PutFleetsFleetId',
-        compatibility_date='2026-11-19',
+        operation_id="PutFleetsFleetId",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'fleet_id': fleet_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"fleet_id": fleet_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
         request_body=request_body,
     )
 
-def put_fleets_fleet_id_members_member_id(*, fleet_id: int, member_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, request_body: object, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def put_fleets_fleet_id_members_member_id(
+    *,
+    fleet_id: int,
+    member_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    request_body: object,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for PutFleetsFleetIdMembersMemberId.
 
     Move fleet member
@@ -380,17 +638,41 @@ def put_fleets_fleet_id_members_member_id(*, fleet_id: int, member_id: int, acce
     - 204: no body - Fleet invitation sent
     """
     return EsiRequest(
-        operation_id='PutFleetsFleetIdMembersMemberId',
-        compatibility_date='2026-11-19',
+        operation_id="PutFleetsFleetIdMembersMemberId",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'fleet_id': fleet_id, 'member_id': member_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"fleet_id": fleet_id, "member_id": member_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
         request_body=request_body,
     )
 
-def put_fleets_fleet_id_squads_squad_id(*, fleet_id: int, squad_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, request_body: object, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def put_fleets_fleet_id_squads_squad_id(
+    *,
+    fleet_id: int,
+    squad_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    request_body: object,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for PutFleetsFleetIdSquadsSquadId.
 
     Rename fleet squad
@@ -414,17 +696,41 @@ def put_fleets_fleet_id_squads_squad_id(*, fleet_id: int, squad_id: int, accept_
     - 204: no body - Squad renamed
     """
     return EsiRequest(
-        operation_id='PutFleetsFleetIdSquadsSquadId',
-        compatibility_date='2026-11-19',
+        operation_id="PutFleetsFleetIdSquadsSquadId",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'fleet_id': fleet_id, 'squad_id': squad_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"fleet_id": fleet_id, "squad_id": squad_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
         request_body=request_body,
     )
 
-def put_fleets_fleet_id_wings_wing_id(*, fleet_id: int, wing_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, request_body: object, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def put_fleets_fleet_id_wings_wing_id(
+    *,
+    fleet_id: int,
+    wing_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    request_body: object,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for PutFleetsFleetIdWingsWingId.
 
     Rename fleet wing
@@ -448,13 +754,25 @@ def put_fleets_fleet_id_wings_wing_id(*, fleet_id: int, wing_id: int, accept_lan
     - 204: no body - Wing renamed
     """
     return EsiRequest(
-        operation_id='PutFleetsFleetIdWingsWingId',
-        compatibility_date='2026-11-19',
+        operation_id="PutFleetsFleetIdWingsWingId",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'fleet_id': fleet_id, 'wing_id': wing_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"fleet_id": fleet_id, "wing_id": wing_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
         request_body=request_body,
     )
-

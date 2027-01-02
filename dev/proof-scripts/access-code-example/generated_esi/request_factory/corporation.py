@@ -7,7 +7,13 @@ from pfmsoft.eve_link.models import EsiAuthorization, EsiRequest
 from .. import AcceptLanguage
 
 
-def get_corporations_corporation_id(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+def get_corporations_corporation_id(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationId.
 
     Get corporation's public information
@@ -27,15 +33,33 @@ def get_corporations_corporation_id(*, corporation_id: int, accept_language: Acc
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationId',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationId",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
 
-def get_corporations_corporation_id_alliancehistory(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_alliancehistory(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdAlliancehistory.
 
     Get alliance history
@@ -55,15 +79,35 @@ def get_corporations_corporation_id_alliancehistory(*, corporation_id: int, acce
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdAlliancehistory',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdAlliancehistory",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
 
-def get_corporations_corporation_id_blueprints(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_blueprints(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdBlueprints.
 
     Get corporation blueprints
@@ -85,16 +129,38 @@ def get_corporations_corporation_id_blueprints(*, corporation_id: int, accept_la
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdBlueprints',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdBlueprints",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_containers_logs(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_containers_logs(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdContainersLogs.
 
     Get all corporation ALSC logs
@@ -116,16 +182,38 @@ def get_corporations_corporation_id_containers_logs(*, corporation_id: int, acce
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdContainersLogs',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdContainersLogs",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_divisions(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_divisions(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdDivisions.
 
     Get corporation divisions
@@ -147,16 +235,38 @@ def get_corporations_corporation_id_divisions(*, corporation_id: int, accept_lan
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdDivisions',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdDivisions",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_facilities(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_facilities(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdFacilities.
 
     Get corporation facilities
@@ -178,16 +288,36 @@ def get_corporations_corporation_id_facilities(*, corporation_id: int, accept_la
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdFacilities',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdFacilities",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_icons(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_icons(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdIcons.
 
     Get corporation icon
@@ -207,15 +337,35 @@ def get_corporations_corporation_id_icons(*, corporation_id: int, accept_languag
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdIcons',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdIcons",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
 
-def get_corporations_corporation_id_medals(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_medals(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdMedals.
 
     Get corporation medals
@@ -237,16 +387,38 @@ def get_corporations_corporation_id_medals(*, corporation_id: int, accept_langua
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdMedals',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdMedals",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_medals_issued(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_medals_issued(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdMedalsIssued.
 
     Get corporation issued medals
@@ -268,16 +440,38 @@ def get_corporations_corporation_id_medals_issued(*, corporation_id: int, accept
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdMedalsIssued',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdMedalsIssued",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_members(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_members(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdMembers.
 
     Get corporation members
@@ -299,16 +493,38 @@ def get_corporations_corporation_id_members(*, corporation_id: int, accept_langu
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdMembers',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdMembers",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_members_limit(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_members_limit(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdMembersLimit.
 
     Get corporation member limit
@@ -330,16 +546,38 @@ def get_corporations_corporation_id_members_limit(*, corporation_id: int, accept
     - 200: JSON integer - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdMembersLimit',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdMembersLimit",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_members_titles(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_members_titles(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdMembersTitles.
 
     Get corporation's members' titles
@@ -361,16 +599,38 @@ def get_corporations_corporation_id_members_titles(*, corporation_id: int, accep
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdMembersTitles',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdMembersTitles",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_membertracking(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_membertracking(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdMembertracking.
 
     Track corporation members
@@ -392,16 +652,38 @@ def get_corporations_corporation_id_membertracking(*, corporation_id: int, accep
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdMembertracking',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdMembertracking",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_roles(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_roles(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdRoles.
 
     Get corporation member roles
@@ -423,16 +705,38 @@ def get_corporations_corporation_id_roles(*, corporation_id: int, accept_languag
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdRoles',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdRoles",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_roles_history(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_roles_history(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdRolesHistory.
 
     Get corporation member roles history
@@ -454,16 +758,38 @@ def get_corporations_corporation_id_roles_history(*, corporation_id: int, accept
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdRolesHistory',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdRolesHistory",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_shareholders(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_shareholders(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdShareholders.
 
     Get corporation shareholders
@@ -485,16 +811,38 @@ def get_corporations_corporation_id_shareholders(*, corporation_id: int, accept_
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdShareholders',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdShareholders",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_standings(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_standings(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdStandings.
 
     Get corporation standings
@@ -516,16 +864,38 @@ def get_corporations_corporation_id_standings(*, corporation_id: int, accept_lan
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdStandings',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdStandings",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_starbases(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_starbases(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdStarbases.
 
     Get corporation starbases (POSes)
@@ -547,16 +917,40 @@ def get_corporations_corporation_id_starbases(*, corporation_id: int, accept_lan
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdStarbases',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdStarbases",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_starbases_starbase_id(*, corporation_id: int, starbase_id: int, system_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_starbases_starbase_id(
+    *,
+    corporation_id: int,
+    starbase_id: int,
+    system_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdStarbasesStarbaseId.
 
     Get starbase (POS) detail
@@ -580,16 +974,45 @@ def get_corporations_corporation_id_starbases_starbase_id(*, corporation_id: int
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdStarbasesStarbaseId',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdStarbasesStarbaseId",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id, 'starbase_id': starbase_id}.items() if value is not None},
-        query_parameters={key: value for key, value in {'system_id': system_id}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        path_parameters={
+            key: value
+            for key, value in {
+                "corporation_id": corporation_id,
+                "starbase_id": starbase_id,
+            }.items()
+            if value is not None
+        },
+        query_parameters={
+            key: value
+            for key, value in {"system_id": system_id}.items()
+            if value is not None
+        },
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_structures(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_structures(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdStructures.
 
     Get corporation structures
@@ -611,16 +1034,38 @@ def get_corporations_corporation_id_structures(*, corporation_id: int, accept_la
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdStructures',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdStructures",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_corporation_id_titles(*, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_corporation_id_titles(
+    *,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsCorporationIdTitles.
 
     Get corporation titles
@@ -642,16 +1087,35 @@ def get_corporations_corporation_id_titles(*, corporation_id: int, accept_langua
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsCorporationIdTitles',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsCorporationIdTitles",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_corporations_npccorps(*, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_corporations_npccorps(
+    *,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCorporationsNpccorps.
 
     Get npc corporations
@@ -672,11 +1136,17 @@ def get_corporations_npccorps(*, accept_language: AcceptLanguage | None = None, 
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetCorporationsNpccorps',
-        compatibility_date='2026-11-19',
+        operation_id="GetCorporationsNpccorps",
+        compatibility_date="2026-11-19",
         user_data=user_data,
         path_parameters={key: value for key, value in {}.items() if value is not None},
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
-

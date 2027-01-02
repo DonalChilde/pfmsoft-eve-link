@@ -8,9 +8,33 @@ from pfmsoft.eve_link.models import EsiAuthorization, EsiRequest
 
 from .. import AcceptLanguage
 
-type GetCharactersCharacterIdSearchCategoriesItem = Literal['agent', 'alliance', 'character', 'constellation', 'corporation', 'faction', 'inventory_type', 'region', 'solar_system', 'station', 'structure']
+type GetCharactersCharacterIdSearchCategoriesItem = Literal[
+    "agent",
+    "alliance",
+    "character",
+    "constellation",
+    "corporation",
+    "faction",
+    "inventory_type",
+    "region",
+    "solar_system",
+    "station",
+    "structure",
+]
 
-def get_characters_character_id_search(*, categories: list[GetCharactersCharacterIdSearchCategoriesItem], character_id: int, search: str, strict: bool | None = None, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_characters_character_id_search(
+    *,
+    categories: list[GetCharactersCharacterIdSearchCategoriesItem],
+    character_id: int,
+    search: str,
+    strict: bool | None = None,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCharactersCharacterIdSearch.
 
     Search on a string
@@ -35,12 +59,32 @@ def get_characters_character_id_search(*, categories: list[GetCharactersCharacte
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetCharactersCharacterIdSearch',
-        compatibility_date='2026-11-19',
+        operation_id="GetCharactersCharacterIdSearch",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'character_id': character_id}.items() if value is not None},
-        query_parameters={key: value for key, value in {'categories': categories, 'search': search, 'strict': strict}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        path_parameters={
+            key: value
+            for key, value in {"character_id": character_id}.items()
+            if value is not None
+        },
+        query_parameters={
+            key: value
+            for key, value in {
+                "categories": categories,
+                "search": search,
+                "strict": strict,
+            }.items()
+            if value is not None
+        },
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
-

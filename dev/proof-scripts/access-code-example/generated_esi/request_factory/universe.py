@@ -8,9 +8,16 @@ from pfmsoft.eve_link.models import EsiAuthorization, EsiRequest
 
 from .. import AcceptLanguage
 
-type GetUniverseStructuresFilter = Literal['market', 'manufacturing_basic']
+type GetUniverseStructuresFilter = Literal["market", "manufacturing_basic"]
 
-def get_universe_structures(*, filter: GetUniverseStructuresFilter | None = None, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_universe_structures(
+    *,
+    filter: GetUniverseStructuresFilter | None = None,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetUniverseStructures.
 
     List all public structures
@@ -28,15 +35,33 @@ def get_universe_structures(*, filter: GetUniverseStructuresFilter | None = None
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetUniverseStructures',
-        compatibility_date='2026-11-19',
+        operation_id="GetUniverseStructures",
+        compatibility_date="2026-11-19",
         user_data=user_data,
         path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {'filter': filter}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        query_parameters={
+            key: value for key, value in {"filter": filter}.items() if value is not None
+        },
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
 
-def get_universe_structures_structure_id(*, structure_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_universe_structures_structure_id(
+    *,
+    structure_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetUniverseStructuresStructureId.
 
     Get structure information
@@ -58,16 +83,35 @@ def get_universe_structures_structure_id(*, structure_id: int, accept_language: 
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetUniverseStructuresStructureId',
-        compatibility_date='2026-11-19',
+        operation_id="GetUniverseStructuresStructureId",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'structure_id': structure_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"structure_id": structure_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_universe_system_jumps(*, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_universe_system_jumps(
+    *,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetUniverseSystemJumps.
 
     Get system jumps
@@ -86,15 +130,28 @@ def get_universe_system_jumps(*, accept_language: AcceptLanguage | None = None, 
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetUniverseSystemJumps',
-        compatibility_date='2026-11-19',
+        operation_id="GetUniverseSystemJumps",
+        compatibility_date="2026-11-19",
         user_data=user_data,
         path_parameters={key: value for key, value in {}.items() if value is not None},
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
 
-def get_universe_system_kills(*, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_universe_system_kills(
+    *,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetUniverseSystemKills.
 
     Get system kills
@@ -113,15 +170,29 @@ def get_universe_system_kills(*, accept_language: AcceptLanguage | None = None, 
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetUniverseSystemKills',
-        compatibility_date='2026-11-19',
+        operation_id="GetUniverseSystemKills",
+        compatibility_date="2026-11-19",
         user_data=user_data,
         path_parameters={key: value for key, value in {}.items() if value is not None},
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
 
-def post_universe_ids(*, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, request_body: object, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def post_universe_ids(
+    *,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    request_body: object,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for PostUniverseIds.
 
     Bulk names to IDs
@@ -141,16 +212,30 @@ def post_universe_ids(*, accept_language: AcceptLanguage | None = None, x_tenant
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='PostUniverseIds',
-        compatibility_date='2026-11-19',
+        operation_id="PostUniverseIds",
+        compatibility_date="2026-11-19",
         user_data=user_data,
         path_parameters={key: value for key, value in {}.items() if value is not None},
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
         request_body=request_body,
     )
 
-def post_universe_names(*, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, request_body: object, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def post_universe_names(
+    *,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    request_body: object,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for PostUniverseNames.
 
     Get names and categories for a set of IDs
@@ -170,12 +255,18 @@ def post_universe_names(*, accept_language: AcceptLanguage | None = None, x_tena
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='PostUniverseNames',
-        compatibility_date='2026-11-19',
+        operation_id="PostUniverseNames",
+        compatibility_date="2026-11-19",
         user_data=user_data,
         path_parameters={key: value for key, value in {}.items() if value is not None},
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
         request_body=request_body,
     )
-

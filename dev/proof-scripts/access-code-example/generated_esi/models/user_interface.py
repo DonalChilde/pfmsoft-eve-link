@@ -1,6 +1,5 @@
 """Generated response models for User Interface."""
 
-
 type PostUiAutopilotWaypointResponse = None
 
 type PostUiOpenwindowContractResponse = None

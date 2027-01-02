@@ -7,7 +7,15 @@ from pfmsoft.eve_link.models import EsiRequest
 from .. import AcceptLanguage
 
 
-def post_route(*, origin_system_id: int, destination_system_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, request_body: object, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+def post_route(
+    *,
+    origin_system_id: int,
+    destination_system_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    request_body: object,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for PostRoute.
 
     Get route between two systems
@@ -29,12 +37,25 @@ def post_route(*, origin_system_id: int, destination_system_id: int, accept_lang
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='PostRoute',
-        compatibility_date='2026-11-19',
+        operation_id="PostRoute",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'origin_system_id': origin_system_id, 'destination_system_id': destination_system_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {
+                "origin_system_id": origin_system_id,
+                "destination_system_id": destination_system_id,
+            }.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
         request_body=request_body,
     )
-

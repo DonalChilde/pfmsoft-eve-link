@@ -3,8 +3,11 @@
 import msgspec
 
 
-class GetCharactersCharacterIdSearchResponse(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
+class GetCharactersCharacterIdSearchResponse(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
     """Response object for GetCharactersCharacterIdSearch."""
+
     agent: list[int] | msgspec.UnsetType = msgspec.UNSET
     alliance: list[int] | msgspec.UnsetType = msgspec.UNSET
     character: list[int] | msgspec.UnsetType = msgspec.UNSET
@@ -16,6 +19,7 @@ class GetCharactersCharacterIdSearchResponse(msgspec.Struct, frozen=True, forbid
     solar_system: list[int] | msgspec.UnsetType = msgspec.UNSET
     station: list[int] | msgspec.UnsetType = msgspec.UNSET
     structure: list[int] | msgspec.UnsetType = msgspec.UNSET
+
 
 __all__ = [
     "GetCharactersCharacterIdSearchResponse",

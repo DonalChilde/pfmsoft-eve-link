@@ -7,7 +7,18 @@ from pfmsoft.eve_link.models import EsiAuthorization, EsiRequest
 from .. import AcceptLanguage
 
 
-def get_characters_paragon_hub_skinr(*, after: str | None = None, before: str | None = None, limit: int | None = None, character_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+def get_characters_paragon_hub_skinr(
+    *,
+    after: str | None = None,
+    before: str | None = None,
+    limit: int | None = None,
+    character_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetCharactersParagonHubSkinr.
 
     List a character's Paragon Hub SKINR listings
@@ -32,16 +43,42 @@ def get_characters_paragon_hub_skinr(*, after: str | None = None, before: str | 
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetCharactersParagonHubSkinr',
-        compatibility_date='2026-11-19',
+        operation_id="GetCharactersParagonHubSkinr",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'character_id': character_id}.items() if value is not None},
-        query_parameters={key: value for key, value in {'after': after, 'before': before, 'limit': limit}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        path_parameters={
+            key: value
+            for key, value in {"character_id": character_id}.items()
+            if value is not None
+        },
+        query_parameters={
+            key: value
+            for key, value in {"after": after, "before": before, "limit": limit}.items()
+            if value is not None
+        },
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_paragon_hub_skinr(*, after: str | None = None, before: str | None = None, limit: int | None = None, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_paragon_hub_skinr(
+    *,
+    after: str | None = None,
+    before: str | None = None,
+    limit: int | None = None,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetParagonHubSkinr.
 
     List public Paragon Hub SKINR listings
@@ -63,15 +100,38 @@ def get_paragon_hub_skinr(*, after: str | None = None, before: str | None = None
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetParagonHubSkinr',
-        compatibility_date='2026-11-19',
+        operation_id="GetParagonHubSkinr",
+        compatibility_date="2026-11-19",
         user_data=user_data,
         path_parameters={key: value for key, value in {}.items() if value is not None},
-        query_parameters={key: value for key, value in {'after': after, 'before': before, 'limit': limit}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        query_parameters={
+            key: value
+            for key, value in {"after": after, "before": before, "limit": limit}.items()
+            if value is not None
+        },
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
 
-def get_paragon_hub_skinr_alliances(*, after: str | None = None, before: str | None = None, limit: int | None = None, alliance_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_paragon_hub_skinr_alliances(
+    *,
+    after: str | None = None,
+    before: str | None = None,
+    limit: int | None = None,
+    alliance_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetParagonHubSkinrAlliances.
 
     List Paragon Hub SKINR listings targeted at an alliance
@@ -96,16 +156,45 @@ def get_paragon_hub_skinr_alliances(*, after: str | None = None, before: str | N
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetParagonHubSkinrAlliances',
-        compatibility_date='2026-11-19',
+        operation_id="GetParagonHubSkinrAlliances",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'alliance_id': alliance_id}.items() if value is not None},
-        query_parameters={key: value for key, value in {'after': after, 'before': before, 'limit': limit}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        path_parameters={
+            key: value
+            for key, value in {"alliance_id": alliance_id}.items()
+            if value is not None
+        },
+        query_parameters={
+            key: value
+            for key, value in {"after": after, "before": before, "limit": limit}.items()
+            if value is not None
+        },
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_paragon_hub_skinr_characters(*, after: str | None = None, before: str | None = None, limit: int | None = None, character_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_paragon_hub_skinr_characters(
+    *,
+    after: str | None = None,
+    before: str | None = None,
+    limit: int | None = None,
+    character_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetParagonHubSkinrCharacters.
 
     List Paragon Hub SKINR listings targeted at a character
@@ -130,16 +219,45 @@ def get_paragon_hub_skinr_characters(*, after: str | None = None, before: str | 
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetParagonHubSkinrCharacters',
-        compatibility_date='2026-11-19',
+        operation_id="GetParagonHubSkinrCharacters",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'character_id': character_id}.items() if value is not None},
-        query_parameters={key: value for key, value in {'after': after, 'before': before, 'limit': limit}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        path_parameters={
+            key: value
+            for key, value in {"character_id": character_id}.items()
+            if value is not None
+        },
+        query_parameters={
+            key: value
+            for key, value in {"after": after, "before": before, "limit": limit}.items()
+            if value is not None
+        },
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
 
-def get_paragon_hub_skinr_corporations(*, after: str | None = None, before: str | None = None, limit: int | None = None, corporation_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, auth_character_id: int, credential_name: str, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_paragon_hub_skinr_corporations(
+    *,
+    after: str | None = None,
+    before: str | None = None,
+    limit: int | None = None,
+    corporation_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    auth_character_id: int,
+    credential_name: str,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetParagonHubSkinrCorporations.
 
     List Paragon Hub SKINR listings targeted at a corporation
@@ -164,12 +282,28 @@ def get_paragon_hub_skinr_corporations(*, after: str | None = None, before: str 
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetParagonHubSkinrCorporations',
-        compatibility_date='2026-11-19',
+        operation_id="GetParagonHubSkinrCorporations",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'corporation_id': corporation_id}.items() if value is not None},
-        query_parameters={key: value for key, value in {'after': after, 'before': before, 'limit': limit}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
-        authorization=EsiAuthorization(character_id=auth_character_id, credential_name=credential_name),
+        path_parameters={
+            key: value
+            for key, value in {"corporation_id": corporation_id}.items()
+            if value is not None
+        },
+        query_parameters={
+            key: value
+            for key, value in {"after": after, "before": before, "limit": limit}.items()
+            if value is not None
+        },
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
+        authorization=EsiAuthorization(
+            character_id=auth_character_id, credential_name=credential_name
+        ),
     )
-

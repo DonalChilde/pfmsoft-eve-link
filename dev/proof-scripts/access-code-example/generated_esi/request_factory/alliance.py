@@ -7,7 +7,12 @@ from pfmsoft.eve_link.models import EsiRequest
 from .. import AcceptLanguage
 
 
-def get_alliances(*, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+def get_alliances(
+    *,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetAlliances.
 
     List all alliances
@@ -26,15 +31,29 @@ def get_alliances(*, accept_language: AcceptLanguage | None = None, x_tenant: st
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetAlliances',
-        compatibility_date='2026-11-19',
+        operation_id="GetAlliances",
+        compatibility_date="2026-11-19",
         user_data=user_data,
         path_parameters={key: value for key, value in {}.items() if value is not None},
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
 
-def get_alliances_alliance_id(*, alliance_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_alliances_alliance_id(
+    *,
+    alliance_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetAlliancesAllianceId.
 
     Get alliance's public information
@@ -54,15 +73,33 @@ def get_alliances_alliance_id(*, alliance_id: int, accept_language: AcceptLangua
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetAlliancesAllianceId',
-        compatibility_date='2026-11-19',
+        operation_id="GetAlliancesAllianceId",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'alliance_id': alliance_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"alliance_id": alliance_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
 
-def get_alliances_alliance_id_corporations(*, alliance_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_alliances_alliance_id_corporations(
+    *,
+    alliance_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetAlliancesAllianceIdCorporations.
 
     List alliance's corporations
@@ -82,15 +119,33 @@ def get_alliances_alliance_id_corporations(*, alliance_id: int, accept_language:
     - 200: JSON array - OK
     """
     return EsiRequest(
-        operation_id='GetAlliancesAllianceIdCorporations',
-        compatibility_date='2026-11-19',
+        operation_id="GetAlliancesAllianceIdCorporations",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'alliance_id': alliance_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"alliance_id": alliance_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
 
-def get_alliances_alliance_id_icons(*, alliance_id: int, accept_language: AcceptLanguage | None = None, x_tenant: str | None = None, user_data: str | msgspec.UnsetType = msgspec.UNSET) -> EsiRequest:
+
+def get_alliances_alliance_id_icons(
+    *,
+    alliance_id: int,
+    accept_language: AcceptLanguage | None = None,
+    x_tenant: str | None = None,
+    user_data: str | msgspec.UnsetType = msgspec.UNSET,
+) -> EsiRequest:
     """Build a request for GetAlliancesAllianceIdIcons.
 
     Get alliance icon
@@ -112,11 +167,21 @@ def get_alliances_alliance_id_icons(*, alliance_id: int, accept_language: Accept
     - 200: JSON object - OK
     """
     return EsiRequest(
-        operation_id='GetAlliancesAllianceIdIcons',
-        compatibility_date='2026-11-19',
+        operation_id="GetAlliancesAllianceIdIcons",
+        compatibility_date="2026-11-19",
         user_data=user_data,
-        path_parameters={key: value for key, value in {'alliance_id': alliance_id}.items() if value is not None},
+        path_parameters={
+            key: value
+            for key, value in {"alliance_id": alliance_id}.items()
+            if value is not None
+        },
         query_parameters={key: value for key, value in {}.items() if value is not None},
-        header_parameters={key: value for key, value in {'Accept-Language': accept_language, 'X-Tenant': x_tenant}.items() if value is not None},
+        header_parameters={
+            key: value
+            for key, value in {
+                "Accept-Language": accept_language,
+                "X-Tenant": x_tenant,
+            }.items()
+            if value is not None
+        },
     )
-
