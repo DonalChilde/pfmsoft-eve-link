@@ -56,8 +56,9 @@ implemented and tested locally. The old builder API, templates, and unregistered
 command have been retired with user approval. The user updated the dependency
 floors and environment, including diskcache-oxide 1.0.12; the full suite passes.
 The maintained integration guide and expanded mocked integration coverage are
-in place. A pinned full-schema test resource now exercises offline generation
-and imports. Final verification and live request validation remain. The user-approved
+in place. A pinned full-schema test resource exercises offline generation and
+imports. One live status response passed its generated validator. The full
+suite passed 1,172 tests; focused Ruff and whitespace checks passed. The user-approved
 exceptions for
 `GetCorporationsProjectsDetail` and `GetFreelanceJobsDetail` remain narrowly
 guarded; other unsupported schemas still fail closed. Issues #61 and #62 are
@@ -1383,20 +1384,23 @@ Latest checkpoint: generated factories and validators pass mocked success,
 request-failure, invalid-response, omitted `user_data`, and missing-context
 workflows. The maintained guide includes executable examples. An isolated
 strict documentation build passed and rendered the guide and navigation.
-The focused access-code test file passes 22 tests.
+The focused access-code test file passes 22 tests; the full suite passes 1,172.
 
 A versioned copy of the `2026-11-19` cached schema is in `tests/resources/`.
 Its raw and derived documents and receipt timestamp are preserved. A new
 offline test generates and imports the full package and validates a status
 response. ESI's advertised compatibility-date list confirmed that
 `2026-11-19` was the newest version on 2027-01-02. Review the EVE Developer
-License before committing or sharing the schema resource.
+License when distributing the schema resource. The user confirmed that keeping
+a copy in the repository is acceptable.
 
-The bounded live status proof did not reach ESI: its transport guard rejected
-the constructed request URL before sending it. Inspect the actual request URL
-and correct the proof guard before retrying. The only network request in this
-checkpoint fetched the public compatibility-date list. Live response validation
-remains unverified.
+The first bounded live status proof stopped before sending because its guard
+expected the wrong URL. An offline probe confirmed that the runtime constructs
+`https://esi.evetech.net/latest/status` with the pinned compatibility-date
+header. After correcting the guard, one public status request succeeded and its
+response passed the generated validator. The proof permits only that endpoint,
+date, and one actual HTTP attempt. One separate public request fetched the
+compatibility-date list.
 
 Tasks:
 
