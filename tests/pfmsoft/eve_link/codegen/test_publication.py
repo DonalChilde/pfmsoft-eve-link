@@ -26,6 +26,33 @@ def test_publish_complete_package(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == [destination]
 
 
+def test_publish_creates_missing_parent_directories(tmp_path: Path) -> None:
+    """Create the output parent and missing ancestors before publishing."""
+    parent = tmp_path / "new" / "output"
+    destination = publish_package(package=_package(), parent=parent)
+    assert destination == parent / "generated"
+    assert (destination / "__init__.py").read_text() == "VALUE = 1\n"
+    assert list(parent.iterdir()) == [destination]
+
+
+def test_publish_reports_parent_creation_failure(tmp_path: Path) -> None:
+    """Report an existing file that prevents creation of the output parent."""
+    blocking_file = tmp_path / "file"
+    blocking_file.write_text("unchanged")
+    with pytest.raises(PublicationError, match="output parent"):
+        publish_package(package=_package(), parent=blocking_file / "output")
+    assert blocking_file.read_text() == "unchanged"
+
+
+def test_failed_publication_leaves_created_parent(tmp_path: Path) -> None:
+    """Keep newly created directories if generated Python cannot compile."""
+    parent = tmp_path / "new" / "output"
+    with pytest.raises(PublicationError, match="syntax"):
+        publish_package(package=_package(source="invalid syntax !"), parent=parent)
+    assert parent.is_dir()
+    assert list(parent.iterdir()) == []
+
+
 def test_publish_rejects_existing_directory(tmp_path: Path) -> None:
     """Keep an existing package untouched without overwrite."""
     destination = tmp_path / "generated"

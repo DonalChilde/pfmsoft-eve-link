@@ -97,10 +97,14 @@ def _replace_package(*, stage: Path, destination: Path, overwrite: bool) -> None
 def publish_package(
     *, package: GeneratedPackage, parent: Path, overwrite: bool = False
 ) -> Path:
-    """Validate and publish a package, retaining a recovery backup on failure."""
+    """Create missing parent directories and publish with a recovery backup."""
     _validate_package(package)
-    if not parent.is_dir():
-        raise PublicationError(f"Output parent is not an existing directory: {parent}")
+    try:
+        parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise PublicationError(
+            f"Unable to create output parent {parent}: {error}"
+        ) from error
     destination = parent / package.package_name
     if os.path.lexists(destination) and not overwrite:
         raise PublicationError(f"Destination already exists: {destination}")

@@ -48,7 +48,7 @@ def generate_command(
         Path,
         typer.Option(
             "--to",
-            help="Existing parent directory for the generated package.",
+            help="Parent directory for the package; created if missing.",
         ),
     ],
     source: Annotated[
@@ -85,11 +85,12 @@ def generate_command(
         bool, typer.Option("--quiet", "-q", help="Suppress status output, not errors.")
     ] = False,
 ) -> None:
-    """Generate a schema-pinned package in an existing parent directory.
+    """Generate a schema-pinned package, creating missing parent directories.
 
     Replacement uses a backup and is not atomic. A failed replacement or
     interruption can leave a backup requiring manual recovery.
-    Publication requires a supported no-replace directory rename.
+    Publication requires a supported no-replace directory rename. Created
+    parent directories remain if publication fails.
     """
     if source is not None and date is not None:
         typer.echo("--date can only be used with cached schema input.", err=True)

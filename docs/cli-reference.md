@@ -185,7 +185,7 @@ at least one second per compatibility date.
 | `schema doc --date DATE [--to FILE] [--overwrite] [--quiet]`        | Generate Markdown documentation for one cached date. Output defaults to stdout; `--to` names a file, not a directory. |
 | `schema changelog [--to FILE] [--indent N] [--overwrite] [--quiet]` | Emit the changelog associated with the cached schema publication as JSON.                                             |
 | `schema export (--date DATE \| --all) [OPTIONS]`                    | Export cached schema documents.                                                                                       |
-| `schema generate --to DIRECTORY [OPTIONS]`                          | Generate a schema-pinned Python package in an existing parent directory.                                              |
+| `schema generate --to DIRECTORY [OPTIONS]`                          | Generate a schema-pinned Python package in a parent directory.                                                        |
 
 `schema generate` creates request factories, response models, and validators.
 It reads the latest cached schema by default, or the cached date selected with
@@ -197,6 +197,9 @@ File and stdin input may be a raw OpenAPI document, a `schema` envelope, or an
 `EsiSchema` envelope. A receipt timestamp is required. If the input lacks one,
 pass `--schema-received-at` with an offset ISO timestamp. If both are present,
 they must identify the same instant.
+
+The command creates `--to` and any missing parent directories. These directories
+remain if publication fails.
 
 The package name defaults to `esi_schema_YYYY_MM_DD`. Use `--package-name` to
 choose another valid Python package name. Without `--overwrite`, the command

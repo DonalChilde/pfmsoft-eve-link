@@ -9,12 +9,12 @@ validators. Your application still owns request execution and result handling.
 The following POSIX shell commands generate a package from a cached schema:
 
 ```shell
-mkdir -p generated
 eve-link schema list
 eve-link schema generate --date 2026-11-19 --to generated --package-name generated_esi
 ```
 
-Choose a date shown by `schema list`. The generator does not fetch schemas. See
+Choose a date shown by `schema list`. The generator creates the `generated`
+directory if needed, but does not fetch schemas. See
 the [CLI reference](./cli-reference.md#schema-commands) for file and stdin
 input, receipt timestamps, overwriting, and recovery.
 

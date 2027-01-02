@@ -42,6 +42,36 @@ def test_generate_from_input_without_cache(tmp_path: Path, kind: str) -> None:
     assert not (tmp_path / "schema_cache").exists()
 
 
+def test_generate_creates_missing_output_directories(tmp_path: Path) -> None:
+    """Create a nested output parent when generating from stdin."""
+    parent = tmp_path / "nested" / "output"
+    original = _schema()
+    value = {"schema": original.raw_schema, "timestamp": original.timestamp}
+    result = runner.invoke(
+        app,
+        ["generate", "--to", str(parent), "--from", "-", "--quiet"],
+        input=json.dumps(value),
+    )
+    assert result.exit_code == 0, result.stderr
+    assert (parent / "esi_schema_2026_11_19" / "__init__.py").is_file()
+
+
+def test_generate_reports_output_parent_failure(tmp_path: Path) -> None:
+    """Report an inaccessible parent on stderr even in quiet mode."""
+    blocking_file = tmp_path / "file"
+    blocking_file.write_text("unchanged")
+    original = _schema()
+    value = {"schema": original.raw_schema, "timestamp": original.timestamp}
+    result = runner.invoke(
+        app,
+        ["generate", "--to", str(blocking_file / "output"), "--from", "-", "--quiet"],
+        input=json.dumps(value),
+    )
+    assert result.exit_code != 0
+    assert "output parent" in result.stderr.lower()
+    assert blocking_file.read_text() == "unchanged"
+
+
 @pytest.mark.parametrize("date", [None, "2026-11-19"])
 def test_generate_from_cache(tmp_path: Path, date: str | None) -> None:
     """Use the latest or a selected cached schema and its receipt timestamp."""
@@ -140,3 +170,4 @@ def test_generate_help_describes_publication() -> None:
     for text in ("--from", "--date", "--schema-received-at", "--to", "--overwrite"):
         assert text in result.stdout
     assert "backup" in result.stdout.lower()
+    assert "created if missing" in " ".join(result.stdout.lower().split())

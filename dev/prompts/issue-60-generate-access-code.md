@@ -92,6 +92,8 @@ validation types are approved.
 - **Approved:** Register the unified generator as `eve-link schema generate`.
   `--to` names the parent directory for the generated package; `--package-name`
   can override its date-derived name.
+- **Approved:** Create the `--to` directory and any missing ancestors. Leave
+  created parent directories in place if publication later fails.
 - **Approved:** A batch using generated code must use one generated package.
   Document this caller responsibility and the optional `user_data` correlation
   field.
@@ -1006,6 +1008,7 @@ The implementation should:
 - Accept `--schema-received-at` for file or stdin input, including when
   comparing it with existing receipt metadata.
 - Require `--to` as the parent directory for package output.
+- Create the output parent and missing ancestors when needed.
 - Support `--package-name`.
 - Support `--overwrite`.
 - Support `--quiet`.
