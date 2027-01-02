@@ -9,6 +9,7 @@ from typing import cast
 
 from jinja2 import Environment, PackageLoader
 
+from pfmsoft.eve_link.codegen.input import GenerationInput
 from pfmsoft.eve_link.codegen.models import class_part, tag_module_name
 from pfmsoft.eve_link.codegen.schema import (
     analyze_response_schemas,
@@ -141,7 +142,9 @@ def _parameter(
     )
 
 
-def generate_request_factories(*, schema: EsiSchema) -> GeneratedRequestFactories:
+def generate_request_factories(
+    *, schema: EsiSchema | GenerationInput
+) -> GeneratedRequestFactories:
     """Generate request factories from one pinned schema."""
     document = (
         schema.raw_schema

@@ -8,6 +8,7 @@ from types import MappingProxyType
 
 from whenever import Instant
 
+from pfmsoft.eve_link.codegen.input import GenerationInput
 from pfmsoft.eve_link.codegen.models import (
     generate_response_models,
     skipped_schema_report,
@@ -38,7 +39,9 @@ class GeneratedPackage:
         object.__setattr__(self, "files", MappingProxyType(dict(self.files)))
 
 
-def _release_headers(schema: EsiSchema) -> tuple[tuple[str, ...], str, str]:
+def _release_headers(
+    schema: EsiSchema | GenerationInput,
+) -> tuple[tuple[str, ...], str, str]:
     document = (
         schema.raw_schema
         if schema.raw_schema is not None
@@ -90,7 +93,7 @@ def _release_headers(schema: EsiSchema) -> tuple[tuple[str, ...], str, str]:
 
 
 def generate_package(
-    *, schema: EsiSchema, package_name: str | None = None
+    *, schema: EsiSchema | GenerationInput, package_name: str | None = None
 ) -> GeneratedPackage:
     """Generate request factories, response models, and validators in memory."""
     context = analyze_response_schemas(schema=schema)

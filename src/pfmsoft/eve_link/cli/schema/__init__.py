@@ -15,11 +15,14 @@ app = typer.Typer(
 
 from pfmsoft.eve_link.api import EveLink
 from pfmsoft.eve_link.cli.helpers import get_eve_link_settings_from_context
+from pfmsoft.eve_link.cli.schema.generate import generate_command
 from pfmsoft.eve_link.http import HttpTransportAdapter
 from pfmsoft.eve_link.schema.cache.schema_cache_disk import SchemaCacheManager
 from pfmsoft.eve_link.schema_provider import SchemaProvider
 from pfmsoft.eve_link.snippets.markdown_tables import MarkdownTable
 from pfmsoft.eve_link.user_agent import build_eve_link_user_agent
+
+app.command("generate")(generate_command)
 
 
 def _facade(ctx: typer.Context) -> EveLink:

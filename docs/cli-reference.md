@@ -185,6 +185,35 @@ at least one second per compatibility date.
 | `schema doc --date DATE [--to FILE] [--overwrite] [--quiet]`        | Generate Markdown documentation for one cached date. Output defaults to stdout; `--to` names a file, not a directory. |
 | `schema changelog [--to FILE] [--indent N] [--overwrite] [--quiet]` | Emit the changelog associated with the cached schema publication as JSON.                                             |
 | `schema export (--date DATE \| --all) [OPTIONS]`                    | Export cached schema documents.                                                                                       |
+| `schema generate --to DIRECTORY [OPTIONS]`                          | Generate a schema-pinned Python package in an existing parent directory.                                              |
+
+`schema generate` creates request factories, response models, and validators.
+It reads the latest cached schema by default, or the cached date selected with
+`--date`. It does not fetch schemas. Use `--from PATH` or `--from -` to read
+schema JSON from a file or stdin instead; these options cannot be combined
+with `--date`.
+
+File and stdin input may be a raw OpenAPI document, a `schema` envelope, or an
+`EsiSchema` envelope. A receipt timestamp is required. If the input lacks one,
+pass `--schema-received-at` with an offset ISO timestamp. If both are present,
+they must identify the same instant.
+
+The package name defaults to `esi_schema_YYYY_MM_DD`. Use `--package-name` to
+choose another valid Python package name. Without `--overwrite`, the command
+refuses an existing destination. With it, the command replaces the whole
+package directory, including any files you added. Replacement uses a backup
+and is not atomic. If restoration or backup cleanup fails, the error identifies
+the recovery path; an interruption can also leave a backup.
+
+Publication requires a no-replace directory rename. It is supported on Windows
+and on Linux systems and filesystems that provide `renameat2` with
+`RENAME_NOREPLACE`; unsupported systems fail instead of risking a replacement.
+`--quiet` suppresses the status message, not errors.
+
+The former `pfmsoft.eve_link.request_builder.generate_request_builders` Python
+API has been removed. Use `schema generate` and update imports to use the new
+package's `request_factory`, `models`, and `validation` subpackages. The old
+parameter-exclusion option has no equivalent.
 
 `schema export` options:
 

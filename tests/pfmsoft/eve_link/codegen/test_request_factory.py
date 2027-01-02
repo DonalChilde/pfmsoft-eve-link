@@ -86,7 +86,20 @@ def test_factory_pins_date_and_preserves_optional_correlation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Create pinned requests with only caller-supplied optional values."""
-    generated = generate_request_factories(schema=_schema())
+    schema = _schema()
+    assert schema.raw_schema is not None
+    parameters = schema.raw_schema["paths"]["/items/{item_id}/"]["get"]["parameters"]
+    parameters.extend(
+        [
+            {"name": "X-Example", "in": "header", "schema": {"type": "string"}},
+            {
+                "name": "X-Compatibility-Date",
+                "in": "header",
+                "schema": {"type": "string"},
+            },
+        ]
+    )
+    generated = generate_request_factories(schema=schema)
     package = tmp_path / "factory_test"
     package.mkdir()
     (package / "__init__.py").write_text("", encoding="utf-8")
@@ -97,13 +110,16 @@ def test_factory_pins_date_and_preserves_optional_correlation(
     monkeypatch.syspath_prepend(str(tmp_path))
     module = importlib.import_module("factory_test.request_factory.items")
 
-    request = module.get_item(item_id=42, order_type="buy", user_data="batch-1")
+    request = module.get_item(
+        item_id=42, order_type="buy", x_example="example", user_data="batch-1"
+    )
     omitted = module.get_item(item_id=42)
 
     assert request.operation_id == "GetItem"
     assert request.compatibility_date == "2026-11-19"
     assert request.path_parameters == {"item_id": 42}
     assert request.query_parameters == {"order_type": "buy"}
+    assert request.header_parameters == {"X-Example": "example"}
     assert request.user_data == "batch-1"
     assert omitted.user_data is msgspec.UNSET
     assert omitted.query_parameters == {}
@@ -112,6 +128,8 @@ def test_factory_pins_date_and_preserves_optional_correlation(
         module.get_item(item_id=42, page=2)
     with pytest.raises(TypeError):
         module.get_item(item_id=42, compatibility_date="latest")
+    with pytest.raises(TypeError):
+        module.get_item(item_id=42, x_compatibility_date="2026-12-10")
 
 
 def test_factory_rejects_non_paginated_page_parameter() -> None:

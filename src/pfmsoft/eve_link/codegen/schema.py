@@ -7,6 +7,7 @@ from types import MappingProxyType
 from typing import Literal, cast
 from urllib.parse import unquote
 
+from pfmsoft.eve_link.codegen.input import GenerationInput
 from pfmsoft.eve_link.schema.models import EsiSchema
 from pfmsoft.eve_link.schema.references import (
     SchemaReferenceError,
@@ -470,7 +471,9 @@ def _response_fields(
     return tuple(fields)
 
 
-def analyze_response_schemas(*, schema: EsiSchema) -> ResponseSchemaContext:
+def analyze_response_schemas(
+    *, schema: EsiSchema | GenerationInput
+) -> ResponseSchemaContext:
     """Extract supported success response schemas from raw schema when available.
 
     Already-dereferenced input is supported, but source reference details lost

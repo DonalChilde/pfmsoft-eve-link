@@ -7,13 +7,16 @@ from pathlib import Path
 
 import pytest
 
-from pfmsoft.eve_link import EsiSuccess, EveLink, ValidatedSuccess
+from pfmsoft.eve_link import EsiFailure, EsiSuccess, EveLink, ValidatedSuccess
 from pfmsoft.eve_link.codegen.generator import (
     GenerationError,
     generate_package,
 )
+from pfmsoft.eve_link.codegen.input import resolve_generation_input
+from pfmsoft.eve_link.codegen.publication import publish_package
 from pfmsoft.eve_link.protocols import HttpRequest, HttpResponse
 from pfmsoft.eve_link.schema.models import EsiSchema
+from pfmsoft.eve_link.schema.operation_index import build_operation_index
 from pfmsoft.eve_link.schema_selection import SchemaSelection
 from tests.pfmsoft.eve_link.settings_helpers import make_settings
 
@@ -99,6 +102,48 @@ def test_generate_complete_package_and_validate_response(
     assert result.validated_model.players == 12
 
 
+@pytest.mark.parametrize("kind", ["raw", "schema", "dereferenced"])
+def test_generate_directly_from_input(kind: str) -> None:
+    """Generate from accepted input without constructing a new EsiSchema."""
+    original = _schema()
+    value = (
+        original.raw_schema
+        if kind == "raw"
+        else {"schema": original.raw_schema, "timestamp": original.timestamp}
+        if kind == "schema"
+        else {
+            "dereferenced_schema": original.dereferenced_schema,
+            "timestamp": original.timestamp,
+        }
+    )
+    schema = resolve_generation_input(value, received_at=original.timestamp)
+    assert (
+        generate_package(schema=schema).files == generate_package(schema=original).files
+    )
+
+
+def test_obsolete_request_builder_api_is_removed() -> None:
+    """The unified generator replaces the former request-builder module."""
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("pfmsoft.eve_link.request_builder.generator")
+
+
+def test_generate_raw_input_rejects_reference_constraint_sibling() -> None:
+    """Reject constraints that a lossy dereferencer could silently remove."""
+    original = _schema()
+    assert original.raw_schema is not None
+    raw = deepcopy(original.raw_schema)
+    raw["components"] = {"schemas": {"Count": {"type": "integer"}}}
+    response = raw["paths"]["/status/"]["get"]["responses"]["200"]
+    response["content"]["application/json"]["schema"]["properties"]["players"] = {
+        "$ref": "#/components/schemas/Count",
+        "minimum": 1,
+    }
+    schema = resolve_generation_input({"schema": raw, "timestamp": original.timestamp})
+    with pytest.raises(ValueError, match="Unsupported schema reference sibling"):
+        generate_package(schema=schema)
+
+
 def test_generated_factory_and_validator_use_pinned_schema_with_eve_link(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -161,6 +206,56 @@ def test_generated_factory_and_validator_use_pinned_schema_with_eve_link(
         validated = validation.get_validator(request.operation_id)(result.result)
         assert isinstance(validated, ValidatedSuccess)
         assert validated.validated_model.players == 12
+
+    asyncio.run(scenario())
+
+
+def test_published_factory_rejects_mismatched_runtime_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A generated pinned request cannot run against a different schema index."""
+    schema = _schema()
+    generated = generate_package(schema=schema, package_name="mismatch_generated")
+    publish_package(package=generated, parent=tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    factory = importlib.import_module("mismatch_generated.request_factory.status")
+    runtime_schema = deepcopy(schema.dereferenced_schema)
+    runtime_schema["info"]["version"] = "2026-12-10"
+
+    class Transport:
+        def __init__(self) -> None:
+            self.requests: list[HttpRequest] = []
+
+        async def send(self, request: HttpRequest) -> HttpResponse:
+            self.requests.append(request)
+            return HttpResponse(status=200, data={"players": 12}, headers={})
+
+        async def close(self) -> None:
+            pass
+
+    async def scenario() -> None:
+        transport = Transport()
+        async with EveLink(
+            settings=make_settings(
+                application_directory=tmp_path,
+                max_in_flight=10,
+                starts_per_minute=600,
+                log_level="INFO",
+            ),
+            transport=transport,
+            schema_index=build_operation_index(runtime_schema),
+        ) as client:
+            request = factory.get_status(user_data="batch-1")
+            async with client.run(request) as job:
+                results = [item async for item in job.results()]
+        assert len(results) == 1
+        result = results[0]
+        assert result.request is not None
+        assert result.request["compatibility_date"] == "2026-11-19"
+        assert result.request["user_data"] == "batch-1"
+        assert isinstance(result.result, EsiFailure)
+        assert result.result.error.code == "schema_error"
+        assert not transport.requests
 
     asyncio.run(scenario())
 

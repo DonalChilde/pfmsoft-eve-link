@@ -51,8 +51,12 @@ generated package smoke test compiles and imports all 208 response models and
 passed with 1,124 tests at this checkpoint. The in-memory unified generator and request
 factory renderer are now implemented locally. A mocked eve-link workflow checks
 the generated date and user correlation; all 121 generated Python files compile
-against the cached schema. The CLI, safe publication, broader integration
-coverage, maintained documentation, and live verification remain. The user-approved
+against the cached schema. The unified CLI and staged publication are now
+implemented and tested locally. The old builder API, templates, and unregistered
+command have been retired with user approval. The user updated the dependency
+floors and environment, including diskcache-oxide 1.0.12; the full suite passes.
+Broader integration coverage, complete maintained documentation, and live
+verification remain. The user-approved
 exceptions for
 `GetCorporationsProjectsDetail` and `GetFreelanceJobsDetail` remain narrowly
 guarded; other unsupported schemas still fail closed. Issues #61 and #62 are
@@ -1181,25 +1185,32 @@ temporary validation output and were removed.
    metadata, imported module path, CLI version, selected application directory,
    runtime store presence, pinned schema, and genuine receipt timestamp were
    checked. Focused timestamp model and transport tests passed.
-7. **Build the generator (#60; in progress).** Schema analysis, model and
-   validator renderers, request factories, and in-memory package coordination
-   are implemented locally. Complete the unified CLI and safe publication
-   (stage 7), expanded caller-owned integration (stage 6), and maintained
-   documentation (stage 8). Verify the #61 mismatch regression.
+7. **Build the generator (#60; in progress).** Schema analysis, renderers,
+   the unified CLI, safe publication, and builder retirement are implemented
+   locally. The #61 mismatch regression is verified for a published factory.
+   Complete expanded caller-owned integration (stage 6), maintained
+   documentation (stage 8), and live verification.
 8. **Evaluate the diskcache-oxide 1.0 dependency floor.** The current minimum is
-   `diskcache-oxide>=0.5.8` in `pyproject.toml`. Review the upstream
+   `diskcache-oxide>=1.0.12` in `pyproject.toml`, updated by the user. Review the upstream
    [diskcache-oxide changelog](https://github.com/mikeckennedy/diskcache-oxide/blob/main/CHANGELOG.md)
    across the 1.0 release and compare every applicable breaking change with
    eve-link's direct `Cache` use in `http.py`, `rate_limit.py`, and
    `cli/cache.py`, plus the corresponding cache and rate-limit tests. Include
    constructor and method signatures, exception behavior, on-disk compatibility,
-   and any protocol or fake-cache implementations. The current 1.0.x changelog
-   calls out `FanoutCache` positional arguments and additions to `CacheLike`;
-   neither API appears to be used directly today, but verify this against all
-   call sites and type checks. If the review confirms compatibility, raise the
-   lower bound to `>=1.0.0` and update `uv.lock`; otherwise record the affected
-   behavior and decide whether to adapt eve-link or retain the older minimum.
-   Do not install or sync dependencies without user approval.
+   and any protocol or fake-cache implementations. Do not install or sync
+   dependencies without user approval.
+   The upstream `1.0.12` changelog identifies two breaking changes:
+   positional `FanoutCache` arguments and the added `CacheLike.durable_stats()`
+   protocol method. The application and tests use neither API. The `0.6.10`
+   release adds compressed values that `0.5.8` cannot read, but eve-link does not
+   enable the new streaming or compression options. The `1.0.12` changelog says
+   the on-disk format remains compatible with caches from `0.2.3` onward.
+   The user updated the environment and lockfile to `1.0.12` and raised several
+   other dependency floors. The lockfile passes `uv lock --check --offline`.
+   With the updated environment, 146 focused HTTP cache, rate-limit, and cache
+   CLI tests passed; the full suite passed 1,166 tests. These tests do not
+   independently verify a rolling upgrade or opening a cache written by
+   `0.5.8`; the format compatibility statement above comes from upstream.
 9. **Verify the final development install and release checks.** If the
    development installation is editable, verify it sees the completed changes.
    Otherwise, pause for the user to replace or update it again before the final
@@ -1391,12 +1402,37 @@ Exit criteria:
 
 Purpose: provide one access-code generation entry point.
 
-Local checkpoint: the in-memory coordinator emits request factories, models,
+Latest checkpoint: schema-generation input now accepts raw OpenAPI documents
+and both schema envelope forms without first dereferencing their contents.
+Embedded and supplied receipt timestamps are validated, compared as instants,
+and normalized to UTC. The in-memory generator accepts this input directly,
+and a regression test confirms unsupported reference siblings are rejected.
+The registered CLI supports file, stdin, and cached inputs, timestamp
+reconciliation, and package naming. It stages and compiles the complete package,
+publishes without replacing a concurrent destination, and uses a recoverable
+backup for overwrite. No-replace publication is implemented on Windows and
+Linux where the filesystem supports it; other platforms fail explicitly.
+Focused tests cover publication races, restoration and cleanup failures, and
+the CLI input modes. The full suite passed 1,170 tests. Ruff and targeted `ty`
+checks passed. Pylance reports no errors in the new CLI and publication modules.
+Including the existing schema analyzer in `ty` reports a pre-existing error at
+its undeclared-required-fields sorting expression; Pylance also reports existing
+strict-type diagnostics in that analyzer. The registered command generated the
+cached `2026-11-19` package without a network request; all 120 generated
+submodules imported. A published-package integration test also confirms that a
+mismatched injected runtime schema fails before transport. No live requests were
+made. The old builder API, templates, and unregistered command were removed with
+user approval; the CLI reference includes basic migration and recovery guidance.
+After retirement, the focused code-generation and schema CLI suite passed 110
+tests, with Ruff and targeted `ty` checks passing. Complete usage documentation
+and the remaining integration checks are still needed.
+
+Historical local checkpoint: the in-memory coordinator emits request factories, models,
 validators, and required release metadata. The cached `2026-11-19` schema
 produced 121 files that compiled. The CLI, safe publication, migration, and
 complete input handling remain; no live requests have been made for this work.
 
-Resume checkpoint: run the existing focused tests before continuing. The full
+Historical resume checkpoint: run the existing focused tests before continuing. The full
 suite passed with 1,124 tests, Ruff passed for the code-generation source and
 tests, and `ty` passed for the new coordinator, factory renderer, and their tests.
 The new source files have no Pylance diagnostics; existing model and validator

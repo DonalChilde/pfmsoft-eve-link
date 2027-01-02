@@ -75,6 +75,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
     Request parameter and JSON body validation are integrated into request handling.
   - `schema/references.py` resolves local reference-object chains without
     recursively expanding schemas.
+  - `codegen/` generates schema-pinned request factories, response models, and
+    validators, and safely stages generated packages before publication.
   - Request parameter and JSON body validation cover the supported OpenAPI subset.
     Public and authenticated server errors are recursively redacted, including
     known access-token values in string fields.
@@ -101,8 +103,8 @@ https://github.com/DonalChilde/pfmsoft-eve-link
   `expire`, and `check` commands. `cache check --from` checks logical request-cache
   status without making ESI requests; without `--from`, it checks cache integrity.
 - `src/pfmsoft/eve_link/cli/schema/__init__.py` registers schema `list`, `check`,
-  `refresh`, `doc`, `changelog`, and `export`. Other schema cache and utility modules
-  are not registered as standalone commands.
+  `refresh`, `doc`, `changelog`, `export`, and `generate`. Other schema cache and
+  utility modules are not registered as standalone commands.
 - `docs/` contains maintained user and API documentation.
 - `tests/pfmsoft/eve_link/` mirrors the source package and contains unit and CLI tests.
 - `dev/` contains development documentation, proof scripts, test logs, local app data,
